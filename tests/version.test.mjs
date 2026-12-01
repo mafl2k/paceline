@@ -31,9 +31,10 @@ test('manifest, package and VERSION agree', () => {
     assert.match(VERSION, /^\d{1,3}(\.\d{1,3}){2}(-beta\.\d{1,3})?$/);
 });
 
-test('the default server follows CHANNEL', () => {
-    assert.equal(DEFAULT_SERVER_URL, CHANNEL === 'beta' ? BETA_SERVER_URL : RELEASE_SERVER_URL);
+test('every build asks the production server by default (user, 26 Nov 2026)', () => {
+    assert.equal(DEFAULT_SERVER_URL, RELEASE_SERVER_URL);
     assert.equal(RELEASE_SERVER_URL, 'https://ttt.mafl.net');
+    assert.equal(BETA_SERVER_URL, 'https://ttt-beta.mafl.net');
 });
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));

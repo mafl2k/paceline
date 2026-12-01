@@ -138,6 +138,12 @@ export function readConfig(env) {
         throw new Error('PRIVACY_WHERE has control characters: use plain text on one line');
     }
 
+    // Sign in with Discord (discord.mjs): the application's client id (`user`) and secret (`pass`),
+    // both or neither. Never logged; the start line says on or off.
+    const discord = pair('DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET');
+    // Sign in with Google (google.mjs): the OAuth client's id and secret (Google Cloud), the same way.
+    const google = pair('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET');
+
     return Object.freeze({
         dataDir: get('DATA_DIR') ?? '/data',
         port: int('PORT', 8080, 0, 65535),
@@ -163,6 +169,8 @@ export function readConfig(env) {
         adminFallback: op.fallback,
         trustedProxyHops: int('TRUSTED_PROXY_HOPS', 1),
         codeSecret,
+        discord,
+        google,
     });
 }
 
@@ -185,6 +193,8 @@ export function modeLine(cfg) {
         `admin: ${!cfg.admin ? 'off' : cfg.adminFallback ? 'on (UPLOAD_* fallback — set ADMIN_*)' : 'on'}`,
         `registration: ${mailOn(cfg) ? cfg.registration : 'off (no mail)'}`,
         `private clubs: ${cfg.codeSecret ? 'on' : 'off (no CODE_SECRET)'}`,
+        `discord: ${!cfg.discord ? 'off' : cfg.publicUrl ? 'on' : 'off (PUBLIC_URL unset)'}`,
+        `google: ${!cfg.google ? 'off' : cfg.publicUrl ? 'on' : 'off (PUBLIC_URL unset)'}`,
         `privacy contact: ${cfg.privacyContact ? 'set' : 'unset'}`,
     ].join('; ');
 }

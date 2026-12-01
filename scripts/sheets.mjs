@@ -22,7 +22,7 @@ export const SHEETS = {
         {src: 'action-fields-clock.png', title: 'Recovery with fields', caption: ['right: countdown and your place', '▲ GAP: you lost the wheel, close it']},
     ]]},
     gaps: {width: 1060, rows: [[
-        {src: 'action-gap-early.png', title: 'Pull · gap opening', caption: ['▼ 14 m: a gap opens behind you,', 'ease off a little']},
+        {src: 'action-gap-early.png', title: 'Pull · gap opening', caption: ['▼ 9 m: a grey hint,', 'a gap opens behind you']},
         {src: 'action-gap.png', title: 'Pull · group lost your wheel', caption: ['always red: you are alone in front,', 'ease off until the band is gone']},
         {src: 'action-gap-red.png', title: 'Pull · 4th rider drops', caption: ['red: 3 left, ease off']},
     ], [

@@ -14,7 +14,7 @@ import {openStore} from '../store.mjs';
 import {makeLogStore} from '../logs.mjs';
 import {createServer} from '../server.mjs';
 import {club, sheet, T, rows, fakeMailer, startServer, refuseWrites} from './helpers.mjs';
-import {makeClub, upload, followPost, post, flashOf, CID, ROLLERS, NOW as MANAGE_NOW} from './manage-helpers.mjs';
+import {makeClub, storeClub, upload, followPost, post, flashOf, CID, ROLLERS, NOW as MANAGE_NOW} from './manage-helpers.mjs';
 
 const KF = 'k7f3q9x2m4';
 const AT = '2026-11-15T12:00:00.000Z';      // when Cleo (1002, made up) was removed
@@ -245,7 +245,7 @@ async function clubServer(t, {env = {}, mailer = fakeMailer()} = {}) {
     const clock = {now: MANAGE_NOW};
     const srv = await startServer({env, clock, mailer});
     t.after(() => srv.stop());
-    srv.store.create(c.club);
+    storeClub(srv.store, c);
     return {srv, cookie: c.cookie, mailer, clock};
 }
 
@@ -288,7 +288,7 @@ test('Remove a rider: no operator mail without an address in PRIVACY_CONTACT or 
     t.after(() => off.stop());
     const c = makeClub();
     upload(c.club, 'rollers', {riders: ROLLERS, at: T('2026-11-19T14:00:00Z')});
-    off.store.create(c.club);
+    storeClub(off.store, c);
     assert.equal(off.server.mailer, null);
     assert.deepEqual((await followPost(off, c.cookie, '/manage/rider/remove', {zwiftId: '1002', confirm: '1'})).flash, {kind: 'ok', text: 'Removed from 1 plan.'});
     // the queue refuses (over its budget): logged without the ID, the removal stands
@@ -540,6 +540,20 @@ test('withoutRiders: his ID as a list element goes; text that only contains it s
 });
 
 
+// The road groups' det (mod 27 Nov 2026, groups.mjs groupsDet): the groups are lists of IDs and the time rider is
+// a list of one, so a removed rider goes from both; nothing else changes.
+test('withoutRiders: det.groups loses the rider in its groups and as the time rider', async () => {
+    const {withoutRiders} = await import('../logs.mjs');
+    const det = {puller: '1001', groups: {g: [['1001', '1002'], ['1003']], ref: 0, time: ['1002'], out: false, ahead: false,
+                                          done: false}};
+    assert.deepEqual(withoutRiders({det}, new Set(['1002'])),
+        {det: {puller: '1001', groups: {g: [['1001'], ['1003']], ref: 0, time: [], out: false, ahead: false, done: false}}});
+    assert.ok(!JSON.stringify(withoutRiders({det}, new Set(['1002']))).includes('1002'));
+    // another rider's removal leaves the time rider
+    assert.deepEqual(withoutRiders({det}, new Set(['1003'])).det.groups, {...det.groups, g: [['1001', '1002'], []]});
+});
+
+
 // M2: an upload's discard while a pass writes its temp file (p5b)
 test('a pass writing in logs/.incoming keeps the folder while an upload discards its own temp file', async t => {
     const dir = tmpDir(t);
@@ -586,7 +600,7 @@ test('mailer: the operator notices have their own cap of 50 a day and no per-add
     assert.equal(OPERATOR_PER_DAY, 50);
     const cfg = readConfig({DATA_DIR: '/tmp/x', ...MAIL_ENV, MAIL_MAX_PER_DAY: '5'});
     const mailer = makeMailer({cfg, now: () => NOW, transport: () => Promise.resolve({code: 250}), schedule: () => 0});
-    const m = budget => ({kind: budget === 'operator' ? 'rider-removed' : 'new-link', to: 'operator@example.org', subject: 's', text: 't', budget});
+    const m = budget => ({kind: budget === 'operator' ? 'rider-removed' : 'confirm-club', to: 'operator@example.org', subject: 's', text: 't', budget});
     let sent = 0;
     while (mailer.send(m('operator'))) {
         sent++;
@@ -738,7 +752,7 @@ test('an unreadable erasures.jsonl: uploads wait (503), the reconcile holds the 
     assert.equal(said.filter(l => l.includes('erasures.jsonl cannot be read')).length, 1, 'one line at start');
     const c = makeClub();
     upload(c.club, 'rollers', {riders: ROLLERS, at: T('2026-11-19T14:00:00Z')});
-    s.store.create(c.club);
+    storeClub(s.store, c);
     // Ben's mod still has the plan with Cleo: refused for now (the mod retries a 503 later)
     const session = String(T('2026-11-19T18:00:00Z'));
     const body = recording('1001', ['1001', '1002']);
@@ -794,7 +808,7 @@ test('reconcile: a file whose mtime is not its row\'s is checked like one of ano
 test('schema 2: a schema-1 paceline.db gets recordings.mtime, its rows kept; the next reconcile fills the times in', async t => {
     const dir = tmpDir(t);
     const {DatabaseSync} = await import('node:sqlite');
-    const {MIGRATIONS} = await import('../db.mjs');
+    const {MIGRATIONS, SCHEMA_VERSION} = await import('../db.mjs');
     const old = new DatabaseSync(path.join(dir, 'paceline.db'));
     old.exec(MIGRATIONS[0]);
     old.exec('PRAGMA user_version = 1');
@@ -808,7 +822,7 @@ test('schema 2: a schema-1 paceline.db gets recordings.mtime, its rows kept; the
     const lines = [];
     const db = openDb(dir, {log: line => lines.push(line)});
     t.after(() => db.close());
-    assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, 4);
+    assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     // the backup before schema 3 (no club to convert, so no count line)
     assert.equal(lines.length, 1, lines.join('\n'));
     assert.match(lines[0], /^paceline-server: paceline\.db: backup before schema 3: dumps\/paceline-pre-races-\d{4}-\d{2}-\d{2}\.db \(\d+ bytes\)$/);

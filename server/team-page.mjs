@@ -412,7 +412,7 @@ export function racesHelpHtml() {
 // A team that no longer exists (deleted, renamed away, or a wrong link): back to the teams. The
 // caller sets the status (404 for a GET, the refusal's for a POST). `now`, `seen`, `others`:
 // captainPage's, as on every page below.
-export function teamGonePage(club, {now, seen, others, flash = null}) {
+export function teamGonePage(club, {now, seen, others, operator = null, teams = null, flash = null}) {
     const nav = placeNav(club, [{label: t('crumb-gone')}]);
     const main = `<main class="page" id="main">
   ${nav.crumbs}
@@ -424,13 +424,13 @@ export function teamGonePage(club, {now, seen, others, flash = null}) {
     <a class="btn primary block" href="/manage">${esc(t('tp-all-teams'))}</a>
   </section>
 </main>`;
-    return captainPage(club, {now, seen, others, here: '/manage', bar: nav.bar, main, needsScript: false});
+    return captainPage(club, {now, seen, others, operator, teams, here: '/manage', bar: nav.bar, main, needsScript: false});
 }
 
 
 // An unknown /manage/... path (a wrong or old link): a 404 page in the captain frame with the way to
 // the teams, not bare text.
-export function manageNotFoundPage(club, {now, seen, others}) {
+export function manageNotFoundPage(club, {now, seen, others, operator = null, teams = null}) {
     const nav = placeNav(club, [{label: t('crumb-gone')}]);
     const main = `<main class="page" id="main">
   ${nav.crumbs}
@@ -441,7 +441,7 @@ export function manageNotFoundPage(club, {now, seen, others}) {
     <a class="btn primary block" href="/manage">${esc(t('tp-all-teams'))}</a>
   </section>
 </main>`;
-    return captainPage(club, {now, seen, others, here: '/manage', bar: nav.bar, main, needsScript: false});
+    return captainPage(club, {now, seen, others, operator, teams, here: '/manage', bar: nav.bar, main, needsScript: false});
 }
 
 
@@ -456,8 +456,9 @@ export function teamDeleteWords(club, slug) {
 // The settings of team `slug` (a team of the club). `typed` ({name}, {kind, weekday, start} or
 // {start}, as posted) is shown in its form instead of the stored value after a refusal. `push` (the server has
 // PUBLIC_URL, so the team page offers "Plan on ZwiftGopher") adds "New ZwiftGopher link", which
-// ends every link the team page has handed out for this team.
-export function teamSettingsPage(club, slug, {now, seen, others, flash = null, typed = null, push = false}) {
+// ends every link the team page has handed out for this team. Delete team is the Club role's
+// (`role`, frameOf's): a Team person's settings have no danger zone.
+export function teamSettingsPage(club, slug, {now, seen, others, operator = null, teams = null, role = 'club', flash = null, typed = null, push = false}) {
     const view = teamView(club, slug, {now});
     const name = typed?.name ?? view.name;
     const start = typed?.start ?? view.start ?? '';
@@ -477,7 +478,11 @@ export function teamSettingsPage(club, slug, {now, seen, others, flash = null, t
     <p class="hint">${esc(t('ts-name-hint'))}</p>
   </section>`;
     const rhythm = rhythmCard(club, view, {kind: posted?.kind ?? kind, weekday: posted?.weekday ?? weekday, start}, now);
-    const pushCard = push ? `<section class="card" aria-labelledby="push-h">
+    // New ZwiftGopher link ends the team's planner links: the captain's own (support.mjs)
+    const pushCard = push && operator ? `<section class="card" aria-labelledby="push-h">
+    <h2 id="push-h">${esc(t('ts-push'))}</h2>
+    <p class="hint">${esc(t('op-not-here'))}</p>
+  </section>` : push ? `<section class="card" aria-labelledby="push-h">
     <h2 id="push-h">${esc(t('ts-push'))}</h2>
     ${armForm('/manage/team', {action: 'push-link', team: slug}, {key: 'push', button: t('ts-push-new'), cls: 'btn secondary danger-text small', icon: 'link',
         words: t('ts-push-confirm', {team: view.name}), yes: t('ts-push-yes'), yesCls: 'btn danger small'})}
@@ -492,15 +497,15 @@ export function teamSettingsPage(club, slug, {now, seen, others, flash = null, t
   ${rhythm}
   </div>
   <div class="setend">${pushCard ? `
-  ${pushCard}` : ''}
+  ${pushCard}` : ''}${role === 'club' ? `
   <section class="danger-zone" aria-labelledby="del-h">
     <h2 id="del-h">${ic('trash')}${esc(del)}</h2>
     ${armForm('/manage/team', {action: 'delete', team: slug}, {key: 'team-delete', button: t('ts-delete-open'), cls: 'btn secondary danger-text', icon: 'trash',
         words: delBody, yes: del, yesCls: 'btn danger'})}
-  </section>
+  </section>` : ''}
   </div>
 </main>`;
-    return captainPage(club, {now, seen, others, here: teamPath(slug), bar: nav.bar, main, cls: 'formpage'});
+    return captainPage(club, {now, seen, others, operator, teams, here: teamPath(slug), bar: nav.bar, main, cls: 'formpage'});
 }
 
 
@@ -572,7 +577,7 @@ export function typedRhythm(typed) {
 // Add a team: the name and the race rhythm with the weekly start time (rhythmFields); weekly on
 // Thursday by default. `typed` ({name, start, kind, weekday}, as posted) fills the form again
 // after a refusal.
-export function newTeamPage(club, {now, seen, others, flash = null, typed = null}) {
+export function newTeamPage(club, {now, seen, others, operator = null, teams = null, flash = null, typed = null}) {
     const nav = placeNav(club, [{label: t('team-add-heading')}]);
     const main = `<main class="page" id="main">
   ${nav.crumbs}
@@ -586,14 +591,14 @@ export function newTeamPage(club, {now, seen, others, flash = null, typed = null
     </form>
   </section>
 </main>`;
-    return captainPage(club, {now, seen, others, here: '/manage', bar: nav.bar, main, cls: 'formpage'});
+    return captainPage(club, {now, seen, others, operator, teams, here: '/manage', bar: nav.bar, main, cls: 'formpage'});
 }
 
 
 // POST /manage/live without confirm (the no-script path of every Make live's in-page confirm, spec
 // §9): what it does (`words`, liveWords), the outdated marks if any, and a form that posts again with
 // confirm=1. The way back is the team page with the version picked.
-export function liveConfirmPage(club, slug, id, {now, seen, others, words, marks = []}) {
+export function liveConfirmPage(club, slug, id, {now, seen, others, operator = null, teams = null, words, marks = []}) {
     const team = club.teams[slug].name;
     const name = s => (Object.hasOwn(club.teams, s) ? club.teams[s].name : s);
     const items = marks.map(m => `<p class="outdated">${ic('alert')}${esc(t('tp-outdated-mark', {name: m.name, team: name(m.rides)}))}</p>`);
@@ -614,5 +619,5 @@ export function liveConfirmPage(club, slug, id, {now, seen, others, words, marks
     <a class="btn secondary" href="${esc(home)}">${ic('left')}${esc(t('live-confirm-back', {team}))}</a></div>
   </section>
 </main>`;
-    return captainPage(club, {now, seen, others, here: teamPath(slug), main, cls: 'formpage', needsScript: false});
+    return captainPage(club, {now, seen, others, operator, teams, here: teamPath(slug), main, cls: 'formpage', needsScript: false});
 }

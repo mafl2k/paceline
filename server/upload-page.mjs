@@ -80,7 +80,7 @@ export function uploadHref(club, slug, date, now) {
 // ZwiftGopher" itself sits on the team page, above "Upload a file" (user, 19 Nov 2026; races
 // spec §4), not here: this page is for the file. A `from` in the query (a link from before the team
 // cockpit) is ignored.
-export function uploadPage(club, slug, {now, seen, others, plan = null, date = null, flash = null}) {
+export function uploadPage(club, slug, {now, seen, others, operator = null, teams = null, plan = null, date = null, flash = null}) {
     const name = club.teams[slug].name;
     const p = racePlanOf(club, slug, plan, now);
     const team = teamPath(slug);
@@ -100,7 +100,7 @@ export function uploadPage(club, slug, {now, seen, others, plan = null, date = n
     <button class="btn primary block" type="submit">${esc(t('upload-continue'))}</button>
   </form>
 </main>`;
-    return captainPage(club, {now, seen, others, here: teamPath(slug), bar: nav.bar, main, cls: 'formpage upload'});
+    return captainPage(club, {now, seen, others, operator, teams, here: teamPath(slug), bar: nav.bar, main, cls: 'formpage upload'});
 }
 
 

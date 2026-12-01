@@ -36,7 +36,7 @@
             <section id="pl-box" data-s-title="overlayHint">
                 <span id="pl-demo-badge" class="pl-demo-badge" data-s="demoBadge" hidden></span>
                 <!-- The Action window's element (same ids, same code), showing only the rest: the
-                     countdown to my pull and my place (gone from READY on). The bar is not shown here. -->
+                     countdown to my pull and my place, READY, gone during my pull. The bar is not shown here. -->
                 <div id="pl-act">
                     <!-- Rest: the countdown (or the dash) and my place. READY and the pull: three fixed
                          points, the target left, my power now in the middle (small), the time right,
@@ -69,6 +69,8 @@
                     </div>
                     <!-- A gap in the line during my pull: takes the bar's place, same height. -->
                     <div id="pl-act-gap" class="pl-gap-band" hidden></div>
+                    <!-- Outside the reference group: only my gap to it, in the whole box. -->
+                    <div id="pl-act-alarm" class="pl-group-alarm" hidden></div>
                 </div>
             </section>
         </div>

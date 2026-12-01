@@ -17,6 +17,7 @@ import {liveQuestion, raceWithin, raceMoveWords, dateDay} from './team-view.mjs'
 import {liveConfirmPage, teamDeleteWords, deletePlanWords} from './team-page.mjs';
 import {confirmPage} from './ui.mjs';
 import {raceOf} from './races.mjs';
+import {dropTeamGrants} from './members.mjs';
 import {localLabel} from './time.mjs';
 
 
@@ -375,7 +376,11 @@ function teamAction(req, res, ctx, cid, form) {
             refuse(res, ctx, cid, t('team-delete-limit'), {status: 429, place: settings});
             return;
         }
-        if (attempt(res, ctx, cid, c => deleteTeam(c, slug, now), {also: () => store.retireSlugs([slug])})) {
+        // the team leaves every Team grant and invite in the same change (members.mjs dropTeamGrants)
+        if (attempt(res, ctx, cid, c => {
+            deleteTeam(c, slug, now);
+            dropTeamGrants(c, slug);
+        }, {also: () => store.retireSlugs([slug])})) {
             done(res, ctx, cid, {page: 'teams'}, t('team-deleted', {team: team.name}));
         }
     } else {

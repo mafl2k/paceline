@@ -209,8 +209,9 @@ export function trafficStep(pseudo, list, keptIds, now) {
 // chain and the gap warnings follow plan riders only, but state carried over a plan change (the
 // wheel cue) can still name a rider of the plan before. `gap` keeps its numbers, without the id.
 // `order.out` (riders sitting out, 20 Nov 2026) keeps only the ids that pass. The turn clocks' fields
-// (23 Nov 2026) follow the same rule: `turn.change.from/to`, `turn.hanging`, `turn.out` and the old
-// core's `old.puller`, `old.frontId` and `old.out`.
+// (23 Nov 2026) follow the same rule: `turn.change.from/to`, `turn.hanging`, `turn.out`, `turn.line.out/id` (the
+// in-line score, 28 Nov 2026) and the old
+// core's `old.puller`, `old.frontId` and `old.out`; the road groups' `groups.g` and `groups.time` (27 Nov 2026).
 export const DET_ID_FIELDS = ['puller', 'frontId', 'wheel', 'wheelObs', 'wheelCue'];
 
 export function detPlanOnly(det, ids, selfId) {
@@ -238,10 +239,29 @@ export function detPlanOnly(det, ids, selfId) {
         if (t.change && typeof t.change === 'object') {
             out.turn.change = {...t.change, from: ok(t.change.from), to: ok(t.change.to)};
         }
+        if (t.wait && typeof t.wait === 'object' && 'id' in t.wait) {
+            out.turn.wait = {...t.wait, id: ok(t.wait.id)};
+        }
         for (const k of ['hanging', 'out']) {
             if (Array.isArray(t[k])) {
                 out.turn[k] = keep(t[k]);
             }
+        }
+        if (t.line && typeof t.line === 'object') {
+            out.turn.line = {...t.line, ...(Array.isArray(t.line.out) ? {out: keep(t.line.out)} : {}),
+                             ...('id' in t.line ? {id: ok(t.line.id)} : {})};
+        }
+    }
+    // The road groups (27 Nov 2026, groups.mjs groupsDet): each group keeps only the ids that pass, an emptied group
+    // stays in its place so `ref` still points at the reference group; the time rider (a list of one) the same way.
+    const gr = out.groups;
+    if (gr && typeof gr === 'object') {
+        out.groups = {...gr};
+        if (Array.isArray(gr.g)) {
+            out.groups.g = gr.g.map(g => (Array.isArray(g) ? keep(g) : g));
+        }
+        if (Array.isArray(gr.time)) {
+            out.groups.time = keep(gr.time);
         }
     }
     const o = out.old;

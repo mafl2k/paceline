@@ -879,8 +879,9 @@ test('a planner export: height, FTP and power profile are neither stored nor ser
     for (const k of [...PRIVATE_KEYS, 'weight']) {
         assert.ok(keysDeep(orig).has(k), `the fixture carries ${k}`);
     }
-    const {club: c, cookie} = makeClub();
-    const srv = await serve(t, {club: c, cookie});
+    const made = makeClub();
+    const {club: c, cookie} = made;
+    const srv = await serve(t, made);
     // Rollers: stored and live; Sprockets: left in the inbox (the JSON export alone: the text upload
     // went, races Task 7)
     await storeOk(srv, cookie, {team: 'rollers', json}, {date: M_DATE});

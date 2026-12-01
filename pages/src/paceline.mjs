@@ -41,38 +41,42 @@ import {MAX_AGE_MS, LEASE_STALE_MS, planIds, selfEntry, planRidersPresent, initi
         recStep, makeTick, detPlanOnly, leaseStep, selfSubgroupId, eventSummary, eventLogStep, initialGate, gateStep,
         gateEv, isTtt, leaseHeld, trafficStep}
     from './engine/recording.mjs';
-import {BAR_RANGE_PCT, GREEN_PCT, AMBER_PCT, DRAFT_N, selfLive, draftMean, dashKind, wheelOf, placeOf,
-        pushPower as pushHist, initialRotation, rotationStep, carryRotation, shadowDet,
-        alignedPositions,
+import {BAR_RANGE_PCT, GREEN_PCT, AMBER_PCT, selfLive, draftMean, dashKind, wheelOf, placeOf,
+        rotationStep, shadowDet,
         wheelToFollow, plannedWheel, captainNext, tableShown}
     from './engine/rotation.mjs';
-import {initialTurns, turnsStep, turnsStatus, carryTurns, turnTable, turnDet} from './engine/turns.mjs';
-import {hillAt, buildClimbIndex} from './engine/terrain.mjs';
-import {GAP_FINISHERS, initialGaps, gapStep, gapView, cutBehind} from './engine/gaps.mjs';
-import {initialCue, cueStep, cueView, dropWheel, linePlace, freshIds} from './engine/wheelcue.mjs';
+import {turnsStatus, turnTable, tableStarted, turnDet, terrainDet, finDet, groupsDet}
+    from './engine/turns.mjs';
+import {hillAt, hillAhead, buildClimbIndex} from './engine/terrain.mjs';
+import {gapView} from './engine/gaps.mjs';
+import {ownPower} from './engine/sensors.mjs';
+import {cueView, dropWheel, linePlace} from './engine/wheelcue.mjs';
+import {initialPipeline, pipelineSample, pipelinePlan, pipelineStep, groupIds as pipelineGroupIds,
+        cueGroupIds as pipelineCueGroupIds}
+    from './engine/pipeline.mjs';
 import {initialClock, clockStep, deltaText} from './engine/clock.mjs';
 import {bandStep, bandFresh, bandNumbers} from './engine/powerband.mjs';
 import {ALIVE_PREFIX, aliveKey, parseAlive, aliveModes, restClockShown, restShows, staleKeys, aliveDue}
     from './engine/presence.mjs';
-import {POWER_KEEP_MS, clock, restClock, pullSecs, nowValue, actionModel, barBand,
+import {POWER_KEEP_MS, clock, restLine, pullSecs, nowValue, actionModel, barBand,
         pullOnlyModel, penModel, riderTarget, barTarget, pickWeight,
-        shownModel, fieldsGapBand, fieldsShown, clockInFields, clockField, restClockOf, restTakes, restShowsOf, actionPhase, phaseStep,
-        restHandBack, demoBadge, vanishes,
+        shownModel, fieldsGapBand, gapBandFlags, fieldsShown, clockInFields, clockField, restClockOf, restTakes, restShowsOf, actionPhase, phaseStep,
+        restHandBack, demoBadge, bottomKind, vanishes, groupGapModel, groupGapText,
         fieldSlots, recoveryFields, smooth5, powerNow, labelParts, planParts, PART_MARK}
     from './engine/display.mjs';
 import {serverBase, pollDue, pollEvery, retryAfterOf, backoffStep, pollLeaseStep, checkUrl, checkHeaders, inEventOf,
         rollStep, choosePlan, lockAtRollOff, lockAfterClubs, lockFor, serverDecision, chooseForLock, pendingFor,
         recordEntry, entryUpdate, answerHint, choiceStatus, dropsAtEventBegin, eventOverStatus, serverRuns,
-        eventChange, missedStep}
+        eventChange, missedStep, endsAtEventOver}
     from './engine/planserver.mjs';
 import {joinedIds, sameJoined, sameCodes, codesToSend, applyAnswer, answerClubs, markHinted} from './engine/clubs.mjs';
-import {activeEntry, fileActive, fileEnded, endFilePlan, endsAtGateClose} from './engine/library.mjs';
+import {activeEntry, fileActive, fileEnded, endFilePlan, endsAtGateClose, serverEnded} from './engine/library.mjs';
 import {activePlan, initFlush, schedFlush, onLibraryChange, readPrefs, writePrefs, onPrefsChange,
         readLibrary, writeLibrary, readLock, writeLock, readPending, writePending, readEventSeen, writeEventSeen,
         onKeyChange,
         LEASE_KEY, REC_STATE_KEY, POLL_LEASE_KEY, PENDING_KEY} from './store.mjs';
 import {readClubs, writeClubs, onClubsChange, initClubs} from './clubs.mjs';
-import {logUploadSinceFix, demoOn} from './engine/prefs.mjs';
+import {logUploadSinceFix, demoOn, customServerHost} from './engine/prefs.mjs';
 import {samplePlan} from './engine/demoplan.mjs';
 import {SWEEP_MS, rideTarget, sessionTarget, pendingUploads} from './engine/logupload.mjs';
 import {addTick, saveSessionMeta, prune, listSessions, markUpload} from './recdb.mjs';
@@ -89,6 +93,7 @@ const $ = sel => document.querySelector(sel);
 const NEARBY_STEP_MS = 500;      // a nearby update steps when the last step is this old
 const FALLBACK_STEP_MS = 1250;   // without updates, the timer steps when the last step is this old
 const FALLBACK_POLL_MS = 250;
+const EXPIRY_CHECK_MS = 60000;    // how often a window looks for a server plan that has ended
 const SELF_POLL_MS = 3000;
 const WEIGHT_POLL_MS = 10000;    // asking Sauce for my weight when the nearby data has none
 const EVENT_RETRY_MS = 30000;    // asking Sauce again for an event it could not find
@@ -130,6 +135,7 @@ let roll = null;           // roll-off tracking (rollStep) in the current event
 let evKey = null;          // the event the plan server step is in (inEventOf key), null outside
 let planFromEvent = false; // the active plan came from (or was confirmed by) this event's answer
 let missGoneAt = null;     // this window's first fresh step without an event (missedGoneAt, W1)
+let lastExpiryCheck = 0;   // when this window last looked for an ended server plan (expireServerPlan)
 let joinedSeen = null;     // the ticked clubs as last read (ids joined with ','), to see a change
 let info = {joined: 0, club: null, hint: null};    // for the Info plan line (refreshInfo)
 let uploading = false;     // a recording upload (sweep) is under way in this window
@@ -144,24 +150,26 @@ let demoKind = null;       // null | 'url' (?demo, plain browser) | 'pref' (Demo
 // Meta of a session this window started, until it is stored; ticks wait for the first attempt.
 let pendingMeta = null;    // {sessionId, meta, inFlight}
 let metaGate = {sessionId: null, ready: Promise.resolve()};
-// Rotation (per window, in memory): the turn clocks' state (turns.mjs, what the windows show), the
-// old core beside it as a silent shadow (rotation.mjs, recorded in det.old only; spec 2026-11-23
-// section 4, removed in the version after) and my own samples.
-let rot = initialTurns();
-let shadow = initialRotation();
-let shadowOk = true;       // the shadow's last step ran (det.old is null after a failed one)
+// The engine (per window, in memory): one pipeline state (engine/pipeline.mjs), stepped by rotate() and written only
+// by setEngine. The mirrors below are its parts, read by the rest of this file; setEngine is their only writer.
+let eng = initialPipeline();
+// The turn clocks' state (turns.mjs, what the windows show), the old core beside it as a silent shadow (rotation.mjs,
+// recorded in det.old only; spec 2026-11-23 section 4, removed in the version after) and my own samples.
+let rot = eng.rot;
+let shadow = eng.shadow;
+let shadowOk = eng.shadowOk;    // the shadow's last step ran (det.old is null after a failed one)
 let shadowFailed = false;  // the shadow failed once (logged once; the windows go on)
+let sideFailed = false;    // the gap warning or the wheel cue failed once (logged once; the clocks go on)
 // The power bar (powerband.mjs): its band all the time (shown with its shadow in READY and my pull),
 // its marker from 5 s into my pull.
 let band = null;
-let gaps = initialGaps();  // gaps in the team line (gaps.mjs): a rider or the group losing the wheel
-let cue = initialCue();    // the wheel to drop in behind, in the rest line (wheelcue.mjs)
+let gaps = eng.gaps;       // gaps in the team line (gaps.mjs): a rider or the group losing the wheel
+// The riders' samples, my own power and the pullers every reader takes its view of (sensors.mjs).
+let sensors = eng.sensors;
+let cue = eng.cue;         // the wheel to drop in behind, in the rest line (wheelcue.mjs)
 let restClk = initialClock();    // the rest countdown as shown: corrections absorbed or explained (clock.mjs)
 let fadedAt = null;    // the clock's last snap that this window faded in
-let powerWt = null;        // worldTime of the last self sample taken
-let hist = [];             // my power history {t, w} for my own pull start and end
-let drafts = [];           // my last DRAFT_N draft samples (W)
-let sampleT = null;        // when the newest self sample arrived, until a step has used it
+let powerWt = null;        // worldTime of the last self sample taken (the power bar; my power is the sensors')
 let grade = null;          // my grade in percent from the last self sample, null if unknown
 // The climb index of my event (terrain.mjs, buildClimbIndex): built once in the pen from Sauce's
 // route and segments, per route, laps and end (key); my place on it is my event distance. climbs is
@@ -173,7 +181,7 @@ let climbWarned = null;     // the event (sgId) whose missing climb index was lo
 let eventDist = null;      // my event distance (m) from the last self sample
 let sauceRouteDist = null; // Sauce's own route distance for me (recorded, to compare)
 // The last step's own pull event, for the recorder.
-let stepOut = {self: null};
+let stepOut = {self: eng.self};
 
 
 // ---------- storage ----------
@@ -236,8 +244,7 @@ function loadPlan() {
     if (sig !== planSig) {
         // A plan swap mid-race (server upload) keeps the puller's clock when he is still a rider.
         planSig = sig;
-        rot = carryTurns(rot, plan);
-        shadow = carryRotation(shadow, plan);
+        setEngine(pipelinePlan(eng, plan));
     }
     if (stopDemo) {
         stopDemo();
@@ -271,16 +278,9 @@ function syncDemo(now) {
     selfId = null;
     selfName = null;
     selfWeight = null;
-    rot = initialTurns();
-    shadow = initialRotation();
-    shadowOk = true;
+    setEngine(initialPipeline());
     band = null;
-    gaps = initialGaps();
-    cue = initialCue();
     powerWt = null;
-    hist = [];
-    drafts = [];
-    sampleT = null;
     grade = null;
     terrain = noTerrain();    // loaded again for Zwift
     eventDist = null;
@@ -356,75 +356,51 @@ function sessionName() {
 
 // ---------- rotation ----------
 
-// Called right before each recorder step, so the tick's `det` matches this step. The old core runs
-// first on the same inputs, as a shadow that never stops the windows; the turn clocks get the gap
-// state of the step before (gapStep runs after them).
+// The only writer of the engine state and its mirrors (rot, gaps, sensors, cue, shadow, shadowOk, stepOut). The old
+// core (shadow) never stops the windows: its error comes back in shadowError and is logged once. Nor do the gap
+// warning and the wheel cue stop the clocks: theirs comes back in sideError (their state of the step before is kept)
+// and is logged once.
+function setEngine(next) {
+    eng = next;
+    rot = next.rot;
+    gaps = next.gaps;
+    sensors = next.sensors;
+    cue = next.cue;
+    shadow = next.shadow;
+    shadowOk = next.shadowOk;
+    stepOut = {self: next.self};
+    if (next.shadowError && !shadowFailed) {
+        shadowFailed = true;
+        console.error('Paceline: the old rotation core (shadow) failed:', next.shadowError);
+    }
+    if (next.sideError && !sideFailed) {
+        sideFailed = true;
+        console.error('Paceline: the gap warning or wheel cue step failed:', next.sideError);
+    }
+}
+
+
+// Called right before each recorder step, so the tick's `det` matches this step: one engine step (engine/pipeline.mjs
+// pipelineStep; the order there: sensors, the turn clocks, the gap warning, the cue). The old core runs on the same
+// inputs as a shadow that never stops the windows. My own power is fed on every nearby update (samplePower:
+// pipelineSample), read by this step and consumed after it.
 function rotate(now) {
-    const list = currentNearby(now);
-    const here = terrainHere();
-    const inputs = {now, plan, riderIds, selfId, nearby: list, hist, drafts, grade, sampleT, terrain: here};
-    try {
-        shadow = rotationStep(shadow, inputs).state;
-        shadowOk = true;
-    } catch (e) {
-        shadowOk = false;
-        if (!shadowFailed) {
-            shadowFailed = true;
-            console.error('Paceline: the old rotation core (shadow) failed:', e);
-        }
-    }
-    const {state, self} = turnsStep(rot, {...inputs, gaps});
-    rot = state;
-    stepOut = {self};
-    sampleT = null;
-    const live = selfId !== null && selfLive(list, selfId);
-    gaps = gapStep(gaps, {
-        now, selfId,
-        positions: alignedPositions(list, riderIds).filter(p => riderIds.has(p.id)),
-        // Not in the start lock, the final sprint, standing still, or outside the event.
-        active: live && !!plan && !muted() && !rot.locked && !rot.finish && !rot.still?.still,
-        hill: rot.hill?.mode === 'pause',
-        // The riders the team must bring over the line: the plan's, else WTRL's and ZRL's 4.
-        needed: plan?.minimumFinishers > 0 ? plan.minimumFinishers : GAP_FINISHERS,
-        // Speed, power and data age of the plan riders and me, for the watch (and its power history).
-        riders: Object.fromEntries(list.filter(x => x && (x.self === true || riderIds.has(String(x.athleteId))))
-            .map(x => [String(x.athleteId), {speed: x.state?.speed, power: x.state?.power, age: x.age ?? 0}])),
-    });
-    // The wheel cue: at the start, and when my wheel changes (user, 15 Nov 2026; wheelcue.mjs).
-    // My pull ends for the cue as soon as someone is ahead of me (the next puller is confirmed only
-    // a few seconds later, and by then I am halfway back).
-    const pulling = selfId !== null && rot.front.puller === selfId && rot.frontId === selfId;
-    cue = cueStep(cue, {
-        now, startAt: rot.startAt ?? null, startPuller: selfId !== null && rot.front.puller === selfId,
-        active: live && !!plan && !muted() && !rot.finish && !rot.still?.still && rot.hill?.mode !== 'pause',
-        pulling, wheelId: cueWheel(now)?.id ?? null,
-        obsId: selfId === null ? null : wheelOf(rot.chain, selfId)});
+    // The demo keeps the 500 m finish: its pulls are faked faster than its plan, a false chaos signal for the score.
+    setEngine(pipelineStep(eng, {
+        now, plan, riderIds, selfId, nearby: currentNearby(now), grade, terrain: terrainHere(), muted: muted(),
+        turnOpts: demoKind ? {finishRule: 'fixed'} : {}, shadowStep: rotationStep, withCue: true}));
 }
 
 
-// The wheel for the cue. At the start the riders with the presence grace (who was in the pen), later
-// only those in my chain within CUE_FRESH_MS, so a dropped rider stops being my wheel within seconds
-// instead of the rotation's 20 s.
-function cueWheel(now) {
-    if (selfId === null || !plan) {
-        return null;
-    }
-    return dropWheel(plan, {selfId, presentIds: cue.kind === 'start' ? groupIds() : cueGroupIds(now)});
-}
-
-
-// The riders with my group for the cue: seen in my chain within CUE_FRESH_MS and in the line (not
-// sitting out nor hanging, turns.mjs), the puller, not cut off behind an open gap behind me.
+// The riders with my group for the cue: seen in my chain within CUE_FRESH_MS and in the line, the puller, not cut
+// off behind an open gap behind me (engine/pipeline.mjs cueGroupIds).
 function cueGroupIds(now) {
-    const cut = cutBehind(gaps, selfId);
-    const line = new Set(rot.line);
-    return [...freshIds(rot.seen, now).filter(id => line.has(id)), rot.front.puller]
-        .filter(id => id != null && !cut.has(id));
+    return pipelineCueGroupIds(eng, selfId, now);
 }
 
 
 // The wheel I follow, or drop in behind after my pull: the rider before me in plan order who is with
-// my group, skipping riders dropped (not in my chain for PRESENT_GRACE_MS) and riders cut off behind
+// my group, skipping riders dropped (not in the reference group's line, turns.mjs) and riders cut off behind
 // an open gap behind me (user, 14 Nov 2026: you let yourself drop back into the gap; the wheel is
 // the last rider of the group you are in). null without a rotation.
 function myWheel(view) {
@@ -435,12 +411,10 @@ function myWheel(view) {
 }
 
 
-// The riders with my group: the line (in my chain with the presence grace, turns.mjs), the puller,
-// not cut off behind an open gap behind me. A rider sitting out (skipped at the front) or hanging
-// behind a gap is out of the rotation, so he is not the wheel I drop in behind.
+// The riders with my group: the line, the puller, not cut off behind an open gap behind me (engine/pipeline.mjs
+// groupIds). A rider sitting out or hanging behind a gap is not the wheel I drop in behind.
 function groupIds() {
-    const cut = cutBehind(gaps, selfId);
-    return [...rot.line, rot.front.puller].filter(id => id != null && !cut.has(id));
+    return pipelineGroupIds(eng, selfId);
 }
 
 
@@ -464,13 +438,14 @@ function firstName(id) {
 }
 
 
-// What the windows show: quiet for the first seconds after rolling off (the engine goes on).
-function rotationStatus(now) {
+// What the windows show: quiet for the first seconds after rolling off (the engine goes on). `table`: the Info
+// table's, the reference group's rotation also while I am outside it (turnsStatus).
+function rotationStatus(now, {table = false} = {}) {
     if (muted()) {
         return {view: null, reason: 'noevent'};
     }
     return turnsStatus(rot, {now, plan, selfId, live: selfId !== null && selfLive(currentNearby(now), selfId),
-                             quietStart: true});
+                             quietStart: true, table});
 }
 
 
@@ -515,7 +490,8 @@ function barPower(now) {
 }
 
 
-// One sample per new self state (several nearby updates can carry the same one).
+// One sample per new self state (several nearby updates can carry the same one): the power bar, my power for the
+// sensors, my grade and distances.
 function samplePower(list, now) {
     const me = selfEntry(list);
     if (!me || !me.state) {
@@ -530,17 +506,9 @@ function samplePower(list, now) {
     // or my pull begins); the marker only in those phases (no phase: since null).
     const phase = bandPhase(now) ?? {since: null, goal: null};
     band = bandStep(band, {at: now, w: me.state.power, ...phase});
-    // After a gap in my data the old samples are no rest power to compare a jump with.
-    const last = hist[hist.length - 1];
-    if (last && now - last.t > POWER_KEEP_MS) {
-        hist = [];
-        drafts = [];
-    }
-    hist = pushHist(hist, {t: now, w: me.state.power});
-    if (Number.isFinite(me.state.draft)) {
-        drafts = [...drafts, me.state.draft].slice(-DRAFT_N);
-    }
-    sampleT = now;
+    // My power and draft for my own pull start (sensors.mjs ownFeed: after POWER_KEEP_MS without a sample the old
+    // ones are no rest power to compare a jump with), until a step has used the sample.
+    setEngine(pipelineSample(eng, list, now, {keepMs: POWER_KEEP_MS}));
     // Sauce gives the grade as a fraction (0.03 = 3 %).
     grade = Number.isFinite(me.state.grade) ? me.state.grade * 100 : null;
     eventDist = Number.isFinite(me.state.eventDistance) ? me.state.eventDistance : null;
@@ -556,11 +524,16 @@ function routePos() {
 }
 
 
-// For the engine: the index's hill here ({hill}, hill null on the flat), or undefined without the
-// index or my event distance (the engine then goes by the live grade).
+// For the engine: the index's hill here ({hill}, hill null on the flat) and the next real hill
+// ({ahead: {kind, inM}}, absent without one; the live terrain's foresight, 27 Nov 2026), or undefined
+// without the index or my event distance (the engine then goes by the live grade).
 function terrainHere() {
     const pos = routePos();
-    return pos === null ? undefined : {hill: hillAt(terrain.index.items, pos)};
+    if (pos === null) {
+        return undefined;
+    }
+    const ahead = hillAhead(terrain.index.items, pos);
+    return {hill: hillAt(terrain.index.items, pos), ...(ahead ? {ahead} : {})};
 }
 
 
@@ -834,6 +807,10 @@ function windowModel(view, reason, now) {
     restClk = clockStep(restClk, {now, trueS: resting ? view.toMyPullS : null, standing: !!view?.standing,
                                   present: resting ? rot.line.filter(id => id !== selfId) : null});
     const shown = resting ? {...view, toMyPullS: Math.floor(restClk.shownS)} : view;
+    // Outside the reference group (road groups spec 2026-11-27, Goal 5): only my gap to it, the alarm.
+    if (reason === 'outside') {
+        return groupGapModel(rot.groups?.me ?? null, {ahead: !!rot.groups?.ahead});
+    }
     const m = actionModel(shown, meanW, zone,
                           {barW: barTarget(view?.me ?? null, liveWeight(), prefs.targetUnit), chaos, band: bandW});
     return m.kind === 'rest' ? {...m, correction: restClk.label, fadeAt: restClk.fadeAt} : m;
@@ -846,7 +823,7 @@ function shownOf(now) {
         m: windowModel(view, reason, now),
         dash: dashKind(reason, {started: rot.front.puller != null}),
         meanW: barPower(now).meanW,
-        wheel: wheelToFollow(plan, selfId, view && {wheel: myWheel(view)}),
+        wheel: reason === 'outside' ? null : wheelToFollow(plan, selfId, view && {wheel: myWheel(view)}),    // a dash
         next: captainNext({plan, view, reason, pullerId: rot.front.puller}),
     });
 }
@@ -869,12 +846,13 @@ function detOf(now) {
         reason,
         prov: !!view?.provisional,    // the view shown is the provisional one after a climb (26 Nov 2026)
         wheel: view && view.wheel ? view.wheel.id : null,    // from the plan (shown)
-        wheelObs: selfId === null ? null : wheelOf(rot.chain, selfId),    // observed in my chain
+        wheelObs: selfId === null ? null : wheelOf(rot.myChain, selfId),    // observed in my chain
         wheelCue: cueView(cue, now)?.id ?? null,    // the wheel shown in the rest line (wheelcue.mjs)
         place: view ? view.place : null,    // my place in the line by plan order, puller = 1
-        placeObs: selfId === null ? null : placeOf(rot.chain, selfId),    // observed: my index in the chain, 1 = front
-        chainSize: rot.chain.length,
-        alone: !rot.chain.some(c => c.id !== selfId),
+        // My own chain (turns.mjs st.myChain), not the reference group's (st.chain), as before the road groups:
+        placeObs: selfId === null ? null : placeOf(rot.myChain, selfId),    // observed: my index in my chain, 1 = front
+        chainSize: rot.myChain.length,
+        alone: !rot.myChain.some(c => c.id !== selfId),
         gate: gate.open,    // in the TTT event (start pen to finish)
         climb: rot.climb.climbing,
         // the hill's descent (route profile or live grade), else the live grade's
@@ -883,11 +861,23 @@ function detOf(now) {
         routePos: routePos(),    // my event distance as looked up in the climb index (null: no index)
         routeDist: sauceRouteDist,    // Sauce's own route distance, to compare
         pending: rot.front.pending ? rot.front.pending.at : null,
-        selfDraft3: draftMean(drafts),
+        selfDraft3: draftMean(ownPower(sensors).drafts),
         gap: gapNow(),    // the gap warning: {kind, id, m, s, n, mine, behind, level, closing} or null
         // The turn clocks (23 Nov 2026): this step's owner change, the climb display and its trigger,
         // who hangs and who sits out.
         turn: turnDet(rot),
+        // The road groups (27 Nov 2026, groups.mjs groupsDet): {g: the groups as plan ids in road order, ref: the
+        // reference group's index, time: [the time rider] or [], out: I am outside it, ahead: ... ahead of it, done: the
+        // team's time is set}.
+        groups: groupsDet(rot.groups),
+        // The live terrain's hill, scores and indicators (terrainlive.mjs); null in the profile mode ('live' is the default).
+        terrain: terrainDet(rot),
+        // The finish score (finishscore.mjs, finishRule 'score'): {why: the reason the finish went on ('chaos' |
+        // 'line'), kept while it holds, else null; score, need, ind: [rate on, off-plan changes, drops], obs: the
+        // group's power / plan, of the last sample}; null under 'fixed' (the mod runs 'score', the default). After the
+        // finish started, score and ind are no evidence: a rider who was counted can be counted again there
+        // (invisible, latched).
+        fin: finDet(rot),
         // The old core beside them (rotation.mjs, silent): its puller, chaos and countdown, for the
         // ride report; null after a failed shadow step.
         old: oldDet(now),
@@ -1098,9 +1088,10 @@ function eventBegins(key, now) {
 
 // The event is over (the gate closed): no lock, no pending answer, the hint was shown, no status
 // that only meant this race, and a file plan loaded by the time the event was last seen (`seenAt`)
-// ends; one loaded later (the gate closed late, after a gap in the data) stays. The event last seen
-// goes too: it has ended (W1).
-function eventOver(now, seenAt) {
+// ends; one loaded later (the gate closed late, after a gap in the data) stays. The server plan of
+// this event (`key`) ends too (endsAtEventOver): the next race never starts with it. The event last
+// seen goes too: it has ended (W1).
+function eventOver(now, seenAt, key) {
     writeEventSeen(null);
     writeLock(null);
     const pend = readPending();
@@ -1119,6 +1110,7 @@ function eventOver(now, seenAt) {
         loadPlan();
         render();
     }
+    deactivate(e => endsAtEventOver(e, key));
     evKey = null;
     roll = null;
     planFromEvent = false;
@@ -1182,17 +1174,17 @@ function serverTick(now) {
     const missed = missedStep(missGoneAt, {seen, summary, ev, evKey, now});
     missGoneAt = missed.goneAt;
     if (missed.over) {
-        eventOver(now, seen.at);
+        eventOver(now, seen.at, seen.key);
     }
     const wasOpen = rideGate.open;
     const lastSeen = rideGate.seenAt;    // the old event's, before this step sees a new one
     rideGate = gateStep(rideGate, {now, ev: summary, any: !prefs.tttOnly});
     if (wasOpen && !rideGate.open) {
-        eventOver(now, rideGate.seenAt);
+        eventOver(now, rideGate.seenAt, evKey);
     }
     const change = eventChange(evKey, ev);
     if (change.over) {
-        eventOver(now, lastSeen);    // the old event was never ended (held through a gap)
+        eventOver(now, lastSeen, evKey);    // the old event was never ended (held through a gap)
     }
     if (change.begin) {
         eventBegins(ev.key, now);
@@ -1530,8 +1522,12 @@ function renderRotation(now) {
     // Wheel: the plan's wheel, so it can be memorised; amber "planned → live" while the
     // planned rider is not with the group.
     const wf = wheelToFollow(plan, selfId, view && {wheel: myWheel(view)});
+    const outside = reason === 'outside';
     if (!wf) {
         clearLine(wheelEl);
+    } else if (outside) {
+        // Outside the reference group (road groups spec 2026-11-27, Goal 5): no wheel of mine there, a dim dash.
+        textLine(wheelEl, S.noRotation, true);
     } else {
         const shown = wf.live || wf.planned;
         riderLine(wheelEl, shown, wf.live ? fmt('wheelSwap', {planned: wf.planned.name, live: wf.live.name}) : wf.planned.name, null);
@@ -1539,6 +1535,7 @@ function renderRotation(now) {
     }
     // Next (for the captain, who calls who follows, how hard and how long): the full pull line;
     // dim when it is the plan's guess (before the start, climb, alone, no data), not the live one.
+    // Outside the reference group a dim dash (captainNext gives none).
     // In chaos a dim "Order ≠ plan" instead of a guess (20 Nov 2026); the Front line below still
     // shows the real puller and his clock.
     const cn = captainNext({plan, view, reason, pullerId: rot.front.puller});
@@ -1558,6 +1555,14 @@ function renderRotation(now) {
     if (reason === 'finish' || reason === 'climb' || reason === 'descent') {
         textLine(frontEl, reason === 'finish' ? S.finishOff : reason === 'climb' ? S.climbPaused : S.descentPaused,
                  false);
+        return;
+    }
+    if (outside) {
+        // My gap to the reference group, as the Action window's alarm (user, 27 Nov 2026: "Gap on Front line"), so
+        // riders without the captain table see it too; amber behind it, plain ahead of it (red is the theme's
+        // colour, unreadable on Sauce's default red).
+        textLine(frontEl, groupGapText(groupGapModel(rot.groups?.me ?? null, {ahead: !!rot.groups?.ahead})), false);
+        cellsOf(frontEl).name.classList.toggle('pl-warn', !rot.groups?.ahead);
         return;
     }
     if (reason === 'regroup') {
@@ -1664,17 +1669,20 @@ function renderInfo(now) {
         setValue(yc, null);
     }
     const recEl = $('#pl-line-rec');
-    let rec = demoKind === 'pref' ? {text: fmt('demoLine', {time: mmss(prefs.demoUntil - now)}), live: false} :
-        selfId === null ? {text: '', live: false} : recText(now);
-    // The server's notice (an outdated Paceline) takes the line while nothing records.
-    const notice = !rec.live && demoKind !== 'pref' && prefs.serverOn && prefs.serverNotice;
-    if (notice) {
-        rec = {text: prefs.serverNotice, live: false};
-    }
-    recEl.hidden = !notice && selfId === null && demoKind !== 'pref';
-    recEl.classList.toggle('pl-demo-on', demoKind === 'pref');
-    recEl.classList.toggle('pl-rec-on', rec.live);
-    setText(recEl, rec.text);
+    const rec = demoKind === 'pref' || selfId === null ? {text: '', live: false} : recText(now);
+    // While nothing records, a custom plan server ("Custom server: …", amber) and then the
+    // server's notice (an outdated Paceline) take the line; both show without a self id too.
+    const host = customServerHost(prefs);
+    const kind = bottomKind({demo: demoKind === 'pref', live: rec.live, custom: !!host,
+                             notice: !!(prefs.serverOn && prefs.serverNotice)});
+    const text = kind === 'demo' ? fmt('demoLine', {time: mmss(prefs.demoUntil - now)}) :
+        kind === 'custom' ? fmt('customServerLine', {host}) :
+        kind === 'notice' ? prefs.serverNotice : rec.text;
+    recEl.hidden = kind === 'ready' && selfId === null;
+    recEl.classList.toggle('pl-demo-on', kind === 'demo');
+    recEl.classList.toggle('pl-custom-on', kind === 'custom');
+    recEl.classList.toggle('pl-rec-on', kind === 'rec');
+    setText(recEl, text);
     renderRotation(now);
     renderTable(now);
     fitInfo();
@@ -1715,39 +1723,52 @@ function tableRows() {
 
 // The whole rotation, from the rider pulling (before the start from plan #1): me highlighted, the
 // rider pulling in bold. Before the start always, during the ride in captain mode with its table
-// option (tableShown; user, 13 Nov 2026). Then its first row is the front (bold, his time left, or
-// ▲ / ▼ / – while the rotation pauses) and the next rider in the line is set apart from the rest
-// below him; no labels, the place says it. The table keeps the plan order (turnTable, spec
-// 2026-11-23 section 2): a rider hanging behind a gap or sitting out after a skip stays dim in his
-// slot (the first hanging one with the gap's metres); only riders gone from the group are last,
-// dim, below a thin line (user, 14 Nov 2026). The old core's chaos never reaches the windows.
+// option (tableShown; user, 13 Nov 2026). Then its front row (the reference group's first: the
+// rider pulling, bold, his time left, or ▲ / ▼ / – while the rotation pauses) and the next rider in
+// the line are set apart from the rest below them; no labels, the place says it. The table keeps the
+// plan order (turnTable, spec 2026-11-23 section 2): a rider hanging behind a gap or sitting out after
+// a skip stays dim in his slot (the first hanging one with the gap's metres); only riders without
+// data are last, dim, below a thin dashed line (user, 14 Nov 2026). Road groups (spec 2026-11-27
+// road groups, layout B): the groups in road order, a thin line above each but the first; the
+// reference group has the rotation, every other group is dim with its gap to it on its first row
+// ("+1177 m · 2:21"; riders past the line: "finished"). The table stays one row per plan rider: the
+// lines are borders, so the window never grows when a group splits. The old core's chaos never
+// reaches the windows.
 function renderTable(now) {
     const table = $('#pl-table');
-    const {view, reason} = rotationStatus(now);
+    const {view, reason} = rotationStatus(now, {table: true});    // the reference group's, also when I am outside
     const pullerId = rot.front.puller;
     table.hidden = !tableShown({plan, always: prefs.showNext && prefs.showRotation, pullerId, reason});
     if (table.hidden) {
         return;
     }
-    const started = pullerId != null && reason !== 'still';
+    const started = tableStarted(rot, {reason});
     const rows = turnTable(plan, {st: rot, started, selfId});
     const els = tableRows();
     const front = tableFront();
-    const offPlan = front && reason === 'chaos' && rows.length > 0;
+    // The front row: the reference group's first (its rider pulling), wherever the group sits; none when the
+    // team's time is set (no reference group).
+    const frontRow = front ? rows.findIndex(row => row.ref) : -1;
+    const offPlan = frontRow >= 0 && reason === 'chaos';
     const text = {text: S.orderOffPlan};
-    const slots = offPlan ? [rows[0], text, ...rows.slice(1)] : front ? [...rows, {...text, slot: true}] : rows;
-    const nextAt = offPlan ? 1 : front ? slots.findIndex((row, i) => i > 0 && row.rider && row.state === 'line') : -1;
-    const droppedAt = slots.findIndex(row => row.rider && !row.present);    // they come last, set apart below
+    const slots = offPlan ? [...rows.slice(0, frontRow + 1), text, ...rows.slice(frontRow + 1)] :
+        front ? [...rows, {...text, slot: true}] : rows;
+    const nextAt = offPlan ? frontRow + 1 : frontRow >= 0 ?
+        slots.findIndex((row, i) => i > frontRow && row.rider && row.ref && row.state === 'line') : -1;
+    // Riders without data come last, set apart below (a ghost of a group keeps his group's place).
+    const droppedAt = slots.findIndex(row => row.rider && row.state === 'gone' && row.group === null);
     slots.forEach((row, i) => {
         const el = els[i];
         const c = cellsOf(el);
         el.classList.toggle('pl-gap-after', i === nextAt && i + 1 !== droppedAt);
         el.classList.toggle('pl-dropped-first', i === droppedAt && i > 0);
-        el.classList.toggle('pl-top', front && (i === 0 || i === nextAt));    // the two to call out, larger
+        el.classList.toggle('pl-group-first', !!row.groupFirst);
+        el.classList.toggle('pl-top', i === frontRow || (frontRow >= 0 && i === nextAt));    // the two to call out, larger
         el.classList.toggle('pl-trow-slot', !!row.slot);    // the empty slot keeps its height (CSS)
         el.classList.remove('pl-planned');    // only the front row below gets it, for a provisional view
         if (!row.rider) {
-            el.classList.remove('pl-me', 'pl-pulling', 'pl-absent', 'pl-hang', 'pl-offplan');
+            el.classList.remove('pl-me', 'pl-pulling', 'pl-absent', 'pl-hang', 'pl-offplan', 'pl-group-other',
+                                'pl-ghost');
             textLine(el, row.text, true);
             return;
         }
@@ -1757,21 +1778,34 @@ function renderTable(now) {
         el.classList.toggle('pl-pulling', row.pulling);
         el.classList.toggle('pl-absent', row.state === 'gone');
         el.classList.toggle('pl-hang', row.state === 'hanging' || row.state === 'out');    // dim, in his slot
-        el.classList.toggle('pl-offplan', offPlan && i > 1 && row.present);
+        el.classList.toggle('pl-group-other', !row.ref && row.state !== 'gone');    // not in the rotation: dim
+        el.classList.toggle('pl-ghost', row.ghost);    // his data stopped: dim at his last place
+        el.classList.toggle('pl-offplan', offPlan && i > frontRow + 1 && row.ref && row.present);
         setText(c.label, '');    // the place says it (user, 13 Nov 2026)
         setText(c.num, fmt('place', {n: row.number}));
         paint(c.sw, row.rider.color);
         setText(c.name, row.rider.name);
-        let value = row.gapM === null ? pullOf(row.rider) : {clock: fmt('gapM', {m: row.gapM})};
-        if (front && i === 0) {
+        let value = row.finished ? {clock: S.groupFinished} : row.gap ? {clock: groupRowText(row.gap)} :
+            row.gapM !== null ? {clock: fmt('gapM', {m: row.gapM})} : row.pull ? pullOf(row.rider) : null;
+        if (i === frontRow) {
+            // A reference group without an owner (the time rider alone, a fresh reference group): a dash.
             value = reason === 'climb' ? {clock: S.dashClimb} : reason === 'descent' ? {clock: S.dashDescent} :
-                reason === 'finish' || reason === 'regroup' ? {clock: S.noRotation} : view && row.pulling ? frontClock(view) : value;
+                reason === 'finish' || reason === 'regroup' ? {clock: S.noRotation} : view && row.pulling ? frontClock(view) :
+                started && !row.pulling ? {clock: S.noRotation} : value;
             // The provisional clock (after a climb, order not confirmed) is dim, like the Front line
             // (user, 26 Nov 2026: "Dim in Info only"); it is the clear puller's, so only on his row.
             el.classList.toggle('pl-planned', !!view?.provisional && row.pulling);
         }
         setValue(c, value);
     });
+}
+
+
+// A group's gap to the reference group on its first row: "+1177 m · 2:21" behind it, "−100 m · 0:12" ahead
+// of it; metres only without a time.
+function groupRowText(gap) {
+    const key = (gap.ahead ? 'groupRowAhead' : 'groupRowBehind') + (gap.s === null || gap.s === undefined ? 'M' : '');
+    return fmt(key, {m: gap.m, t: clock(gap.s)});
 }
 
 
@@ -1943,8 +1977,8 @@ function renderAction(now) {
     const quiet = muted();
     if (mode === 'rest') {
         // The Rest window shows only the rest: it disappears completely, background included, outside
-        // a TTT and during my pull and from READY on while an Action window is open (vanishes).
-        const vanish = applyVanish(vanishes({mode, quiet, model: m, actionOpen: windowOpen('action', now, aliveEntries())}));
+        // a TTT and during my pull; READY it shows until my pull begins (vanishes).
+        const vanish = applyVanish(vanishes({mode, quiet, model: m}));
         show($('#pl-demo-badge'), demoBadge({demo: demoKind === 'pref', vanish}));    // W12
         renderRestRow(vanish ? {kind: 'blank'} : m, reason);
         // Tell the Action windows at once whether this window shows the countdown (W2), and what it
@@ -1962,6 +1996,12 @@ function renderAction(now) {
     show($('#pl-demo-badge'), demoBadge({demo: demoKind === 'pref', vanish: applyVanish(quiet)}));
     const alive = aliveEntries();    // parsed once per render
     actPhase = phaseStep(actPhase, {phase: actionPhase(m), now});
+    // Outside the reference group (road groups spec 2026-11-27, Goal 5): only the alarm, my gap to it; no fields, no
+    // countdown, no pull, whatever the Rest window does (it has vanished).
+    renderAlarm(m.kind === 'groupGap' ? m : null);
+    if (m.kind === 'groupGap') {
+        return;
+    }
     const handBack = restHandBack({shows: restShows(alive, {now, selfId: ME}), phase: actPhase, now});
     const restOpen = restTakes({restOpen: windowOpen('rest', now, alive), restShown: restClockOpen(now, alive),
                                 handBack, model: m});
@@ -1984,6 +2024,19 @@ function renderAction(now) {
         renderTriple(m, me, now);
     } else {
         renderRestRow(m, reason);
+    }
+}
+
+
+// The alarm outside the reference group in the whole box (null: none): red, white text and edge like a critical gap
+// ("GAP +1177 m · 2:21"); ahead of it (a small breakaway: "GAP −100 m · 0:12") neutral, not red.
+function renderAlarm(m) {
+    const el = $('#pl-act-alarm');
+    $('#pl-act').classList.toggle('pl-alarm', !!m);
+    show(el, !!m);
+    if (m) {
+        setText(el, groupGapText(m));
+        el.classList.toggle('pl-ahead', !!m.ahead);
     }
 }
 
@@ -2051,7 +2104,7 @@ function myRider(view) {
 }
 
 
-// The rest row: the countdown and my place, READY in its last seconds; the dash says why there is
+// The rest row: the countdown and my place, READY once under 1 s (display.mjs restLine); the dash says why there is
 // nothing (dim ▲ / ▼, amber ?), quiet means empty; 'blank' shows nothing at all.
 function renderRestRow(m, reason) {
     $('#pl-act').classList.remove('pl-fields-clock');
@@ -2079,12 +2132,11 @@ function renderRestRow(m, reason) {
     if (!resting) {
         return;
     }
-    const ready = m.next || m.timeS === 0;
     // "26s": the "s" half size, set low like the units (user, 13 Nov 2026); "5:47" and READY plain.
-    const text = ready ? S.ready : restClock(m.timeS);
-    const secs = !ready && text.endsWith(S.secUnit);
-    setText($('#pl-act-cnum'), (standing ? '\u2265' : '') + (secs ? text.slice(0, -S.secUnit.length) : text));
-    setText($('#pl-act-cunit'), secs ? S.secUnit : '');
+    // The clock runs on through the last seconds; READY only at 0 (display.mjs restLine).
+    const {num, unit, ready} = restLine(m);
+    setText($('#pl-act-cnum'), num);
+    setText($('#pl-act-cunit'), unit);
     clockEl.classList.toggle('pl-warn', !!m.warn);
     snapFade(m, $('#pl-act-cnum'), corr, ready);
     if (m.place !== null) {
@@ -2134,7 +2186,9 @@ function renderOverLine(m, reason, dk) {
     // The same line carries a gap in the line (user, 13 Nov 2026): mine first (amber, I must close
     // it), then the standing clock, then someone else's gap (dim, the puller deals with it). A gap
     // that is closing comes after the standing clock too (green when mine or critical).
-    // The early stage only when it is mine (close up before the draft is gone).
+    // The early stage only when it is mine (close up before the draft is gone), and only as a weak
+    // grey hint (27 Nov 2026, user: a hint you need not react to): it is not urgent, not green, and
+    // ranks like someone else's acceptable gap. Amber and green are for the full warning.
     const g0 = resting || chaosRest ? gapNow() : null;
     const g = g0 && (g0.level === 'full' || g0.mine) ? g0 : null;
     const over = $('#pl-act-over');
@@ -2142,7 +2196,8 @@ function renderOverLine(m, reason, dk) {
     // stays dim. A critical gap of someone else goes before the standing clock. Green instead of amber
     // while the gap is closing (user, 17 Nov 2026: the rider behind closes it himself): then it is
     // not urgent and ranks like someone else's gap, after the standing clock and a wheel change.
-    const urgent = !!g && (g.mine || g.critical) && !g.closing;
+    const full = !!g && g.level === 'full';
+    const urgent = full && (g.mine || g.critical) && !g.closing;
     // The wheel to drop in behind at the start, or when it changes (user, 15 Nov 2026): kit colour
     // and name, amber when it is not the plan's (that rider is dropped). After my own and critical
     // gaps; the start cue also after the standing clock and other gaps, a change goes before them.
@@ -2156,7 +2211,7 @@ function renderOverLine(m, reason, dk) {
     over.classList.toggle('pl-gap-warn', urgent);
     over.classList.toggle('pl-corr', !!corr);
     over.classList.toggle('pl-corr-sooner', !!corr && (corr.deltaS < 0 || corr.kind === 'readyOff'));
-    over.classList.toggle('pl-gap-closing', !!g && (g.mine || g.critical) && g.closing && !cueRider && !standing && !corr);
+    over.classList.toggle('pl-gap-closing', full && (g.mine || g.critical) && g.closing && !cueRider && !standing && !corr);
     over.classList.toggle('pl-cue', !!cueRider);
     over.classList.toggle('pl-cue-swap', !!cueRider && cueId !== plannedWheel(plan, selfId)?.id);
     show($('#pl-act-overlbl'), !!cueRider);
@@ -2209,9 +2264,10 @@ function cutParts(key, vars, cutKey) {
 
 
 // The clock's correction for the rest line: "DANA out −40s", "DANA back +1:10", "−25s", "READY off +36s".
+// The Rest window keeps its seconds in READY (restLine), so there "READY off" is just "+36s".
 function correctionParts(c) {
     const delta = deltaText(c.deltaS);
-    if (c.kind === 'readyOff') {
+    if (c.kind === 'readyOff' && mode !== 'rest') {
         return plainParts(fmt('corrReadyOff', {delta}));
     }
     if (c.kind === 'out' || c.kind === 'back') {
@@ -2244,36 +2300,43 @@ function gapParts(g) {
 // when the team needs the riders cut off (always the group behind me), amber for a rider or a split
 // the team can spare; green while it is closing (user, 17 Nov 2026). Ease off; the target does not
 // count then.
-// text: a strings key instead of the text by kind ('gapMe', or what restGapBand gives for the
-// recovery fields in chaos).
-function renderGapBand(on, g, text = null) {
-    const band = $('#pl-act-gap');
+// band: what restGapBand gives for the recovery fields in chaos ({text, critical, closing, early}:
+// a strings key instead of the text by kind, and the colour flags it decided, so the tested function
+// is what paints). Without it (the pull) the flags come from g: a full gap, never early.
+function renderGapBand(on, g, band = null) {
+    const el = $('#pl-act-gap');
     $('#pl-act-bar').classList.toggle('pl-gapped', on);
-    show(band, on);
+    show(el, on);
     if (!on) {
         return;
     }
-    band.dataset.kind = g.kind;
-    band.dataset.critical = g.critical ? '1' : '';
-    band.dataset.closing = g.closing ? '1' : '';
+    el.dataset.kind = g.kind;
+    // My early gap in the chaos recovery fields is the grey hint (27 Nov 2026, restGapBand): never
+    // the critical red or the closing green.
+    const {early, critical, closing} = gapBandFlags(g, band);
+    el.dataset.early = early ? '1' : '';
+    el.dataset.critical = critical ? '1' : '';
+    el.dataset.closing = closing ? '1' : '';
+    const text = band?.text ?? null;
     const gap = gapAmount(g);
-    setText(band, text === 'gapMe' || text === 'gapInfoAhead' ? fmt(text, {gap}) :
+    setText(el, text === 'gapMe' || text === 'gapInfoAhead' ? fmt(text, {gap}) :
         g.kind === 'group' ? fmt('gapGroup', {gap}) :
         g.kind === 'one' ? fmt('gapOne', {name: firstName(g.id).toUpperCase(), gap}) :
         fmt('gapSplit', {n: g.n, gap}));
 }
 
 
-// The early stage during my pull (user, 13 Nov 2026): the bar stays, with an amber edge, and the
-// label under my power now says how far back it is ("▼ 9 m"). Short, so the middle never widens.
-// While the gap is closing (user, 17 Nov 2026) the bar keeps its normal look (a green edge would melt
-// into its green zone) and only the label turns green.
+// The early stage during my pull (user, 13 Nov 2026): the bar stays, with an edge, and the label
+// under my power now says how far back it is ("▼ 9 m"). Short, so the middle never widens.
+// Since 27 Nov 2026 (user: a weak grey hint you need not react to) the edge and the label
+// are the same fixed grey (--pl-hint, the chaos band's grey, on every theme): amber is for the full
+// warning (the band). While the gap is closing (user, 17 Nov 2026) the bar keeps its normal look;
+// the label stays grey then too (it used to turn green, but green is for the full warning's closing now).
 function renderGapEarly(on, g) {
     $('#pl-act-bar').classList.toggle('pl-gap-early', on && !g.closing);
-    const label = $('#pl-act-nowlbl');
-    label.classList.toggle('pl-gap-warn', on);
-    label.classList.toggle('pl-gap-closing', on && g.closing);
-    setText(label, on ? fmt('gapEarly', {m: g.m}) : S.nowLabel);
+    const lbl = $('#pl-act-nowlbl');
+    lbl.classList.toggle('pl-gap-hint', on);
+    setText(lbl, on ? fmt('gapEarly', {m: g.m}) : S.nowLabel);
 }
 
 
@@ -2374,7 +2437,8 @@ function myPowerNow(now) {
 
 function mySmooth5(now) {
     const entry = selfEntry(currentNearby(now));
-    return smooth5({on: winSettings.recSmooth5, sauce: entry?.stats?.power?.smooth?.['5'], hist, now});
+    return smooth5({on: winSettings.recSmooth5, sauce: entry?.stats?.power?.smooth?.['5'], hist: ownPower(sensors).hist,
+                    now});
 }
 
 
@@ -2427,7 +2491,7 @@ function renderFields(slots, me, now, reason, clockModel = null) {
         return;
     }
     const b = fieldsGapBand(g, reason);
-    renderGapBand(!!b, g, b?.text);
+    renderGapBand(!!b, g, b);
 }
 
 
@@ -2502,11 +2566,23 @@ function tick() {
 }
 
 
+// A server plan 12 h after its event's start goes (serverEnded), also in a window that stays open
+// for days or with the plan server off. Every window may do it, in the demo too: it is idempotent.
+function expireServerPlan(now) {
+    lastExpiryCheck = now;
+    deactivate(e => serverEnded(e, {now}));
+}
+
+
 // Fallback clock: steps only when no nearby update has stepped for FALLBACK_STEP_MS, so the
 // 120 s stop also fires when Zwift stops sending data (an empty or stale list still steps).
-// Otherwise it only redraws, so the clocks tick evenly between updates.
+// Otherwise it only redraws, so the clocks tick evenly between updates. At most once per
+// EXPIRY_CHECK_MS it looks for an ended server plan (no library read every FALLBACK_POLL_MS).
 function fallbackTick() {
     syncDemo(Date.now());
+    if (Date.now() - lastExpiryCheck >= EXPIRY_CHECK_MS) {
+        expireServerPlan(Date.now());
+    }
     if (Date.now() - lastStepAt >= FALLBACK_STEP_MS) {
         tick();
     } else {
@@ -2635,6 +2711,7 @@ export async function main(m = 'info') {
     }
     $('#pl-box').addEventListener('click', openSettings);
     demoKind = wantedDemo(Date.now());
+    expireServerPlan(Date.now());    // an old server plan goes before the first plan is loaded
     loadPlan();
     onLibraryChange(() => {
         loadPlan();

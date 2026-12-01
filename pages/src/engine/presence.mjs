@@ -1,7 +1,7 @@
 // Which Paceline windows are open (user, 13 Nov 2026): every window writes a sign of life under its
 // own private key every ALIVE_REFRESH_MS ({mode, at, clock, shows}); a window not heard for
 // ALIVE_STALE_MS counts as closed. One key per window, so windows never overwrite each other. The Rest window hides
-// from READY on only while an Action window is open, and an Action window without the countdown shows
+// only during my pull (it shows READY itself), and an Action window without the countdown shows
 // it anyway while no Rest window is open, so no set of windows leaves the rider without it. The Rest
 // window's sign of life says whether it shows its countdown (clock, audit fixes, 20 Nov 2026, W2):
 // the Action window hands the countdown over only to one that does (restClockShown), or back to one
@@ -20,7 +20,7 @@ export function aliveKey(id) {
 
 
 // What a Rest window can say it shows (display.mjs restShowsOf; final review, 21 Nov 2026, I-1).
-export const REST_SHOWS = ['clock', 'pull', 'ready', 'dash'];
+export const REST_SHOWS = ['clock', 'pull', 'ready', 'dash', 'gap'];    // 'gap': vanished for the alarm (road groups)
 
 
 // A stored sign of life, or null when it is not one. clock: the window shows its countdown (only

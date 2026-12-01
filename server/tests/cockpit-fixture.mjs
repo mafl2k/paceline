@@ -49,7 +49,7 @@ export function plan(name, rows) {
 }
 
 
-// Kettenfett RC (the link cookie as makeClub's) with Rollers 19:30 and Sprockets 19:40, then the
+// Kettenfett RC (its person Lena and her device cookie as makeClub's) with Rollers 19:30 and Sprockets 19:40, then the
 // versions and entries of the cockpit spec's example, in this order (one id counter: c00001, c00002,
 // …), all for DATE; every rider 60 s and 300 W unless said:
 //   f1 Rollers 'fast' (live) 1001-1006 · s1 Rollers 'slow' 1001, 1002 at 280 W, 1003, 1005, 1006 ·
@@ -58,7 +58,7 @@ export function plan(name, rows) {
 //   entry for 'fast' 1001-1005.
 export function cockpitClub() {
     const made = makeClub({teams: []});
-    const {club, cookie} = made;
+    const {club, person, cookie} = made;
     const setup = T('2026-11-10T10:00:00Z');
     for (const [name, start] of [['Rollers', '19:30'], ['Sprockets', '19:40']]) {
         addTeam(club, {name, start}, {slugTaken: () => false, now: setup});
@@ -93,5 +93,5 @@ export function cockpitClub() {
         source: 'upload', team: 'rollers', forPlan: ids.fast, forDate: DATE, via: 'file',
         json: plan('Rollers', rows(['1001', '1002', '1003', '1004', '1005'])), text: null,
     }, {now: T('2026-11-19T18:05:00Z'), newId});
-    return {club, cookie, ids, newId};
+    return {club, person, cookie, ids, newId};
 }

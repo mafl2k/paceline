@@ -605,6 +605,16 @@ test('dropsAtEventBegin: a server plan of another event, and a file plan that ha
 });
 
 
+test('endsAtEventOver: only the active server plan of the ended event', () => {
+    const e = {sig: 'RE5CFQ', source: 'server', eventKey: '4567890:1763577060000'};
+    assert.equal(V.endsAtEventOver(e, '4567890:1763577060000'), true);
+    assert.equal(V.endsAtEventOver(e, '4567891:1763580000000'), false);
+    assert.equal(V.endsAtEventOver(e, null), false);
+    assert.equal(V.endsAtEventOver({...e, source: 'file'}, '4567890:1763577060000'), false);
+    assert.equal(V.endsAtEventOver(null, '4567890:1763577060000'), false);
+});
+
+
 test('eventOverStatus: what only meant "in this race" goes, other errors stay', () => {
     const p = {serverOpensAt: 5, serverOpensLabel: 'Rollers', serverFits: 2, serverError: 'notfound',
                serverSig: 'RE5CFQ', serverNotice: 'hi'};

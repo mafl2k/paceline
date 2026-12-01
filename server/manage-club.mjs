@@ -1,5 +1,6 @@
 // The club settings' forms (spec §5.2), urlencoded POSTs behind the club gate (manage.mjs): the
-// club's name and zone, rider removal, recording delete and the rider code. There is no recording
+// club's name and zone, rider removal, recording delete, the rider code and the help card ("Get help
+// from the operator", support.mjs). There is no recording
 // download: only the operator opens the files (spec §7.7). Each form handler gets (req, res, ctx,
 // cid, form) with the principal's club id and answers 303 to the club settings with a flash (done,
 // manage-page.mjs), a refusal on the club settings, or a page of its own (settings-page.mjs).
@@ -17,6 +18,7 @@ import {decodeEntities} from '../pages/src/engine/plan.mjs';
 import {localDay, localHHMM} from './time.mjs';
 import {entryLine} from './erasures.mjs';
 import {operatorAddress, operatorRemovalMail} from './mail-content.mjs';
+import {cleanNote, allowSupport, stopSupport, supportOf} from './support.mjs';
 
 // A new rider code is drawn at most this often while its hash belongs to another club (50 bits:
 // a second draw already never happens in practice).
@@ -327,8 +329,41 @@ function codeAction(req, res, ctx, cid, form) {
 }
 
 
+// POST /manage/support (note): Allow the operator in for 7 days with the note (optional, one line of
+// at most 200 characters, cleaned; else 400 and nothing changes). While on, it renews to 7 days from
+// now and replaces the note. The club log notes it (support.mjs allowSupport). The captain's only
+// (manage.mjs OPERATOR_BARRED).
+function supportAction(req, res, ctx, cid, form) {
+    const note = cleanNote(form.get('note'));
+    if (note === null) {
+        refuse(res, ctx, cid, t('help-note-bad'), {place: SETTINGS});
+        return;
+    }
+    const saved = attempt(res, ctx, cid, c => allowSupport(c, note, ctx.now), {place: SETTINGS});
+    if (saved) {
+        const club = ctx.store.get(cid);
+        done(res, ctx, cid, SETTINGS, t('help-allowed', {day: localDay(supportOf(club, ctx.now).until, club.tz)}));
+    }
+}
+
+
+// POST /manage/support/stop: the help request ends now, and every operator session of the club with
+// it (the next request of the operator view falls through). Logged when one was running; a request
+// left after its end is cleared without a log line; none at all changes nothing. The same flash
+// either way.
+function supportStop(req, res, ctx, cid) {
+    ctx.admin?.operators.endClub(cid);
+    if (ctx.store.get(cid).support != null && !attempt(res, ctx, cid, c => stopSupport(c, ctx.now), {place: SETTINGS})) {
+        return;
+    }
+    done(res, ctx, cid, SETTINGS, t('help-stopped'));
+}
+
+
 // path -> handler
 export const CLUB_FORMS = {
+    '/manage/support': supportAction,
+    '/manage/support/stop': supportStop,
     '/manage/club': clubAction,
     '/manage/rider/remove': riderAction,
     '/manage/logs/delete': deleteRecording,

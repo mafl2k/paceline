@@ -459,6 +459,8 @@ test('readBody tells a client abort from node\'s request timeout', async () => {
 
 test('logPath: tokens and Zwift IDs out', () => {
     assert.equal(logPath('/m/AbCdEfGhIjKlMnOpQrStUv'), '/m/…');
+    // the sign-in mail's link (device sign-in): its token never reaches the log either
+    assert.equal(logPath('/s/AbCdEfGhIjKlMnOpQrStUv'), '/s/…');
     assert.equal(logPath('/api/v3/rider/1001'), '/api/v3/rider/…');
     assert.equal(logPath('/api/v3/rider/7'), '/api/v3/rider/…');
     assert.equal(logPath('/api/plan/by-athlete/5100005'), '/api/plan/by-athlete/…');
@@ -497,8 +499,46 @@ test('a failed request logs its path without IDs and the error kind without its 
 test('redactPath', () => {
     assert.equal(redactPath('/m/AbCdEfGhIjKlMnOpQrStUv'), '/m/…');
     assert.equal(redactPath('/t/x/y'), '/t/…/y');
+    assert.equal(redactPath('/s/AbCdEfGhIjKlMnOpQrStUv'), '/s/…');
+    assert.equal(redactPath('/s/x/y'), '/s/…/y');
+    // an invite link (captain accounts)
+    assert.equal(redactPath('/i/abc_DEF-123456789012345'), '/i/…');
+    assert.equal(redactPath('/i/abc_DEF-123456789012345?x=1'), '/i/…');
+    assert.equal(logPath('/i/abc_DEF-123456789012345'), '/i/…');
+    assert.equal(redactPath('/signin/code'), '/signin/code');
+    assert.equal(redactPath('/static/app.css'), '/static/app.css');
     assert.equal(redactPath('/manage'), '/manage');
     assert.equal(redactPath('/api/v3/rider/1001'), '/api/v3/rider/1001');
+});
+
+
+test('an aborted POST /i/<token> logs the path without its token; the invite stays', async () => {
+    const {makeClub, storeClub} = await import('./manage-helpers.mjs');
+    const {addInvite} = await import('../members.mjs');
+    const srv = await startServer();
+    const lines = [];
+    const old = {warn: console.warn, error: console.error};
+    console.warn = (...a) => lines.push(a.join(' '));
+    console.error = (...a) => lines.push(a.join(' '));
+    try {
+        const c = makeClub();
+        const {token} = addInvite(c.club, {role: 'club', teams: [], by: null}, Date.now());
+        storeClub(srv.store, c);
+        const socket = net.connect(Number(new URL(srv.base).port), '127.0.0.1');
+        await new Promise(r => socket.once('connect', r));
+        socket.write(`POST /i/${token} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 1000\r\n\r\nx=`);
+        await new Promise(r => setTimeout(r, 50));
+        socket.destroy();
+        for (let i = 0; i < 100 && lines.length === 0; i++) {
+            await new Promise(r => setTimeout(r, 20));
+        }
+        assert.ok(lines.some(l => l === 'request aborted by the client: POST /i/…'), lines.join('\n'));
+        assert.ok(!lines.join('\n').includes(token));
+        assert.equal(srv.store.get('k7f3q9x2m4').invites.length, 1);
+    } finally {
+        Object.assign(console, old);
+        await srv.stop();
+    }
 });
 
 

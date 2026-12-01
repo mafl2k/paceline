@@ -53,8 +53,8 @@ function setup({script, env, clock = {now: START}} = {}) {
 }
 
 const mail = (over = {}) => ({
-    kind: 'new-link', to: 'captain@example.org', subject: 'Paceline: new link for Kettenfett RC',
-    text: 'Hello.\nOpening it ends the old link.\n', budget: 'other', ...over,
+    kind: 'confirm-club', to: 'captain@example.org', subject: 'Paceline: confirm your club Kettenfett RC',
+    text: 'Hello.\nOpen it within 24 hours.\n', budget: 'other', ...over,
 });
 
 const reply = code => () => Promise.reject(new MailError('reply', code));
@@ -67,12 +67,12 @@ test('queued mail is sent with a built message', async () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].envelope.to, 'captain@example.org');
     assert.equal(calls[0].envelope.from, 'paceline@example.org');
-    assert.match(calls[0].envelope.data, /^Subject: Paceline: new link for Kettenfett RC\r$/m);
+    assert.match(calls[0].envelope.data, /^Subject: Paceline: confirm your club Kettenfett RC\r$/m);
     assert.match(calls[0].envelope.data, /^From: Paceline <paceline@example\.org>\r$/m);
     assert.match(calls[0].envelope.data, /@ttt-beta\.example\.org>\r$/m);   // Message-ID host
     assert.equal(calls[0].options.ehlo, 'ttt-beta.example.org');
     assert.equal(calls[0].smtp.host, 'smtp.example.org');
-    assert.deepEqual(mailer.results(), [{at: START, kind: 'new-link', code: 250}]);
+    assert.deepEqual(mailer.results(), [{at: START, kind: 'confirm-club', code: 250}]);
     mailer.close();
 });
 
@@ -144,7 +144,7 @@ test('a 5xx reply is final', async () => {
     await settle();
     assert.equal(calls.length, 1);
     assert.equal(scheduled.length, 0);
-    assert.deepEqual(mailer.results(), [{at: START, kind: 'new-link', code: 550}]);
+    assert.deepEqual(mailer.results(), [{at: START, kind: 'confirm-club', code: 550}]);
     // reply without a code (AUTH not offered) is not a 5xx: it is retried
     const b = setup({script: [reply(null)]});
     b.mailer.send(mail());
@@ -216,6 +216,115 @@ test('per address: 3 an hour, 10 a day, any letter case', () => {
 });
 
 
+test('budget signin: 5 an hour and 20 a day per address, apart from the shared 3 and 10', () => {
+    const {mailer, clock} = setup();
+    const signin = (over = {}) => mail({budget: 'signin', kind: 'sign-in', ...over});
+    for (let i = 0; i < 5; i++) {
+        assert.equal(mailer.send(signin({to: i % 2 ? 'Captain@Example.org' : 'captain@example.org'})), true, `sign-in ${i}`);
+    }
+    assert.equal(mailer.send(signin()), false, 'the 6th within the hour');
+    assert.equal(mailer.send(signin({to: 'cleo@example.org'})), true, 'another address');
+    // the shared limiter of the other budgets is untouched by the 5 sign-in mails
+    for (let i = 0; i < 3; i++) {
+        assert.equal(mailer.send(mail({budget: 'other'})), true, `other ${i}`);
+    }
+    assert.equal(mailer.send(mail({budget: 'other'})), false, 'the 4th other mail');
+    // and the other way round: those 3 do not count against the sign-in hour
+    clock.now = START + HOUR + 1;
+    assert.equal(mailer.send(signin()), true, 'an hour later');
+    // 20 a day: 6 so far; 5 more in each of the next hours: 11, 16, then 4 up to 20
+    for (let h = 2; h <= 4; h++) {
+        clock.now = START + h * HOUR + 2;
+        const n = h < 4 ? 5 : 4;
+        for (let i = 0; i < n; i++) {
+            assert.equal(mailer.send(signin()), true, `hour ${h} mail ${i}`);
+        }
+    }
+    clock.now = START + 5 * HOUR;
+    assert.equal(mailer.send(signin()), false, 'the 21st within the day');
+    clock.now = START + DAY + 2;
+    assert.equal(mailer.send(signin()), true, 'the next day');
+    mailer.close();
+});
+
+
+test('budget signin: its own daily total, capped by MAIL_MAX_PER_DAY, counted apart from other', () => {
+    const {mailer} = setup({env: {MAIL_MAX_PER_DAY: '2'}});
+    const signin = to => mail({budget: 'signin', kind: 'sign-in', to});
+    assert.equal(mailer.send(signin('a1@example.org')), true);
+    assert.equal(mailer.send(signin('a2@example.org')), true);
+    assert.equal(mailer.send(signin('a3@example.org')), false, 'the 3rd of the day');
+    assert.equal(mailer.send(mail({to: 'a4@example.org'})), true, 'other has its own counter');
+    assert.equal(mailer.send(mail({to: 'a5@example.org'})), true);
+    assert.equal(mailer.send(mail({to: 'a6@example.org'})), false);
+    mailer.close();
+});
+
+
+test('budget signin: a refused sign-in mail uses up no limit, and sweep drops its counters', () => {
+    const {mailer, clock} = setup({env: {MAIL_MAX_PER_DAY: '1'}});
+    const signin = to => mail({budget: 'signin', kind: 'sign-in', to});
+    assert.equal(mailer.send(signin('ben@example.org')), true);
+    for (let i = 0; i < 6; i++) {
+        assert.equal(mailer.send(signin('cleo@example.org')), false);
+    }
+    clock.now = START + 1;
+    assert.equal(mailer.sweep(), 0, 'inside the day');
+    clock.now = START + DAY;
+    // one address and the daily total of the signin budget
+    assert.equal(mailer.sweep(), 2);
+    assert.equal(mailer.sweep(), 0);
+    assert.equal(mailer.send(signin('cleo@example.org')), true);
+    mailer.close();
+});
+
+
+test('budget notice: the Discord notices have their own 5 an hour and 20 a day per address, apart from the sign-in mails', () => {
+    const {mailer, clock} = setup();
+    const notice = (over = {}) => mail({budget: 'notice', kind: 'discord-notice', ...over});
+    const signin = (over = {}) => mail({budget: 'signin', kind: 'sign-in', ...over});
+    for (let i = 0; i < 5; i++) {
+        assert.equal(mailer.send(notice({to: i % 2 ? 'Captain@Example.org' : 'captain@example.org'})), true, `notice ${i}`);
+    }
+    assert.equal(mailer.send(notice()), false, 'the 6th notice within the hour');
+    assert.equal(mailer.send(notice({to: 'cleo@example.org'})), true, 'another address');
+    // the sign-in mails and the other mails of that address are untouched
+    for (let i = 0; i < 5; i++) {
+        assert.equal(mailer.send(signin()), true, `sign-in ${i}`);
+    }
+    assert.equal(mailer.send(signin()), false);
+    assert.equal(mailer.send(mail()), true, 'other');
+    // and the 5 sign-in mails do not count against the notices
+    clock.now = START + HOUR + 1;
+    for (let h = 1; h <= 3; h++) {
+        clock.now = START + h * HOUR + 1;
+        for (let i = 0; i < 5; i++) {
+            assert.equal(mailer.send(notice()), true, `hour ${h} notice ${i}`);
+        }
+    }
+    clock.now = START + 4 * HOUR + 1;
+    assert.equal(mailer.send(notice()), false, 'the 21st within the day');
+    clock.now = START + DAY + 2;
+    assert.equal(mailer.send(notice()), true, 'the next day');
+    mailer.close();
+});
+
+
+test('budget notice: its own daily total, capped by MAIL_MAX_PER_DAY; swept', () => {
+    const {mailer, clock} = setup({env: {MAIL_MAX_PER_DAY: '2'}});
+    const notice = to => mail({budget: 'notice', kind: 'discord-notice', to});
+    assert.equal(mailer.send(notice('a1@example.org')), true);
+    assert.equal(mailer.send(notice('a2@example.org')), true);
+    assert.equal(mailer.send(notice('a3@example.org')), false, 'the 3rd of the day');
+    assert.equal(mailer.send(mail({budget: 'signin', kind: 'sign-in', to: 'a4@example.org'})), true, 'signin has its own counter');
+    clock.now = START + DAY;
+    // two notice addresses and the notice total; one sign-in address and the signin total
+    assert.equal(mailer.sweep(), 5);
+    assert.equal(mailer.send(notice('a3@example.org')), true);
+    mailer.close();
+});
+
+
 test('sweep drops counters past their windows', () => {
     const {mailer, clock} = setup();
     assert.equal(mailer.send(mail()), true);
@@ -265,7 +374,7 @@ test('bad input is refused without queueing', async () => {
     assert.equal(mailer.send(mail({budget: undefined})), false);
     // a header with a line break cannot be built: refused, recorded, no limit used
     assert.equal(mailer.send(mail({subject: 'Hi\r\nBcc: x@example.org'})), false);
-    assert.deepEqual(mailer.results(), [{at: START, kind: 'new-link', code: 'header'}]);
+    assert.deepEqual(mailer.results(), [{at: START, kind: 'confirm-club', code: 'header'}]);
     await settle();
     assert.equal(calls.length, 0);
     for (let i = 0; i < 3; i++) {
@@ -291,11 +400,11 @@ test('a throwing transport never escapes', async () => {
         assert.equal(nothing.mailer.send(mail()), true);
         await settle();
         for (const x of [sync, str, undef]) {
-            assert.deepEqual(x.mailer.results(), [{at: START, kind: 'new-link', code: 'error'}]);
+            assert.deepEqual(x.mailer.results(), [{at: START, kind: 'confirm-club', code: 'error'}]);
             assert.deepEqual(x.delays(), [60000], 'retried like any other failure');
             x.mailer.close();
         }
-        assert.deepEqual(nothing.mailer.results(), [{at: START, kind: 'new-link', code: 'error'}]);
+        assert.deepEqual(nothing.mailer.results(), [{at: START, kind: 'confirm-club', code: 'error'}]);
         nothing.mailer.close();
         // the worker is not stuck behind a throw
         const next = setup({script: [() => { throw new TypeError('boom'); }, 250]});
@@ -328,7 +437,7 @@ test('a throwing transport never escapes', async () => {
             schedule: () => { throw new Error('no timers'); }});
         assert.equal(bad.send(mail()), true);
         await settle();
-        assert.deepEqual(bad.results(), [{at: START, kind: 'new-link', code: 451}]);
+        assert.deepEqual(bad.results(), [{at: START, kind: 'confirm-club', code: 451}]);
         bad.close();
     } finally {
         process.off('unhandledRejection', onError);

@@ -13,11 +13,15 @@
 //      lead without a jump (draft start: my draft is 0 before the positions show it);
 //   C  the two riders before me are dropped, the one in front of them is passed through early:
 //      I ramp while still on his wheel and pass him 5 s later (early start by sustained power);
-//      later a climb at 5 %: without a route profile a roller for its first 45 s (the rotation
-//      goes on), then a real climb. There the rider before the climber jumps the queue to the
-//      front, which breaks the order: the windows show ▲ until the top. Over the top he leads on
-//      (regroup) until he is a clear puller: then his countdown shows again, provisional (dim in Info),
-//      until the rotation goes on from him;
+//      later a climb at 5 % with the riders behind the front in no draft (at most CLIMB_DRAFT_W):
+//      grade and draft are 2 of the live terrain's 3 signs (terrainlive.mjs; no route profile, so no
+//      foresight), so the hill starts after SCORE_IN (12) s and is a roller for ROLLER_S (45) s from
+//      its start (the rotation goes on; no altitude in the demo, so only the time counts), then a
+//      real climb. There the rider before the climber jumps the queue to the front, which breaks
+//      the order: the windows show ▲. Over the top he leads on until he is a clear puller and his
+//      plan's next takes over: then the countdown shows again, on the hill's end (the live hill
+//      runs down for up to SCORE_MAX (22) s after the top, so the end may come on it, option hillEnd) or
+//      after it (regroup, provisional and dim in Info), and the rotation goes on from him;
 //      the last FINISH_LAST_S of the team ride are the final sprint (my entry's `remaining`
 //      counts down to the finish, and is within 500 m from then on).
 // Gaps in the line (gaps.mjs): in my first pull the whole group lets GAP_M open behind me, in my
@@ -36,6 +40,8 @@
 // age `a` reports worldTime = now - a and the distance its rider had then. gapDistance is the
 // self rider's sampled distance minus that, so moving each sample forward at its speed (as the
 // rotation engine does) recovers the true order.
+import {SCORE_IN, ROLLER_S} from './engine/terrainlive.mjs';
+
 const SPEED_MS = 12;
 const SPACING_M = 2;
 const DROPPED_M = 100;     // dropped riders ride this far behind (outside the team chain)
@@ -49,10 +55,18 @@ const SOFT_LEAD_S = 4;     // B: he swings aside this long before the positions 
 const CUT_S = 23;          // C: the passed-through pull, and when in it I ramp
 const CUT_RAMP_S = 18;
 const OVER_STAND_S = 24;    // the rider two before me pulls this much over his plan (standing clock)
-const CLIMB_S = 58;        // a roller for ROLLER_LIVE_MS (45 s) after 5 s at the grade, then real
+// The climber's pull: the live hill starts after SCORE_IN s, is a roller for ROLLER_S s from its start,
+// and is real for 8 s more before the break (BREAK_S) starts on the real climb.
+const CLIMB_S = SCORE_IN + ROLLER_S + 8;
 const BREAK_S = 20;        // on the real climb another rider leads this long (the order breaks: ▲)
-const REGROUP_S = 14;      // ... and over the top on, until he is a clear puller
+// ... and over the top on, until he is a clear puller: on the live hill (it runs down after the top) half
+// his pull (30 s of 60 in the sample plan) counts from the ▲, about 3 s into the break, and he must still
+// lead then, with the samples' age on top. Just before the break the climber runs 5-7 s over her plan
+// pull (CLIMB_S 65 s against 60). Found by tests/demo.test.mjs over its seeds: BREAK_S + REGROUP_S
+// must be at least 35 s (REGROUP_S 14, 34 s, fails; 15 is the smallest that passes); 20 leaves room.
+const REGROUP_S = 20;
 const CLIMB_GRADE = 0.05;  // Sauce gives the grade as a fraction
+const CLIMB_DRAFT_W = 18;  // on the climb the riders behind the front ride in at most this draft (W)
 const ALONE_S = 130;
 const FINISH_LAST_S = 30;
 const FINISH_AT_M = 500;
@@ -297,7 +311,8 @@ export function startDemo(plan, onNearby) {
                 athlete: {sanitizedFullname: r.name},
                 state: {
                     power: Math.round(power),
-                    draft: inWind ? 0 : gapBack(i, s) > 8 ? Math.round(rand(0, 15)) : Math.round(rand(80, 110)),
+                    draft: inWind ? 0 : gapBack(i, s) > 8 ? Math.round(rand(0, 15)) :
+                        grade === CLIMB_GRADE ? Math.round(rand(5, CLIMB_DRAFT_W)) : Math.round(rand(80, 110)),
                     // Slower while his gap opens, faster while he closes it.
                     speed: Math.round((SPEED_MS - (gapBack(i, s) - gapBack(i, s - 0.5)) / 0.5) * 3.6 * 10) / 10,
                     distance,

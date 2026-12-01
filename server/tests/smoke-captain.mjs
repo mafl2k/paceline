@@ -10,17 +10,22 @@
 // server on 127.0.0.1 on a fixed clock (2026-11-19 18:12Z: Rollers' gate has passed, the team pages
 // reload themselves) with made-up Kettenfett RC: Rollers 19:30 with its live plan "Rollers" and a
 // second plan "Rollers · slow", Sprockets 19:30 with its live plan "Sprockets", Cogs without a start
-// time. It signs Chrome in with the club cookie and checks:
+// time; its Club person is Lena (captain@example.org). It signs Chrome in as Lena (__Host-pl_me, with
+// __Host-pl_at naming Kettenfett RC) and checks:
 //   1-2. the pages load without a CSP violation or an exception and run the script (the team page
 //        also with a version picked); at 390 px nothing is wider than the screen and every control
 //        is at least 44 px; so with the race's and a plan's ⋯ open on the team page, the panel
 //        inside the screen; opening one ⋯ closes the other, Esc and a click outside close it;
-//   1b.  the public pages (the start page without the club cookie, register, lost link, privacy, a
-//        bad link) load the same way, without a script; with the cookie / goes to /manage;
-//   1c.  two clubs in the cookie (Spokesmen CC as well): the overview's footer (390) and the
-//        sidebar's (1280) offer Spokesmen CC, "Log out of Kettenfett RC" and "Log out of all clubs";
-//        the button switches to that club, whose footer offers Kettenfett RC, which switches back;
-//        Log out of the open club lands on the other club's overview;
+//   1b.  the public pages (the start page without the sign-in cookies, register, sign in, privacy,
+//        a bad link) load the same way, without a script; signed in / goes to /manage; on a second
+//        server with a fake Google and Discord configured (captain accounts Task 10), the Sign in
+//        and register pages show both buttons (Google first) and load clean, fit 390 and 1280 px and
+//        have 44 px targets;
+//   1c.  Lena in two clubs (Spokesmen CC as well): the overview's footer (390) and the sidebar's
+//        (1280) offer Spokesmen CC, Privacy and one "Log out"; the button switches to that club,
+//        whose footer offers Kettenfett RC, which switches back; Log out lands on the start page and
+//        ends this browser's device on the server (the fixture's device then comes back with the
+//        same token, and Lena leaves Spokesmen CC again);
 //   1d.  the team page's "Plan on ZwiftGopher" (the primary button in its head, at full width at 390,
 //        the bordered "Upload a file" under it; from 1024 px the title line holds the title, "Updated"
 //        small and raised beside it and Team settings at its end, the pair side by side at the right,
@@ -213,6 +218,19 @@
 //        is live in that race) sets the race's start,
 //        a version has no date or time field (it takes its plan's race); Add a team hides the weekly fields while
 //        special is checked.
+//   13.  sign in by mail (device sign-in): Chrome without the sign-in cookies asks on /signin for
+//        captain@example.org and gets the neutral answer with the code field; the sign-in mail (read
+//        from the server's fake mailer) holds a /s/ link and a 6-digit code. Once by the link (its
+//        page with the one button, then the button) and once by the code (typed on the page that
+//        asked), each a new device of Lena that lands on the hub; the pages on the way load
+//        without a script, fit 390 and 1280 px and have 44 px targets. Then, with the fixture's own
+//        device, End on Your account (/account) on the code's device removes its row (and only that row) and
+//        the device, and that device's cookie opens nothing any more; the devices this group made go
+//        again.
+//   14.  a Team person (captain accounts): Mia, Team for Rollers, signed in in this browser: the hub
+//        at 390 and 1280 lists Rollers only (nothing of Sprockets or Cogs) and no Add a team, loads
+//        clean, fits and has 44 px targets; Sprockets' team page answers 403 with "Not allowed in
+//        your role"; with --shots captain-teams-team-{390,1280}-light.png. Mia goes again after.
 // Each check prints `ok …` or `FAIL …`; any FAIL exits 1. With --shots it saves
 // captain-teams-390-{light,dark}.png, captain-team-390-{light,dark}.png (the first screen, taken
 // before the run changes anything: Rollers' live plan is the mod's demo plan),
@@ -225,12 +243,12 @@
 // only), team-settings (1280 only), club-settings, new-team, upload, team-gone, entry-gone,
 // not-found (an unknown /manage path), privacy (signed in: its back bar), live-confirm and
 // delete-confirm (the no-script questions) and code (the new rider code, shot last: it makes the
-// club private); the overview of a browser with two clubs (the footer's club switch),
+// club private); the overview of a person in two clubs (the footer's club switch),
 // captain-teams-two-{390,1280}-light.png (full page); and of the public pages
-// public-home-{390-light,390-dark,1280-light}.png (without the club cookie: with it / goes to
-// /manage) and public-register-….png (full page).
+// public-home-{390-light,390-dark,1280-light}.png (signed out: signed in / goes to /manage) and
+// public-register-….png (full page).
 //
-// The club cookie is `__Host-pl_club` (Secure). The script first checks whether Chrome sends a
+// The sign-in cookies are `__Host-pl_me` and `__Host-pl_at` (Secure). The script first checks whether Chrome sends a
 // Secure cookie to http://127.0.0.1 (a potentially trustworthy origin); only if it does not, it
 // starts Chrome again with --unsafely-treat-insecure-origin-as-secure=<base> and says so. Checked
 // 17 Nov 2026 with Chrome on macOS: Chrome sends it, the flag is not needed.
@@ -240,9 +258,11 @@ import os from 'node:os';
 import path from 'node:path';
 import {startServer, fakeMailer, planJson, T, CODE_SECRET, RIDERS} from './helpers.mjs';
 import {sampleJson, samplePlan} from '../../pages/src/engine/demoplan.mjs';
-import {CID, makeClub, secondClub, upload} from './manage-helpers.mjs';
+import {CID, CID2, LENA, makeClub, secondClub, storeClub, upload, addPerson} from './manage-helpers.mjs';
 import {uploadSheet, makeLive, addTeam, addEntry, discardEntry, deleteTeam, deleteSheet, receiveEntry, setRace, setRaceEvent} from '../club.mjs';
-import {randomId} from '../ids.mjs';
+import {randomId, tokenHash} from '../ids.mjs';
+import {addDevice, endDevice} from '../devices.mjs';
+import {addMember} from '../members.mjs';
 import {racesOf} from '../races.mjs';
 
 // The riders of the mod's demo (pages/src/engine/demoplan.mjs), so the README's pictures of the mod and
@@ -296,7 +316,8 @@ const tmpdir = process.env.TMPDIR;
 process.env.TMPDIR = dataRoot;
 // with a mailer and a PUBLIC_URL, so registration is open (the register page shows its form); with
 // a CODE_SECRET, so a club can be made private (the rider code page)
-const srv = await startServer({clock, mailer: fakeMailer(), env: {PUBLIC_URL: 'https://paceline.example.org', SMTP_HOST: 'smtp.example.org',
+const mails = fakeMailer();
+const srv = await startServer({clock, mailer: mails, env: {PUBLIC_URL: 'https://paceline.example.org', SMTP_HOST: 'smtp.example.org',
     MAIL_FROM: 'Paceline <paceline@example.org>', CODE_SECRET}});
 if (tmpdir === undefined) {
     delete process.env.TMPDIR;
@@ -304,11 +325,17 @@ if (tmpdir === undefined) {
     process.env.TMPDIR = tmpdir;
 }
 console.log(`note: the server's data is in ${srv.dataDir}`);
-srv.store.create(c.club);
-// a second club of the same browser (1c): no teams
+storeClub(srv.store, c);
+// a second club, Tom's (1c: Lena joins it for a while): no teams
 const c2 = secondClub();
-srv.store.create(c2.club);
-const token2 = c2.cookie.slice(c2.cookie.indexOf('=') + 1);
+storeClub(srv.store, c2);
+// Lena in Spokesmen CC as well, or not (1c, the two-club shots, the empty hub)
+const joinSecond = () => srv.store.change(CID2, cl => {
+    addMember(cl, LENA, {role: 'club'}, NOW);
+});
+const leaveSecond = () => srv.store.change(CID2, cl => {
+    cl.members = cl.members.filter(m => m.pid !== LENA);
+});
 const see = (aid, at, entry) => {
     clock.now = T(at);
     srv.store.see(CID, aid, entry);
@@ -322,8 +349,10 @@ for (const aid of ['1001', '1002', '1003', '1004']) {
 see('1005', '2026-11-19T16:30:00Z', {sig: 'ABC123', mod: '0.3.0', sheet: rollersLive, inEvent: false, event: null});
 see('1007', '2026-11-19T18:08:00Z', {sig: c.club.sheets[sprocketsLive].sig, mod: '0.3.0', sheet: sprocketsLive, inEvent: true, event: 4567002});
 const base = srv.base;
-const token = c.cookie.slice(c.cookie.indexOf('=') + 1);
+// Lena's device token (the fixture's device)
+const token = /__Host-pl_me=([^;]+)/.exec(c.cookie)[1];
 const club = () => srv.store.get(CID);
+const lena = () => srv.store.person(LENA);
 // the live id of the team's earliest race that has one (every race here has its own; these teams
 // race once in this test), else null
 const liveOf = slug => racesOf(club(), slug).map(([, r]) => r.live).find(id => id !== null) ?? null;
@@ -432,7 +461,8 @@ async function launch(extra = []) {
         proc.kill();
         throw new Error('Chrome did not open its debugging port');
     }
-    const set = await tab.send('Network.setCookie', {name: '__Host-pl_club', value: token, url: base, secure: true, path: '/', httpOnly: true, sameSite: 'Lax'});
+    const set = await tab.send('Network.setCookie', {name: '__Host-pl_me', value: token, url: base, secure: true, path: '/', httpOnly: true, sameSite: 'Lax'});
+    await tab.send('Network.setCookie', {name: '__Host-pl_at', value: CID, url: base, secure: true, path: '/', httpOnly: true, sameSite: 'Lax'});
     // a second tab of the same browser (it shares the cookie)
     const newTab = async () => connect((await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, {method: 'PUT'})).json()).webSocketDebuggerUrl);
     const close = async () => {
@@ -499,11 +529,17 @@ async function chooseAndContinue(file) {
 const signedIn = () => tab.evaluate('document.querySelector(\'a[href="/manage/team/rollers"]\') !== null');
 const pageText = (on = tab) => on.evaluate('document.body.innerText');
 const pathOf = async (on = tab) => (await on.evaluate('location.pathname + location.search'));
-// the club cookie off and on again (the start page without and with a club)
-const signOut = () => tab.send('Network.deleteCookies', {name: '__Host-pl_club', url: base});
-const signIn = (value = token) => tab.send('Network.setCookie', {name: '__Host-pl_club', value, url: base, secure: true, path: '/', httpOnly: true, sameSite: 'Lax'});
-// both clubs, Kettenfett RC the active one (the cookie's tokens joined by '.', as the server sets it)
-const signInTwo = () => signIn(`${token}.${token2}`);
+// the sign-in cookies off and on again (the start page without and with a club): Lena's device
+// `value`, working in club `at`
+const signOut = async () => {
+    for (const name of ['__Host-pl_me', '__Host-pl_at', '__Host-pl_club']) {
+        await tab.send('Network.deleteCookies', {name, url: base});
+    }
+};
+const signIn = async (value = token, at = CID) => {
+    await tab.send('Network.setCookie', {name: '__Host-pl_me', value, url: base, secure: true, path: '/', httpOnly: true, sameSite: 'Lax'});
+    await tab.send('Network.setCookie', {name: '__Host-pl_at', value: at, url: base, secure: true, path: '/', httpOnly: true, sameSite: 'Lax'});
+};
 
 await open('/manage');
 if (!chrome.cookieSet || !await signedIn()) {
@@ -625,15 +661,27 @@ const key = async (k, code, vk, text = undefined) => {
 const flash = () => tab.evaluate('document.querySelector(".flash p")?.textContent ?? ""');
 // a public page: loads clean without a script, fits 390 px, its controls are 44 px; `status` the
 // page's own answer (a bad link's 404 is logged by Chrome)
-async function cleanPublic(p, status = 200) {
+// (`w`: the width the page is drawn at, for the names of the checks)
+async function cleanPublic(p, status = 200, w = 390) {
     const scripts = await tab.evaluate('document.scripts.length');
     const csp = await tab.evaluate('window.__csp');
     const logs = tab.logs.filter(l => !(status === 404 && l.includes('status of 404') && l.includes(base + p)));
-    report(scripts === 0 && !csp.length && !logs.length, `${p} loads clean without a script`,
+    report(scripts === 0 && !csp.length && !logs.length, `${p} loads clean without a script${w === 390 ? '' : ` (${w} px)`}`,
         [scripts ? `${scripts} script(s)` : '', ...csp.map(v => `CSP ${v}`), ...logs].filter(Boolean).join('; '));
     const f = JSON.parse(await tab.evaluate(fit));
-    report(f.sw <= f.iw, `${p} fits 390 px`, `scrollWidth ${f.sw}, innerWidth ${f.iw}`);
-    report(!f.small.length, `${p} tap targets >= 44 px`, f.small.join(' | '));
+    report(f.sw <= f.iw, `${p} fits ${w} px`, `scrollWidth ${f.sw}, innerWidth ${f.iw}`);
+    report(!f.small.length, `${p} tap targets >= 44 px${w === 390 ? '' : ` (${w} px)`}`, f.small.join(' | '));
+}
+// The page as it is (also the answer to a POST: no reload) at 390 and at 1280 px, each checked as a
+// public page; back at 390 x 844 after it
+async function cleanPublicBoth(p, status = 200) {
+    for (const w of [390, 1280]) {
+        await tab.send('Emulation.setDeviceMetricsOverride', {width: w, height: 844, deviceScaleFactor: 2, mobile: w < 600});
+        await sleep(300);
+        await cleanPublic(p, status, w);
+    }
+    await tab.send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 2, mobile: true});
+    await sleep(200);
 }
 
 // A screenshot of page p at width w into shotsDir (full: the whole page)
@@ -722,7 +770,7 @@ try {
     }
 
     // ---- 1b: the public pages ----
-    for (const p of ['/register', '/lost', '/privacy', '/m/AAAAAAAAAAAAAAAAAAAAAA']) {
+    for (const p of ['/register', '/signin', '/privacy', '/m/AAAAAAAAAAAAAAAAAAAAAA']) {
         tab.logs.length = 0;
         await open(p);
         await cleanPublic(p, p.startsWith('/m/') ? 404 : 200);
@@ -730,7 +778,7 @@ try {
             report(await tab.evaluate('document.querySelector("form[action=\'/register\'] input[name=riders]") !== null'), 'registration is open: the form');
         }
     }
-    // with the club cookie / goes to the club's overview
+    // signed in / goes to the club's overview
     await open('/');
     report(await pathOf() === '/manage' && await signedIn(), 'with the cookie / opens the club', await pathOf());
     await signOut();
@@ -743,19 +791,49 @@ try {
     await open('/manage');
     report(await signedIn(), 'signed in again');
 
-    // ---- 1c: two clubs in one browser ----
+    // ---- 1b: Google and Discord configured (a second server: the first one's pages and shots stay
+    // as they are) ----
+    {
+        // no network: the buttons only post to /<way>/start, which this check never presses
+        const way = host => ({authorizeUrl: s => `https://${host}/a?state=${s}`, identify: async () => {
+            throw new Error('not asked in the smoke test');
+        }});
+        const ways = await startServer({clock, mailer: fakeMailer(), discord: way('discord.test'), google: way('google.test'),
+            env: {PUBLIC_URL: 'https://paceline.example.org', SMTP_HOST: 'smtp.example.org', MAIL_FROM: 'Paceline <paceline@example.org>'}});
+        try {
+            for (const p of ['/signin', '/register']) {
+                for (const w of [390, 1280]) {
+                    tab.logs.length = 0;
+                    await tab.send('Emulation.setDeviceMetricsOverride', {width: w, height: 844, deviceScaleFactor: 2, mobile: w < 600});
+                    const loaded = tab.once('Page.loadEventFired');
+                    await tab.send('Page.navigate', {url: ways.base + p});
+                    await loaded;
+                    await sleep(250);
+                    const buttons = JSON.parse(await tab.evaluate(`JSON.stringify([...document.querySelectorAll('form[action="/google/start"] button, form[action="/discord/start"] button')].map(b => b.textContent.trim()))`));
+                    const want = p === '/signin' ? ['Sign in with Google', 'Sign in with Discord'] : ['Register with Google', 'Register with Discord'];
+                    report(JSON.stringify(buttons) === JSON.stringify(want), `${p} with Google and Discord on shows both buttons, Google first (${w} px)`, JSON.stringify(buttons));
+                    await cleanPublic(`${p} (Google and Discord on)`, 200, w);
+                }
+            }
+        } finally {
+            await ways.stop();
+            await tab.send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 2, mobile: true});
+        }
+    }
+
+    // ---- 1c: Lena in two clubs ----
     // the texts of the visible footer's links and buttons
     const footItems = `JSON.stringify([...document.querySelectorAll('footer.foot')].filter(f => f.getClientRects().length)
       .flatMap(f => [...f.querySelectorAll('a, button')].map(b => b.textContent.trim())))`;
     const visibleSwitch = 'document.querySelectorAll("footer.foot")].filter(f => f.getClientRects().length)[0].querySelector("form[action=\'/switch\'] [type=submit]")';
-    await signInTwo();
+    joinSecond();
     tab.logs.length = 0;
     await open('/');
-    report(await pathOf() === '/manage' && await signedIn(), 'two clubs: / opens the active one, Kettenfett RC', await pathOf());
+    report(await pathOf() === '/manage' && await signedIn(), 'two clubs: / opens the one worked in, Kettenfett RC', await pathOf());
     await clean('/manage (two clubs)');
-    const want = JSON.stringify(['Spokesmen CC', 'Privacy', 'Log out of Kettenfett RC', 'Log out of all clubs']);
+    const want = JSON.stringify(['Spokesmen CC', 'Your account', 'Privacy', 'Log out']);
     let items = await tab.evaluate(footItems);
-    report(items === want, 'at 390 the overview\'s footer: the other club, Privacy, Log out of the club, of all', items);
+    report(items === want, 'at 390 the overview\'s footer: the other club, Your account, Privacy, Log out', items);
     await open('/manage', {w: 1280});
     items = await tab.evaluate(footItems);
     report(items === want && await tab.evaluate('document.querySelector("aside.side footer.foot").getClientRects().length > 0'),
@@ -772,13 +850,21 @@ try {
     tab.logs.length = 0;
     await clean('/manage (Spokesmen CC)');
     items = await tab.evaluate(footItems);
-    report(items === JSON.stringify(['Kettenfett RC', 'Privacy', 'Log out of Spokesmen CC', 'Log out of all clubs']), 'Spokesmen CC\'s footer offers Kettenfett RC', items);
+    report(items === JSON.stringify(['Kettenfett RC', 'Your account', 'Privacy', 'Log out']), 'Spokesmen CC\'s footer offers Kettenfett RC', items);
     await follow(`[...${visibleSwitch}.click()`);
     report(await pathOf() === '/manage' && await signedIn(), 'switched back to Kettenfett RC', await pathOf());
-    // Log out of the open club: / and on to the other club's overview
+    // Log out: the start page, signed out
     await follow('[...document.querySelectorAll("footer.foot")].filter(f => f.getClientRects().length)[0].querySelector("form[action=\'/manage/logout\'] [type=submit]").click()');
-    const after = await tab.evaluate('document.querySelector("h1")?.textContent ?? ""');
-    report(await pathOf() === '/manage' && after === 'Spokesmen CC', 'Log out of Kettenfett RC lands on Spokesmen CC\'s overview', `${await pathOf()} ${after}`);
+    const home = await pageText();
+    report(await pathOf() === '/' && home.includes('Register a club') && !home.includes('Spokesmen CC'), 'Log out lands on the start page, signed out', await pathOf());
+    // Log out ends this browser's device on the server (device sign-in): Lena's fixture device is
+    // gone; it comes back with the same token, so the rest signs in with it again
+    const fixtureHash = tokenHash(token);
+    report(!lena().tokens.some(tk => tk.kind === 'device' && tk.hash === fixtureHash), 'Log out ended this browser\'s device on the server');
+    srv.store.changePerson(LENA, p => {
+        addDevice(p, {label: 'Chrome on Mac', via: 'mail'}, NOW, {token, hash: fixtureHash});
+    });
+    leaveSecond();
     await signIn();
     await open('/manage');
     report(await signedIn(), 'one club again');
@@ -1442,9 +1528,10 @@ try {
             await shoot(`public-${name}-1280-light.png`, p, 1280, 'light', name === 'register');
         };
         // two clubs: the footer's club switch
-        await signInTwo();
+        joinSecond();
         await shoot('captain-teams-two-390-light.png', '/manage', 390, 'light', true);
         await shoot('captain-teams-two-1280-light.png', '/manage', 1280, 'light', true);
+        leaveSecond();
         await publicShots('register', '/register');
         await signOut();
         await publicShots('home', '/');
@@ -1461,7 +1548,8 @@ try {
             const slug = addTeam(cl, {name: 'Pedals', start: '20:00'}, {slugTaken: s2 => srv.store.slugTaken(s2), now: NOW});
             upload(cl, slug, {riders: ['2001', '2002', '2003'], at: T('2026-11-19T15:00:00Z')});
         });
-        await signIn(`${token2}.${token}`);
+        joinSecond();
+        await signIn(token, spokes);
         for (const w of [390, 1280]) {
             tab.logs.length = 0;
             await open('/manage', {w});
@@ -1476,6 +1564,7 @@ try {
                 await shootNow(`captain-hub-empty-${w}-light.png`, w);
             }
         }
+        leaveSecond();
         await signIn();
         await open('/manage');
         report(await signedIn() && await tab.evaluate('document.querySelector("h1").textContent') === 'Kettenfett RC', 'Kettenfett RC again');
@@ -3118,6 +3207,157 @@ try {
             }
         });
         report(!club().sheets[extra] && !club().inbox.some(e => e.id === pushedCp), '12: the fixture is gone again');
+    }
+
+    // ---- 13: sign in by mail (device sign-in): by the mail's link and by its code, each a new
+    // device; End on a second device removes its row ----
+    {
+        const ADDRESS = 'captain@example.org';
+        const devicesNow = () => lena().tokens.filter(tk => tk.kind === 'device');
+        const clubCookie = async () => (await tab.send('Network.getCookies', {urls: [base]})).result.cookies.find(k => k.name === '__Host-pl_me')?.value ?? null;
+        const forgetSignIn = async () => {
+            await signOut();
+            await tab.send('Network.deleteCookies', {name: '__Host-pl_ask', url: base});
+        };
+        // ask on /signin (this tab, without the club cookie): the neutral answer with the code field,
+        // and the sign-in mail the server sent for it ({link token, code}), or null
+        const ask = async what => {
+            await forgetSignIn();
+            tab.logs.length = 0;
+            await open('/signin');
+            const sent = mails.sent.length;
+            await follow(`(() => { const f = document.querySelector('form[action="/signin"]'); f.querySelector('input[name=email]').value = ${JSON.stringify(ADDRESS)}; f.requestSubmit(); })()`);
+            const text = await pageText();
+            const codeField = await tab.evaluate('Boolean(document.querySelector(\'form[action="/signin/code"] input[name=code]\'))');
+            report(await pathOf() === '/signin' && text.includes('If that address has a Paceline account, a mail is on its way.') && codeField,
+                `13 (${what}): /signin answers neutrally, with the code field`, `${await pathOf()} | ${text.slice(0, 120)}`);
+            await cleanPublicBoth(`/signin (sent, ${what})`);
+            // the mail leaves after the answer (setImmediate)
+            for (let i = 0; i < 40 && mails.sent.length === sent; i++) {
+                await sleep(50);
+            }
+            const m = mails.sent.slice(sent).find(x => x.kind === 'sign-in') ?? null;
+            const link = m?.text.match(/https:\/\/paceline\.example\.org\/s\/([A-Za-z0-9_-]{22})\b/)?.[1] ?? null;
+            const code = m?.text.match(/\b(\d{6})\b/)?.[1] ?? null;
+            report(m !== null && m.to === ADDRESS && m.subject === 'Sign in to Paceline' && m.text.includes('your Paceline account') && link !== null && code !== null,
+                `13 (${what}): the sign-in mail to ${ADDRESS} with a /s/ link and a 6-digit code`, JSON.stringify({kind: m?.kind, to: m?.to, subject: m?.subject, link: Boolean(link), code: Boolean(code)}));
+            return m && link && code ? {link, code} : null;
+        };
+        // after a sign-in: on the hub of Kettenfett RC (her only club), with a new device of Lena whose
+        // token is now the cookie's
+        const landed = async (what, before) => {
+            const at = await pathOf();
+            const cookie = await clubCookie();
+            const added = devicesNow().filter(d => !before.includes(d.id));
+            report(at === '/manage' && await signedIn() && added.length === 1 && added[0].via === 'mail' && cookie !== null && cookie !== token,
+                `13 (${what}): signed in, on the hub, one new device of Lena`, JSON.stringify({at, added: added.map(d => d.label), cookie: cookie === null ? null : cookie === token ? 'the fixture\'s' : 'new'}));
+            return {device: added[0] ?? null, cookie};
+        };
+
+        // by the link: its page (one button, nothing signed in yet), then the button
+        const byLink = await ask('link');
+        let linkDevice = null;
+        if (byLink) {
+            const before = devicesNow().map(d => d.id);
+            tab.logs.length = 0;
+            await open(`/s/${byLink.link}`);
+            const button = await tab.evaluate('[...document.querySelectorAll(\'form[action^="/s/"] button[type=submit]\')].map(b => b.textContent.trim()).join("|")');
+            report(button === 'Sign in this device' && await clubCookie() === null && devicesNow().length === before.length,
+                '13 (link): the link\'s page has the one button "Sign in this device" and signs in nothing by itself', button);
+            await cleanPublicBoth('/s/<link>');
+            await follow('document.querySelector(\'form[action^="/s/"] button[type=submit]\').click()');
+            linkDevice = (await landed('link', before)).device;
+        }
+
+        // by the code, typed on the page that asked
+        const byCode = await ask('code');
+        let codeDevice = null;
+        let codeCookie = null;
+        if (byCode) {
+            const before = devicesNow().map(d => d.id);
+            tab.logs.length = 0;
+            await follow(`(() => { const f = document.querySelector('form[action="/signin/code"]'); f.querySelector('input[name=code]').value = ${JSON.stringify(byCode.code)}; f.requestSubmit(); })()`);
+            ({device: codeDevice, cookie: codeCookie} = await landed('code', before));
+        }
+
+        // End on a second device: this browser with the fixture's device again, Your account lists
+        // the code's device with End; End removes that row and the device, and its cookie opens nothing
+        if (codeDevice) {
+            await forgetSignIn();
+            await signIn();
+            tab.logs.length = 0;
+            await open('/account');
+            const rows = 'JSON.stringify([...document.querySelectorAll("ul.devices > li")].map(li => ({name: li.querySelector(".nm")?.textContent ?? "", end: li.querySelector("form[action=\'/account/device/end\'] input[name=device]")?.value ?? null})))';
+            const listed = JSON.parse(await tab.evaluate(rows));
+            const live = devicesNow().length;
+            report(listed.length === live && listed.filter(r => r.end === null).length === 1 && listed.some(r => r.end === codeDevice.id),
+                '13: Your account lists every device, "This device" without End, the code\'s device with End', JSON.stringify({listed, live}));
+            await cleanPublicBoth('/account (the devices)');
+            await follow(`document.querySelector('form[action="/account/device/end"] input[name=device][value=${JSON.stringify(codeDevice.id)}]').form.querySelector('button[type=submit]').click()`);
+            const after = JSON.parse(await tab.evaluate(rows));
+            const flashText = await flash();
+            report(await pathOf() === '/account' && after.length === listed.length - 1 && !after.some(r => r.end === codeDevice.id)
+                && after.every(r => listed.some(l => l.end === r.end && l.name === r.name)) && !devicesNow().some(d => d.id === codeDevice.id) && flashText.includes('is signed out'),
+            '13: End removes the second device\'s row, only that one, and the device', JSON.stringify({at: await pathOf(), before: listed.length, after, flash: flashText}));
+            await open('/manage');
+            report(await pathOf() === '/manage' && await signedIn() && await clubCookie() === token, '13: this browser stays signed in after End, on the fixture\'s device', await pathOf());
+            // the ended device's cookie opens nothing any more
+            await signOut();
+            await signIn(codeCookie);
+            await open('/manage');
+            report(await pathOf() === '/' && !await signedIn(), '13: the ended device\'s cookie opens nothing', await pathOf());
+        }
+
+        // the devices this group made go again; this browser is back on the fixture's device
+        srv.store.changePerson(LENA, p => {
+            for (const d of [linkDevice, codeDevice].filter(Boolean)) {
+                endDevice(p, d.id);
+            }
+        });
+        await forgetSignIn();
+        await signIn();
+        await open('/manage');
+        report(await signedIn() && devicesNow().length === 1, '13: the fixture\'s device alone again, and this browser signed in with it', String(devicesNow().length));
+        report(!tab.logs.length, '13: the sign-in checks without errors', tab.logs.join('; '));
+    }
+
+    // ---- 14. a Team person (captain accounts): Mia, Team for Rollers, in this browser for a while ----
+    {
+        const mia = addPerson({...srv, clock}, {name: 'Mia', email: 'mia@example.org', teams: ['rollers']});
+        await signOut();
+        await signIn(/__Host-pl_me=([^;]+)/.exec(mia.cookie)[1]);
+        const hubOf = `JSON.stringify({teams: [...new Set([...document.querySelectorAll('a[href^="/manage/team/"]')].map(a => a.getAttribute('href').split(/[?#]/)[0]))],
+          add: document.querySelector('a[href="/manage/new-team"], form[action="/manage/team"]') !== null, text: document.body.innerText})`;
+        for (const w of [390, 1280]) {
+            tab.logs.length = 0;
+            await open('/manage', {w});
+            const got = JSON.parse(await tab.evaluate(hubOf));
+            report(await pathOf() === '/manage' && got.teams.length === 1 && got.teams[0] === '/manage/team/rollers' && !got.add
+                && !got.text.includes('Sprockets') && !got.text.includes('Cogs'),
+            `14: Mia's hub at ${w} lists Rollers only, no Add a team`, JSON.stringify({at: await pathOf(), teams: got.teams, add: got.add}));
+            await clean(`/manage (Mia, ${w} px)`, {wide: w > 390});
+            if (shotsDir) {
+                await shootNow(`captain-teams-team-${w}-light.png`, w);
+            }
+        }
+        // a team not hers: 403 with the hub and why
+        await open('/manage');
+        const status = await tab.evaluate('fetch("/manage/team/sprockets").then(r => r.status)');
+        tab.logs.length = 0;
+        await open('/manage/team/sprockets');
+        const text = await pageText();
+        report(status === 403 && text.includes('Not allowed in your role') && !text.includes('Sprockets'),
+            '14: Sprockets\' page answers 403 with "Not allowed in your role"', `${status} | ${text.slice(0, 160)}`);
+        // (Chrome logs the 403s it was answered)
+        tab.logs.length = 0;
+        // Mia goes again; this browser is Lena's again
+        srv.store.change(CID, cl => {
+            cl.members = cl.members.filter(m => m.pid !== mia.pid);
+        });
+        await signOut();
+        await signIn();
+        await open('/manage');
+        report(await signedIn(), '14: this browser is Lena\'s again');
     }
 
     // ---- shots of the pages that answer a POST: the no-script questions, the new rider code (last:

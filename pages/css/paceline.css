@@ -12,6 +12,9 @@ html.paceline {
     --pl-bg: linear-gradient(135deg, hsl(var(--pl-h-bg)), hsl(var(--pl-h-bg2)));
     --pl-fg: hsl(var(--pl-h-fg));
     --pl-dim: hsl(var(--pl-h-fg) / 0.68);
+    /* The early gap hint (27 Nov 2026): a fixed grey on every theme (--pl-dim follows the theme's
+       foreground, which is dark on a light theme and made the hint a dark ring there). */
+    --pl-hint: hsl(0 0% 62%);
     --pl-line: hsl(var(--pl-h-fg) / 0.18);
     --pl-ok: hsl(var(--pl-h-pos));
     --pl-bad: hsl(var(--pl-h-neg));
@@ -158,6 +161,9 @@ html.pl-for-action .pl-action-only { display: block; }
 /* Settings lines that keep their place when empty (status, error, waiting, code message). */
 .pl-slot { min-height: 1lh; margin: 4px 0; }
 .pl-error.pl-slot:empty { visibility: hidden; padding-top: 0; padding-bottom: 0; }
+/* "Custom server: …" under the status line: amber, placed but invisible when empty. */
+.pl-warn-line { color: var(--pl-amber); font-weight: 600; }
+.pl-warn-line.pl-slot:empty { visibility: hidden; }
 #pl-server-next { font-weight: 600; }
 .pl-file-mark { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-weight: 600; }
 .pl-file-mark button { margin-left: auto; }
@@ -387,8 +393,15 @@ html.pl-info.pl-vanish #pl-box > * { visibility: hidden; }
    table keeps its height when chaos starts or ends. */
 .pl-trow.pl-trow-slot { visibility: hidden; }
 .pl-trow.pl-gap-after { margin-bottom: 0.45em; }
-/* Riders dropped from the group: last, below a thin dashed line (user, 14 Nov 2026). */
+/* Riders without data: last, below a thin dashed line (user, 14 Nov 2026). */
 .pl-trow.pl-dropped-first { margin-top: 0.3em; padding-top: 0.25em; border-top: 1px dashed hsl(var(--pl-h-fg) / 0.3); }
+/* Road groups (27 Nov 2026, layout B): a thin solid line above every group but the first. Drawn as an inset
+   shadow, so it takes no room: no row moves and the table keeps its height when a group splits (the window
+   never grows or refits; spec: the lines are borders, not rows). Riders not in the reference group's rotation,
+   and riders whose data stopped (at their last place), dim like the hanging ones. */
+.pl-trow.pl-group-first { box-shadow: inset 0 1px 0 hsl(var(--pl-h-fg) / 0.3); }
+.pl-trow.pl-group-other, .pl-trow.pl-group-other .pl-rot-num,
+.pl-trow.pl-ghost, .pl-trow.pl-ghost .pl-rot-num { color: var(--pl-dim); }
 /* Captain table: the rider pulling and the next one, the two to call out, 15 % larger. Their own
    columns (not the table's), so the larger text never widens the columns of the rows below and
    both blocks stay lined up on their "@" and flush right; the number column is fixed, so their
@@ -399,6 +412,8 @@ html.pl-info.pl-vanish #pl-box > * { visibility: hidden; }
 }
 .pl-line-rec.pl-rec-on { color: var(--pl-fg); font-weight: 700; }
 .pl-line-rec.pl-demo-on { color: var(--pl-amber); font-weight: 700; }
+/* Another plan server than the usual one (user, 26 Nov 2026): amber like the demo line. */
+.pl-line-rec.pl-custom-on { color: var(--pl-amber); font-weight: 700; }
 
 /* ---------- info window: rotation lines ---------- */
 
@@ -580,8 +595,10 @@ html.pl-rest { --pl-room: calc(100vh - 28px); }
 #pl-act-overtxt > span { flex: none; white-space: pre; }
 #pl-act-overtxt > .pl-over-cut { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pl-act-dash { color: var(--pl-dim); }
-.pl-act-over.pl-gap-warn { color: var(--pl-amber); }    /* I lost the wheel, or the team needs them */
-.pl-act-over.pl-gap-closing { color: var(--pl-ok); }    /* the same gap, closing (user, 17 Nov 2026) */
+/* The full warning: I lost the wheel, or the team needs them. Not the early hint, which stays dim
+   (27 Nov 2026). */
+.pl-act-over.pl-gap-warn { color: var(--pl-amber); }
+.pl-act-over.pl-gap-closing { color: var(--pl-ok); }    /* the same full gap, closing (user, 17 Nov 2026) */
 /* The wheel to drop in behind (user, 14 Nov 2026): "Wheel ■ DANA", the name bright, amber when it
    is not the plan's wheel. */
 /* The label gives way first when the line is too long (the name is what counts): it shrinks
@@ -625,6 +642,9 @@ html.pl-rest { --pl-room: calc(100vh - 28px); }
 /* Closing (user, 17 Nov 2026: the rider behind closes it himself): the theme's positive colour, the
    white edge stays on a critical gap. */
 .pl-gap-band[data-closing="1"] { background: var(--pl-ok); color: hsl(0 0% 7%); }
+/* My own early gap in the chaos recovery fields (27 Nov 2026, user: a weak grey hint you need not
+   react to): a grey band, never amber, red or green. Amber, red and green are the full warning. */
+.pl-gap-band[data-early="1"] { background: var(--pl-hint); color: hsl(0 0% 7%); box-shadow: none; }
 .pl-act-time { font-size: var(--pl-mid); margin-left: 0.3em; }
 .pl-act-row .pl-warn { color: var(--pl-amber); }
 
@@ -687,6 +707,32 @@ html.pl-mid-same .pl-tri-now .pl-tri-num { font-weight: 800; }
 /* The dash: amber "?" when alone or without data (the dim dash and triangle keep --pl-dim). */
 .pl-act-row .pl-act-dash.pl-warn { color: var(--pl-amber); }
 
+/* Outside the reference group (road groups spec 2026-11-27, Goal 5): only my gap to it, "GAP +1177 m · 2:21", in
+   the whole box; the rest of the element (rows, bar, gap band) goes. Red with white text and a white edge like a
+   critical gap (the edge keeps it apart from Sauce's red default theme); ahead of it (a small breakaway) neutral,
+   not red. As large as the width and the room's height allow: the pill is about 8.5 em wide for "GAP +1177 m ·
+   2:21" and 9.6 em for "GAP +12345 m · 18:21" (measured in the narrowed Saira with its padding), so 10 em. */
+#pl-act.pl-alarm > :not(#pl-act-alarm) { display: none !important; }
+.pl-group-alarm {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    padding: 0.12em 0.45em;
+    border-radius: 999px;
+    font-family: Saira, system-ui, sans-serif;
+    font-weight: 800;
+    font-variation-settings: "wdth" 62;
+    font-variant-numeric: tabular-nums;
+    font-size: max(18px, min(calc((100vw - 44px) / 10), calc((100vh - 28px) * 0.6)));
+    line-height: 1;
+    white-space: nowrap;
+    background: hsl(0 85% 46%);
+    color: #fff;
+    box-shadow: 0 0 0 2px #fff;
+}
+.pl-group-alarm.pl-ahead { background: var(--pl-btn); color: var(--pl-fg); box-shadow: none; }
+
 /* Power bar: target in the middle, RED_MAX_PCT of it either side (the red ends on a log scale, see
    powerBar); zone edges come from the engine constants via --pl-z-amber / --pl-z-green (set by
    paceline.mjs). */
@@ -706,9 +752,11 @@ html.pl-mid-same .pl-tri-now .pl-tri-num { font-weight: 800; }
 }
 .pl-bar.pl-off { visibility: hidden; }    /* keeps its height, so the window never jumps */
 .pl-bar.pl-gapped { display: none; }    /* the gap band takes its place, same height */
-.pl-bar.pl-gap-early { box-shadow: 0 0 0 2px hsl(0 0% 0% / 0.55), 0 0 0 5px var(--pl-amber); }    /* the gap's early stage, outside the dark edge */
-.pl-tri-unit.pl-gap-warn { color: var(--pl-amber); }
-.pl-tri-unit.pl-gap-warn.pl-gap-closing { color: var(--pl-ok); }    /* closing: only the label, the bar stays plain */
+/* The gap's early stage, outside the dark edge: grey since 27 Nov 2026 (user: a weak hint you need not
+   react to), same geometry as before. Amber is for the full warning (the gap band). The label under
+   my power now ("▼ 9 m") has the same grey (class pl-gap-hint). */
+.pl-bar.pl-gap-early { box-shadow: 0 0 0 2px hsl(0 0% 0% / 0.55), 0 0 0 5px var(--pl-hint); }
+.pl-tri-unit.pl-gap-hint { color: var(--pl-hint); }
 /* A pull without target watts: a neutral grey track, no zones, no marker, no band. No target tick
    either way: the green field is the target. */
 .pl-bar.pl-neutral { background: hsl(0 0% 60% / 0.55); }

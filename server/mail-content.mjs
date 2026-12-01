@@ -1,11 +1,13 @@
 // What the server's mails say (spec §11): subject, the plain text (the source of truth) and an HTML
-// version of the same pieces, all from the copy in pages.mjs (T). Every mail is lead, link, note and
-// "Not you?", each a paragraph; the HTML part shows the club name as its heading, the link as a
-// button and as text to copy, and the note and "Not you?" small below. Inline styles in the captain
+// version of the same pieces, all from the copy in pages.mjs (T). Every mail is lead, link (a mail
+// without one: none), the code (the sign-in mail only), note and "Not you?", each a paragraph left
+// out when the mail has none; the HTML part shows the mail's own heading or else the club name as its
+// heading, the link as a button and as text to copy, the code large under it, and the note and
+// "Not you?" small below. Inline styles in the captain
 // pages' colours (app-css.mjs), no images, fonts or anything else from elsewhere. Links in the HTML
 // only go to the server's own PUBLIC_URL; every value is escaped.
 import {APP_CSS} from './app-css.mjs';
-import {T, esc, t} from './pages.mjs';
+import {T, andList, esc, t} from './pages.mjs';
 import {isAddress} from './mail.mjs';
 
 
@@ -13,17 +15,41 @@ import {isAddress} from './mail.mjs';
 // 'own' uses the prefix's -not-you key, 'operator' the operator's contact or the privacy page.
 const MAILS = {
     'confirm-club': {key: 'mail-confirm', link: true, notYou: 'own'},
-    'new-link': {key: 'mail-newlink', link: true, notYou: null},
     'confirm-email': {key: 'mail-confirm-email', link: true, notYou: 'own'},
     'new-address': {key: 'mail-new-address', link: true, notYou: 'own'},
     'address-changed': {key: 'mail-address-changed', link: false, notYou: 'operator'},
     'confirm-delete': {key: 'mail-confirm-delete', link: true, notYou: 'own'},
+    // to the person's address, a code under the link
+    'sign-in': {key: 'mail-signin', link: true, notYou: 'own', code: true},
+    // the operator restored the club (admin.mjs): the link is the start page, no token
+    'club-back': {key: 'mail-club-back', link: true, notYou: 'operator'},
+    // a new device signed in with a way (ways-web.mjs wayNotice): the device and the way; the start page, no token
+    'way-notice': {key: 'mail-way-notice', link: true, notYou: 'own'},
+    // a way was added to or removed from the account (account.mjs, ways-web.mjs): the account page, no token
+    'way-added': {key: 'mail-way-added', link: true, notYou: 'own'},
+    'way-removed': {key: 'mail-way-removed', link: true, notYou: 'own'},
+    // Delete account (account.mjs): the confirm link to the account's address
+    'confirm-delete-account': {key: 'mail-confirm-delete-account', link: true, notYou: 'own'},
+    // Register with an address that has an account (web.mjs registerClub): the Sign in page, no token
+    'account-exists': {key: 'mail-account-exists', link: true, notYou: 'own'},
+    // a club registered with Discord or Google (ways-web.mjs; `way` names it): the Sign in page, so
+    // the mail way is tried on day one
+    'welcome': {key: 'mail-welcome', link: true, notYou: 'operator'},
+    // an invite to a club (manage-people.mjs): the invite link /i/<token>, the club's name as heading
+    'invite': {key: 'mail-invite', link: true, notYou: 'own'},
+    // Create account on an invite page (invite.mjs, web.mjs) for an address without an account: a
+    // sign-in link and code that make the account; the club's name in the lead
+    'account-new': {key: 'mail-account-new', link: true, notYou: 'own', code: true},
+    // the same for an address that has an account: the Sign in page, no token
+    'join-exists': {key: 'mail-join-exists', link: true, notYou: 'own'},
 };
 
 // The variables that hold a web address of the server; only these become links in the HTML.
-const LINK_VARS = new Set(['link', 'lost', 'privacy']);
+const LINK_VARS = new Set(['link', 'signin', 'privacy']);
 // Values kept on one line: a masked address must not break after its '…'.
 const NOWRAP_VARS = new Set(['masked']);
+// A value shown large and spaced, to read off one device and type on another (the sign-in code).
+const CODE_VARS = new Set(['code']);
 
 
 // The colour tokens of a CSS block: '--bg:#f3f4f7;--text:#15181d' -> {bg: '#f3f4f7', text: '#15181d'}.
@@ -86,17 +112,22 @@ function fill(key, vars, publicUrl) {
         if (href) {
             return `<a href="${esc(href)}" class="pl-link" style="${linkStyle}">${esc(value)}</a>`;
         }
+        if (CODE_VARS.has(name)) {
+            return `<span style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:22px;font-weight:700;letter-spacing:.14em;white-space:nowrap;">${esc(value)}</span>`;
+        }
         return NOWRAP_VARS.has(name) ? `<span style="white-space:nowrap;">${esc(value)}</span>` : esc(value);
     }).join('');
 }
 
 
 // The pieces of mail `kind`: {key, vars} per paragraph and the link (null when there is none).
-function piecesOf(kind, vars, cfg) {
+function piecesOf(kind, rawVars, cfg) {
     const mail = MAILS[kind];
     if (!mail) {
         throw new Error(`Unknown mail: ${kind}`);
     }
+    // a list of club names (`clubs`) is written as one text
+    const vars = Array.isArray(rawVars.clubs) ? {...rawVars, clubs: andList(rawVars.clubs)} : rawVars;
     const piece = (key, v = vars) => (Object.hasOwn(T, key) ? {key, vars: v} : null);
     let notYou = null;
     if (mail.notYou === 'own') {
@@ -108,31 +139,38 @@ function piecesOf(kind, vars, cfg) {
     }
     return {
         mail,
+        vars,
         lead: piece(`${mail.key}-lead`),
         link: mail.link ? String(vars.link) : null,
+        code: mail.code ? piece(`${mail.key}-code`) : null,
         note: piece(`${mail.key}-note`),
         notYou,
     };
 }
 
 
-// {subject, text, html} of mail `kind` ('confirm-club', 'new-link', 'confirm-email', 'new-address',
-// 'address-changed', 'confirm-delete') with `vars` (club, link, lost, email, masked; raw values)
+// {subject, text, html} of mail `kind` ('confirm-club', 'confirm-email', 'new-address',
+// 'address-changed', 'confirm-delete', 'sign-in', 'club-back', 'way-notice', 'way-added', 'way-removed',
+// 'confirm-delete-account', 'account-exists', 'welcome', 'invite', 'account-new', 'join-exists') with
+// `vars` (club, clubs (a list of names), label (a device), way, link, code, signin (the Sign in page), email,
+// masked, inviter and role (an invite: who invites, 'Team (Rollers)'); raw values)
 // and cfg {publicUrl, privacyContact}.
-export function mailContent(kind, vars, cfg) {
-    const p = piecesOf(kind, vars, cfg);
+export function mailContent(kind, rawVars, cfg) {
+    const p = piecesOf(kind, rawVars, cfg);
+    const vars = p.vars;
     const subject = t(`${p.mail.key}-subject`, vars);
-    const text = [p.lead, p.link, p.note, p.notYou]
+    const text = [p.lead, p.link, p.code, p.note, p.notYou]
         .filter(x => x !== null)
         .map(x => (typeof x === 'string' ? x : t(x.key, x.vars)))
         .join('\n\n') + '\n';
     const html = mailHtml({
         title: subject,
-        heading: String(vars.club ?? ''),
+        heading: Object.hasOwn(T, `${p.mail.key}-heading`) ? t(`${p.mail.key}-heading`) : String(vars.club ?? ''),
         lead: fill(p.lead.key, p.lead.vars, cfg.publicUrl),
         link: p.link === null ? null : ownLink(p.link, cfg.publicUrl),
         linkText: p.link,
         button: p.link === null ? null : t(`${p.mail.key}-button`, vars),
+        code: p.code === null ? null : fill(p.code.key, p.code.vars, cfg.publicUrl),
         footer: [p.note, p.notYou].filter(x => x !== null).map(x => fill(x.key, x.vars, cfg.publicUrl)),
     });
     return {subject, text, html};
@@ -163,7 +201,8 @@ const font = (size, weight = 400, line = 1.5) => `font-family:${FONT};font-size:
 // `title`, `heading`, `button` and `linkText` are raw text; `link` an already checked href or null
 // (then the link is text only and there is no button).
 // `copy` labels the text to copy (default: the link's label).
-export function mailHtml({title, heading, lead, link, linkText, button, footer, copy = t('mail-copy-link')}) {
+// `code` (HTML, optional): a line under the link, e.g. a code to type; the value shows large.
+export function mailHtml({title, heading, lead, link, linkText, button, footer, code = null, copy = t('mail-copy-link')}) {
     const p = (cls, html, style) => `<p class="${cls}" style="margin:0;${style}">${html}</p>`;
     const rows = [];
     rows.push(`<h1 class="pl-text" style="margin:0 0 12px;${font(22, 700, 1.3)}color:${L.text};">${esc(heading)}</h1>`);
@@ -181,6 +220,9 @@ export function mailHtml({title, heading, lead, link, linkText, button, footer, 
             ? `<a href="${esc(link)}" class="pl-link" style="${linkStyle}">${esc(linkText)}</a>`
             : esc(linkText);
         rows.push(p('pl-text', shown, `margin-top:4px;${font(14)}color:${L.text};word-break:break-all;`));
+    }
+    if (code !== null) {
+        rows.push(p('pl-text', code, `margin-top:24px;${font(16)}color:${L.text};`));
     }
     const foot = (footer ?? []).map((html, i) =>
         p('pl-muted', html, `${i ? 'margin-top:8px;' : ''}${font(13)}color:${L.muted};`)).join('\n');

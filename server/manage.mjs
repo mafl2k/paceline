@@ -1,30 +1,38 @@
 // The club's own routes, /manage* (spec §5.2, §5.4): the team picker, the upload page and the intake
-// (upload-page.mjs; the inbox routes with Store and Discard are manage-inbox.mjs), a new link by
-// mail, an address change or a delete (each confirmed by mail, /t/ in web.mjs), log out, and the forms
-// of the team pages (manage-teams.mjs) and of the club settings (manage-club.mjs), the team page (the
+// (upload-page.mjs; the inbox routes with Store and Discard are manage-inbox.mjs), the club's delete
+// (confirmed by mail to the person who pressed it; /t/ in web.mjs), log out (it ends this browser's
+// device on the server; the person's own address, devices and ways are on Your account, /account:
+// account.mjs), and the forms
+// of the team pages (manage-teams.mjs) and of the club settings (manage-club.mjs; its People card's:
+// manage-people.mjs), the team page (the
 // team cockpit, manage-cockpit.mjs) with its settings and the new-team page (team-page.mjs), the old
 // URLs of a plan's page and of the Store a plan page (each a 303 to the team page, team cockpit spec
-// §8), and the club settings (settings-page.mjs). Every request passes clubGate (web.mjs) first: a GET
-// without a working club cookie goes to the start page, a POST must come from this site and carry
+// §8), and the club settings (settings-page.mjs), and Leave of the operator view (support.mjs). Every
+// request but Leave and Log out passes clubGate (web.mjs) first: a GET
+// without a working sign-in goes to the start page, a POST must come from this site and carry
 // one. Only GET /manage, a team page and its settings, the new-team page, the club settings, the
 // upload page and the old URLs are GETs; nothing a GET answers changes the club. Handlers re-read the
-// club from the store after any await: store.change replaces the club object.
-import {readBody, BODY_MS, HttpError, html, parseForm, parseMultipart} from './http.mjs';
+// club from the store after any await: store.change replaces the club object. Every route checks the
+// person's role in the club (captain accounts: Club, or Team in its teams; FORM_ROLES for the forms,
+// members.mjs allowed): a request the role does not allow answers 403 with the hub and changes
+// nothing.
+import {readBody, BODY_MS, HttpError, html, parseForm, parseMultipart, sameOrigin} from './http.mjs';
 import {t, T, maskAddress} from './pages.mjs';
 import {
-    clubGate, principal, noLonger, cookieClubs, rewriteClubCookie, redirect, methodNotAllowed, newLinkByMail, confirmByMail, mailAddress,
-    FORM_BYTES,
+    clubGate, principal, noLonger, redirect, methodNotAllowed, confirmByMail,
+    FORM_BYTES, refuseCrossSite, endOperator, renewSignIn, logOut, clearDeadOperator,
 } from './web.mjs';
 import {uploadPage} from './upload-page.mjs';
-import {ClubError, checkPlan, addEntry, MAX_RIDERS} from './club.mjs';
+import {ClubError, checkPlan, addEntry, addLog, MAX_RIDERS} from './club.mjs';
 import {isSlug, randomId} from './ids.mjs';
-import {isAddress} from './mail.mjs';
 import {readSource, importSources, PlanError} from '../pages/src/engine/plan.mjs';
-import {renderTeams, renderSettings, frameOf, clubErrorText, field, done, refuse, planOf, postedClub} from './manage-page.mjs';
+import {renderTeams, settingsAnswer, frameOf, clubErrorText, field, done, refuse, attempt, planOf, postedClub, actingAs} from './manage-page.mjs';
+import {allowed} from './members.mjs';
 import {takeFlash} from './flash.mjs';
 import {teamGonePage, teamSettingsPage, newTeamPage, manageNotFoundPage, cockpitPath} from './team-page.mjs';
 import {TEAM_FORMS} from './manage-teams.mjs';
 import {CLUB_FORMS} from './manage-club.mjs';
+import {PEOPLE_FORMS} from './manage-people.mjs';
 import {handleInbox} from './manage-inbox.mjs';
 import {cockpitGet} from './manage-cockpit.mjs';
 
@@ -131,13 +139,18 @@ export function checkTexts(texts) {
 
 // GET /manage/upload?team=<slug>[&plan=<id>][&date=<date>]: the team's upload page, for a new
 // version of `plan` when that is a race plan of the team, for the race of `date` (a `from` is
-// ignored); 404 with the team-gone page for a team that does not exist.
+// ignored); 404 with the team-gone page for a team that does not exist, 403 for a team whose plans
+// the person's role may not touch.
 function uploadFormPage(req, res, ctx, cid) {
     const club = ctx.store.get(cid);
     const params = new URL(req.url, 'http://localhost').searchParams;
     const slug = params.get('team') ?? '';
     if (!isSlug(slug) || !Object.hasOwn(club.teams, slug)) {
         html(res, 404, teamGonePage(club, frameOf(ctx, cid)));
+        return;
+    }
+    if (!allowed(ctx.who, 'plan', slug)) {
+        notAllowed(res, ctx, cid);
         return;
     }
     html(res, 200, uploadPage(club, slug, {...frameOf(ctx, cid), plan: params.get('plan'), date: params.get('date')}));
@@ -156,12 +169,16 @@ function decoded(raw) {
 
 // GET /manage/team/<slug>/settings (`raw`, the path segment as sent): the team's settings with its
 // flash, or 404 with the team-gone page for a team that does not exist (or a segment that is no
-// slug).
+// slug), 403 for a team not the person's (the Team role).
 function teamSettingsOf(req, res, ctx, cid, raw) {
     const club = ctx.store.get(cid);
     const slug = decoded(raw);
     if (!isSlug(slug) || !Object.hasOwn(club.teams, slug)) {
         html(res, 404, teamGonePage(club, frameOf(ctx, cid)));
+        return;
+    }
+    if (!allowed(ctx.who, 'team', slug)) {
+        notAllowed(res, ctx, cid);
         return;
     }
     const flash = takeFlash(req, res, ctx, cid, `/manage/team/${slug}/settings`);
@@ -206,9 +223,10 @@ async function withParse(res, ctx, cid, refused, fn) {
 // replaced while the body came in), the form, the team, the planner JSON (the file, else the paste;
 // none is upload-no-file; a text export part is ignored, races Task 7), its shape, one parse, a JSON
 // object (bad-json), its size and the import, in this order (checkTexts). {ok: true, slug, forPlan,
-// forDate, via, sources, imported}; or {ok: false, status, error, slug, forPlan}: 403 when the principal is gone, 409 for a page of
+// forDate, via, sources, imported, who}; or {ok: false, status, error, slug, forPlan, who}: 403 when the principal is gone, 409 for a page of
 // another club (its club field, as postedClub in manage-page.mjs), 400 for a team that does
-// not exist (slug null) or a refusal (the text the upload page shows). File content reaches a page
+// not exist (slug null) or a refusal (the text the upload page shows), 403 with `role` true for a
+// team whose plans the person's role may not touch (`who` the principal after the body). File content reaches a page
 // only as names, escaped there. A body too large or too slow (readBody) or no form (parseMultipart)
 // throws an HttpError.
 async function readUpload(req, ctx, cid) {
@@ -224,16 +242,19 @@ async function readUpload(req, ctx, cid) {
     // a file input left empty comes as a part without bytes (F30)
     const file = k => (parts[k] !== null && parts[k].length > 0 ? utf8(parts[k]) : null);
     if (field('club') !== cid) {
-        return {ok: false, status: 409, error: t(field('club') ? 'manage-other-club' : 'out-of-date'), slug: null, forPlan: null};
+        return {ok: false, status: 409, error: t(field('club') ? 'manage-other-club' : 'out-of-date'), slug: null, forPlan: null, who};
     }
     const club = ctx.store.get(cid);
     const slug = field('team');
     if (!isSlug(slug) || !Object.hasOwn(club.teams, slug)) {
-        return {ok: false, status: 400, error: t('tp-gone'), slug: null, forPlan: null};
+        return {ok: false, status: 400, error: t('tp-gone'), slug: null, forPlan: null, who};
+    }
+    if (!allowed(who, 'plan', slug)) {
+        return {ok: false, status: 403, error: t('role-not-allowed'), slug, forPlan: null, who, role: true};
     }
     const forPlan = field('forPlan') || null;
     const forDate = field('forDate') || null;
-    const refused = error => ({ok: false, status: 400, error, slug, forPlan});
+    const refused = error => ({ok: false, status: 400, error, slug, forPlan, who});
     const paste = field('paste').trim() ? field('paste') : null;
     const jsonText = file('json') ?? paste;
     if (jsonText === null) {
@@ -244,7 +265,7 @@ async function readUpload(req, ctx, cid) {
     if (!read.ok) {
         return refused(read.error);
     }
-    return {ok: true, slug, forPlan, forDate, via, sources: read.sources, imported: read.imported};
+    return {ok: true, slug, forPlan, forDate, via, sources: read.sources, imported: read.imported, who};
 }
 
 
@@ -276,9 +297,21 @@ function refusedPage(res, ctx, cid, slug, status, text, {plan = null, date = nul
 async function upload(req, res, ctx, cid) {
     const query = new URL(req.url, 'http://localhost').searchParams;
     const date = query.get('date');
-    const busy = (status, text) => refusedPage(res, ctx, cid, queryTeam(req, ctx.store.get(cid)), status, text, {plan: query.get('plan'), date});
+    // (a team of the query the role may not touch shows no upload page: 403 with the hub)
+    const busy = (status, text) => {
+        const slug = queryTeam(req, ctx.store.get(cid));
+        if (slug !== null && !allowed(ctx.who, 'plan', slug)) {
+            notAllowed(res, ctx, cid);
+            return;
+        }
+        refusedPage(res, ctx, cid, slug, status, text, {plan: query.get('plan'), date});
+    };
     await withParse(res, ctx, cid, busy, async () => {
         const read = await readUpload(req, ctx, cid);
+        if (!read.ok && read.role) {
+            notAllowed(res, {...ctx, who: read.who}, cid);
+            return;
+        }
         if (!read.ok && read.status === 403) {
             noLonger(req, res, ctx);
             return;
@@ -319,7 +352,7 @@ async function upload(req, res, ctx, cid) {
 // before the team cockpit (team cockpit spec §8): 303 to the team page with the plan's live version
 // picked, else its newest (?v=<id>#panel), for the plan that `id` names (its plan id or any version
 // id); a plan that is gone (or a segment that is no id): 303 to the team page; a team that does not
-// exist: 404 with the team-gone page.
+// exist: 404 with the team-gone page; a team not the person's: 403.
 function oldPlanPage(req, res, ctx, cid, rawSlug, rawId) {
     const club = ctx.store.get(cid);
     const slug = decoded(rawSlug);
@@ -327,54 +360,31 @@ function oldPlanPage(req, res, ctx, cid, rawSlug, rawId) {
         html(res, 404, teamGonePage(club, frameOf(ctx, cid)));
         return;
     }
+    if (!allowed(ctx.who, 'team', slug)) {
+        notAllowed(res, ctx, cid);
+        return;
+    }
     const p = planOf(club, slug, decoded(rawId));
     redirect(res, p === null ? cockpitPath(slug) : `${cockpitPath(slug)}?v=${p.live ?? p.newest[0]}#panel`);
 }
 
 
-// The club settings are where these three go back to; a mail that could not be sent is an error
+// The club settings are where these forms go back to; a mail that could not be sent is an error
 // flash there, not a refusal.
 const SETTINGS = {page: 'settings'};
 
 
-function newLink(req, res, ctx, cid) {
-    const club = ctx.store.get(cid);
-    if (newLinkByMail(ctx, club)) {
-        done(res, ctx, cid, SETTINGS, t('newlink-sent', {masked: maskAddress(club.email)}));
-    } else {
-        done(res, ctx, cid, SETTINGS, t('newlink-failed'), 'err');
-    }
-}
-
-
-// An address change or a delete: nothing changes yet. A confirm link goes to the club's current
-// address (spec §5.1), so a leaked club link alone can neither take the address nor delete the club.
-// The new address is checked for its syntax only, never against other clubs (F32), and shows only
-// masked, so the answer tells nothing about it.
-function confirmDone(res, ctx, cid, what) {
-    const club = ctx.store.get(cid);
-    if (confirmByMail(ctx, club, what)) {
-        done(res, ctx, cid, SETTINGS, t('confirm-sent', {masked: maskAddress(club.email)}));
+// POST /manage/delete: nothing changes yet. A confirm link goes to the signed-in person's current
+// address (spec §5.1): whoever pressed Delete confirms it, and only while they keep the Club role,
+// so a signed-in device alone (a laptop left open) cannot delete the club.
+function deleteClub(req, res, ctx, cid) {
+    const person = ctx.store.person(ctx.pid);
+    const sent = person !== null && confirmByMail(ctx, {cid, to: person.email}, {action: 'delete', by: ctx.pid});
+    if (sent) {
+        done(res, ctx, cid, SETTINGS, t('confirm-sent', {masked: maskAddress(person.email)}));
     } else {
         done(res, ctx, cid, SETTINGS, t('confirm-failed'), 'err');
     }
-}
-
-
-// POST /manage/email (email)
-function changeEmail(req, res, ctx, cid, form) {
-    const email = mailAddress(field(form, 'email'));
-    if (!isAddress(email)) {
-        refuse(res, ctx, cid, t('register-email-bad'), {place: SETTINGS});
-        return;
-    }
-    confirmDone(res, ctx, cid, {action: 'email', email});
-}
-
-
-// POST /manage/delete
-function deleteClub(req, res, ctx, cid) {
-    confirmDone(res, ctx, cid, {action: 'delete'});
 }
 
 
@@ -386,24 +396,149 @@ function previewGone(req, res, ctx, cid) {
 
 
 // The urlencoded forms: path -> handler(req, res, ctx, cid, form).
-const FORMS = {
-    '/manage/newlink': newLink, '/manage/email': changeEmail, '/manage/delete': deleteClub, '/manage/upload/preview': previewGone,
-    ...TEAM_FORMS, ...CLUB_FORMS,
+export const FORMS = {
+    '/manage/delete': deleteClub, '/manage/upload/preview': previewGone,
+    ...TEAM_FORMS, ...CLUB_FORMS, ...PEOPLE_FORMS,
 };
 
 
+// The role table (captain accounts, spec "Roles on every route"): for every form of FORMS, what it
+// asks of the person's role, as path -> (form) => [action, team] for members.mjs allowed(who,
+// action, team), or null for a form that needs no role (it changes nothing of the club, or only the
+// person's own). handleManage checks it after the body, with the principal as it is then, before the
+// handler runs; a form whose rule says no answers 403 with the hub and "Not allowed in your role"
+// and changes nothing. The Team role may do 'team', 'plan' and 'inbox' in its own teams; everything
+// else here ('teams': add and delete a team, 'club', 'code', 'rider', 'records': the recordings,
+// 'support', 'people': invites, roles and Remove, 'delete') is the Club role's. roles.test.mjs checks that no form is without a rule.
+const teamRule = action => form => [action, field(form, 'team')];
+const clubRule = action => () => [action];
+const noRule = () => null;
+export const FORM_ROLES = {
+    '/manage/live': teamRule('plan'),
+    '/manage/plan/rename': teamRule('plan'),
+    '/manage/race': teamRule('plan'),
+    '/manage/sheet/delete': teamRule('plan'),
+    '/manage/sheet/unpin': teamRule('plan'),
+    // add and delete a team are the club's; the team's own settings (rename, rhythm, start, kind,
+    // New ZwiftGopher link) are its team's
+    '/manage/team': form => (['add', 'delete'].includes(field(form, 'action')) ? ['teams', null] : ['team', field(form, 'team')]),
+    '/manage/club': clubRule('club'),
+    '/manage/code': clubRule('code'),
+    '/manage/rider/remove': clubRule('rider'),
+    '/manage/logs/delete': clubRule('records'),
+    '/manage/support': clubRule('support'),
+    '/manage/support/stop': clubRule('support'),
+    '/manage/delete': clubRule('delete'),
+    '/manage/people/invite': clubRule('people'),
+    '/manage/people/withdraw': clubRule('people'),
+    '/manage/people/role': clubRule('people'),
+    '/manage/people/remove': clubRule('people'),
+    // pages from before: they change nothing
+    '/manage/live/undo': noRule,
+    '/manage/plan/back': noRule,
+    '/manage/undo': noRule,
+    '/manage/upload/preview': noRule,
+};
+
+
+// A request the person's role does not allow: 403 with the hub (as the role sees it) and why;
+// nothing changes.
+function notAllowed(res, ctx, cid) {
+    refuse(res, ctx, cid, t('role-not-allowed'), {status: 403});
+}
+
+
+// Whether the team `slug` of club `cid` exists, and the principal `who` may do `action` there
+// (members.mjs allowed): 'ok'; 'gone' for a team that does not exist (the caller keeps its own
+// answer, a 404); 'no' when the role does not allow it.
+function teamAccess(ctx, cid, who, action, slug) {
+    const club = ctx.store.get(cid);
+    if (!isSlug(slug) || !Object.hasOwn(club.teams, slug)) {
+        return 'gone';
+    }
+    return allowed(who, action, slug) ? 'ok' : 'no';
+}
+
+
+// What changes who owns the club or who gets in stays the captain's (support.mjs): Delete club, Log
+// out, the rider code (make, new, open), the help card itself, the People card's forms (invites,
+// roles, Remove: the operator view shows the card read only), and New ZwiftGopher link (POST
+// /manage/team with action=push-link, OPERATOR_BARRED_ACTIONS). The person's own address, devices
+// and ways are on Your account (account.mjs), which never takes the operator cookie; Add Discord is
+// /discord/start's (web.mjs), which refuses the operator view too. In the operator view these answer
+// 403 with the club settings and why; their pages show "Not in the operator view." instead of the
+// forms.
+const OPERATOR_BARRED = new Set([
+    '/manage/delete', '/manage/logout', '/manage/support', '/manage/support/stop', '/manage/code',
+    '/manage/people/invite', '/manage/people/withdraw', '/manage/people/role', '/manage/people/remove',
+]);
+const OPERATOR_BARRED_ACTIONS = {'/manage/team': new Set(['push-link'])};
+
+
+// POST /manage/operator/leave (same site): the operator cookie goes and its session ends, working
+// or not, then /admin. No club gate: leaving needs no club.
+async function operatorLeave(req, res, ctx, method) {
+    if (method !== 'POST') {
+        methodNotAllowed(res, 'POST');
+        return;
+    }
+    if (!sameOrigin(req)) {
+        refuseCrossSite(res);
+        return;
+    }
+    await readBody(req, FORM_BYTES, BODY_MS);
+    endOperator(req, res, ctx);
+    redirect(res, '/admin');
+}
+
+
 // The routes of this module; false when the path is not under /manage. `method` has HEAD as GET.
-// ctx: {store, cfg, mailer, now (ms), web, logs}.
+// ctx: {store, cfg, mailer, now (ms), web, logs, admin}.
 export async function handleManage(req, res, ctx, p, method) {
     if (p !== '/manage' && !p.startsWith('/manage/')) {
         return false;
+    }
+    if (p === '/manage/operator/leave') {
+        await operatorLeave(req, res, ctx, method);
+        return true;
+    }
+    // Log out (the captain footer): always safe to honour, with or without a club open (a page left
+    // open after leaving it), so no gate; logOut (web.mjs) checks the origin, ends this browser's
+    // device and clears the sign-in. Not in the operator view.
+    if (p === '/manage/logout' && method === 'POST') {
+        clearDeadOperator(req, res, ctx);
+        const op = principal(req, ctx);
+        if (op?.scope === 'operator') {
+            if (!sameOrigin(req)) {
+                refuseCrossSite(res);
+                return true;
+            }
+            refuse(res, {...ctx, others: [], operator: {until: op.until}, hash: null, pid: null}, op.circle, t('op-not-here'), {status: 403, place: SETTINGS});
+            return true;
+        }
+        await logOut(req, res, ctx);
+        return true;
     }
     const gate = clubGate(req, res, ctx, method);
     if (!gate) {
         return true;
     }
-    // the other clubs this browser's cookie opens (their ids): the footer offers a switch to each
-    ctx = {...ctx, others: gate.others};
+    // a captain page answered to a real GET renews this browser's device (once a day) and the
+    // cookies; `method` has HEAD as GET, so the request's own method decides; POSTs never renew
+    if (req.method === 'GET' && gate.scope === 'club') {
+        renewSignIn(req, res, ctx);
+    }
+    // the person's other clubs (their ids): the footer offers a switch to each; in the operator
+    // view none, and the band on top with the view's end
+    // `hash`: this browser's device (null in the operator view); `pid` the signed-in person (null
+    // there: Delete club mails it)
+    // `who`: the principal, whose role and teams every route checks (FORM_ROLES, allowed) and the
+    // pages are drawn for (frameOf); refreshed after a form's body (postedClub). A person's store
+    // writes `by` on the club log lines its forms add (actingAs); the operator view's name nobody.
+    ctx = {
+        ...ctx, others: gate.others, operator: gate.scope === 'operator' ? {until: gate.until} : null, hash: gate.hash, pid: gate.pid, who: gate,
+        store: gate.scope === 'club' ? actingAs(ctx.store, gate.pid) : ctx.store,
+    };
     if (p === '/manage') {
         if (method === 'GET') {
             html(res, 200, renderTeams(ctx, gate.circle, {flash: takeFlash(req, res, ctx, gate.circle, '/manage')}));
@@ -432,6 +567,11 @@ export async function handleManage(req, res, ctx, p, method) {
     if (team || plan || p === '/manage/new-team' || p === '/manage/settings') {
         if (method !== 'GET') {
             methodNotAllowed(res, 'GET');
+        } else if (p === '/manage/new-team' && !allowed(gate, 'teams')) {
+            notAllowed(res, ctx, gate.circle);
+        } else if (team && team[2] === undefined && teamAccess(ctx, gate.circle, gate, 'team', decoded(team[1])) === 'no') {
+            // a team page of a team not the person's (an unknown one keeps cockpitGet's 404)
+            notAllowed(res, ctx, gate.circle);
         } else if (plan) {
             oldPlanPage(req, res, ctx, gate.circle, plan[1], plan[2]);
         } else if (team?.[2] !== undefined) {
@@ -439,13 +579,14 @@ export async function handleManage(req, res, ctx, p, method) {
         } else if (team) {
             cockpitGet(req, res, ctx, gate.circle, team[1]);
         } else if (p === '/manage/settings') {
-            html(res, 200, renderSettings(ctx, gate.circle, {flash: takeFlash(req, res, ctx, gate.circle, p)}));
+            settingsAnswer(res, ctx, gate.circle, 200, {flash: takeFlash(req, res, ctx, gate.circle, p)});
         } else {
             html(res, 200, newTeamPage(ctx.store.get(gate.circle), {...frameOf(ctx, gate.circle), flash: takeFlash(req, res, ctx, gate.circle, p)}));
         }
         return true;
     }
     const handler = Object.hasOwn(FORMS, p) ? FORMS[p] : null;
+    // (Log out's POST is answered above; any other method of it gets 405 below)
     if (!handler && p !== '/manage/logout') {
         // a wrong or old link: a page with the way to the teams, not bare text
         html(res, 404, manageNotFoundPage(ctx.store.get(gate.circle), frameOf(ctx, gate.circle)));
@@ -455,23 +596,29 @@ export async function handleManage(req, res, ctx, p, method) {
         methodNotAllowed(res, 'POST');
         return true;
     }
-    const form = parseForm(await readBody(req, FORM_BYTES, BODY_MS));
-    // Log out of a club this cookie holds, open or not (a page left open in another tab): always safe
-    // to honour, so it goes; / then leads to the next club the cookie opens (its /manage), or to the
-    // start page when none is left. Same origin: clubGate.
-    const posted = form.get('club') ?? '';
-    if (p === '/manage/logout' && cookieClubs(req, ctx).some(c => c.circle === posted)) {
-        rewriteClubCookie(req, res, ctx, {without: posted});
-        redirect(res, '/');
+    if (gate.scope === 'operator' && OPERATOR_BARRED.has(p)) {
+        refuse(res, ctx, gate.circle, t('op-not-here'), {status: 403, place: SETTINGS});
         return true;
     }
-    // the link may have been replaced while the body came in, and the page must be of the open club
+    const form = parseForm(await readBody(req, FORM_BYTES, BODY_MS));
+    if (gate.scope === 'operator' && OPERATOR_BARRED_ACTIONS[p]?.has(form.get('action'))) {
+        refuse(res, ctx, gate.circle, t('op-not-here'), {status: 403, place: SETTINGS});
+        return true;
+    }
+    // the device may have been ended while the body came in, and the page must be of the open club
     // (the old preview route changes nothing: any page may still get its answer)
-    // (a Log out without a club the cookie holds ends here too: 403 or 409, nothing changes)
+    const posted = form.get('club') ?? '';
     const who = postedClub(req, res, ctx, gate.circle, handler === previewGone ? null : posted);
     if (!who) {
         return true;
     }
-    await handler(req, res, ctx, who.circle, form);
+    const acting = {...ctx, hash: who.hash, pid: who.pid, who, store: who.scope === 'club' ? actingAs(ctx.store, who.pid) : ctx.store};
+    // the role as it is now (a grant taken while the page was open counts): the form's rule
+    const rule = FORM_ROLES[p](form);
+    if (rule !== null && !allowed(who, ...rule)) {
+        notAllowed(res, acting, who.circle);
+        return true;
+    }
+    await handler(req, res, acting, who.circle, form);
     return true;
 }

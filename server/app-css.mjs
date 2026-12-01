@@ -174,6 +174,10 @@ form[data-arm].armed>[data-arm-open]{display:none}
 .banner .i{color:var(--warn-icon);margin-top:.1rem}
 .banner.info{background:var(--neutral-bg);border-color:var(--neutral-bd);color:var(--neutral-fg)}
 .banner.info .i{color:var(--neutral-icon)}
+/* the operator view's band on top of every captain page (ui.mjs operatorBand, support access) */
+.opband{display:flex;flex-wrap:wrap;gap:.5rem .75rem;align-items:center;padding:.5rem max(1rem,env(safe-area-inset-right)) .5rem max(1rem,env(safe-area-inset-left));background:var(--warn-bg);border-bottom:1px solid var(--warn-bd);color:var(--warn-fg);font-weight:600}
+.opband>.i{color:var(--warn-icon);flex:none}
+.opband>p{margin:0;flex:1 1 12rem;min-width:0;overflow-wrap:anywhere}
 /* the note without the script (ui.mjs appPage): the page's side padding and width */
 .nojs{max-width:44rem;margin:0 auto;padding:.75rem max(1rem,env(safe-area-inset-right)) 0 max(1rem,env(safe-area-inset-left))}
 .flash.ok{background:var(--ok-bg);border-color:var(--ok-bd);color:var(--ok-fg)}
@@ -535,6 +539,8 @@ a.tile:hover{border-color:var(--control)}
 /* a row's strip (a recording's Delete) takes the row's whole width, under the row */
 .rows>li:has(form.armed){flex-wrap:wrap}
 .rowbtns:has(form.armed){flex:1 1 100%}
+.people>li{flex-wrap:wrap}
+.people>li>.fold{flex:1 1 100%;padding-block:0}
 .rowbtns .btn{min-width:var(--tap);padding-inline:.625rem}
 .recs{display:grid;gap:.75rem}
 .recgroup>.nm{font-weight:700;font-size:.9375rem;color:var(--muted);padding-bottom:.25rem}

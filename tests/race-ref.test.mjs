@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import {buildReference, DRAFT_PROXY_W, TRAFFIC_BEFORE_S} from '../tools/race-ref/reference.mjs';
 import {riderFigures} from '../tools/race-ref/riders.mjs';
 import {viewsOf} from '../tools/race-ref/input.mjs';
-import {runEngine} from '../tools/race-ref/engines.mjs';
-import {score, run as scoreRun} from '../tools/race-ref/score.mjs';
+import {runEngine, eventEnd, stepperOf} from '../tools/race-ref/engines.mjs';
+import {score, sectionFigures, run as scoreRun, buildParams, FINISH_OPT_KEYS, GAP_END_M} from '../tools/race-ref/score.mjs';
+import {FINISH_OPT_KEYS as ENGINE_FINISH_OPT_KEYS} from '../pages/src/engine/finishscore.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +16,7 @@ import zlib from 'node:zlib';
 import {parseArgs, run} from '../tools/race-ref/race-ref.mjs';
 import {renderMarkdown} from '../tools/race-ref/render.mjs';
 import {analyse} from '../tools/ride-report/analyse.mjs';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import * as M from './fixtures/ride-report/make.mjs';
 
 const P2 = [{sig: 'P2TEST', text: JSON.stringify(M.PLAN2)}];
@@ -846,6 +847,120 @@ test('score: chaosInOrder, dispFlatOk, dispHill, cdJumps and the countdown again
 });
 
 
+// ---------------------------------------------------------------- figures per section kind
+
+const KINDS = ['plain', 'chaos', 'hill', 'downhill', 'wrongPuller'];
+const sec = (kind, fromS, toS) => ({kind, fromS, toS, note: '', source: 'test'});
+const ZERO = {turns: 0, nFlat: 0, okFlat: 0, nRest: 0, okRest: 0, stalls: 0, cdJumps: 0, seconds: 0, dispS: 0};
+// The made-up race of the cdJumps test above, with a puller figure that has misses and a stall.
+function figRace() {
+    const N = 200;
+    const ctx = fill(new Array(N).fill('flat'), 'climb', 100, 149);
+    const turns = [{who: 1, start: 0, end: 79, kind: 'first'}, {who: 2, start: 80, end: 139, kind: 'next'},
+                   {who: 1, start: 140, end: 199, kind: 'back'}];
+    const ref = mkRef({N, turns, ctx});
+    const pul = fill(fill(new Array(N).fill(0), 1, 5, 79), 2, 85, 139);
+    fill(pul, 3, 20, 34);                                     // 15 wrong seconds in turn 1: a stall, 15 flat misses
+    fill(pul, 3, 100, 109);                                   // 10 wrong seconds on the climb of turn 2
+    const toMy = new Array(N).fill(null);
+    for (let s = 20; s < 80; s++) {
+        toMy[s] = 90 - s + (s >= 50 ? -8 : 0) + (s >= 60 ? 25 : 0) + (s >= 70 ? -10 : 0);
+    }
+    const mine = fill(new Array(N).fill(0), 1, 80, 139);
+    const disp = fill(new Array(N).fill(0), 1, 30, 39);
+    return {N, ref, out: mkOut(N, {pul, toMy, mine, disp}), turns};
+}
+
+test('sectionFigures: all equals score\'s own counts', () => {
+    const {ref, out} = figRace();
+    const sc = score(ref, out, {me: 2});
+    const f = sectionFigures(ref, out, {me: 2, sections: [sec('chaos', 10, 60), sec('hill', 100, 150)]});
+    assert.equal(+(100 * f.all.okFlat / f.all.nFlat).toFixed(1), sc.pullerFlat);
+    assert.equal(+(100 * f.all.okRest / f.all.nRest).toFixed(1), sc.pullerRest);
+    assert.equal(f.all.stalls, sc.stalls);
+    assert.equal(f.all.cdJumps, sc.cdJumps);
+    assert.ok(sc.stalls >= 1 && sc.cdJumps === 2 && f.all.nFlat > 0 && f.all.nRest > 0, 'the race exercises every figure');
+    assert.equal(f.all.turns, 3);
+    assert.equal(f.all.seconds, 200);
+});
+
+test('sectionFigures: turns go by their start second', () => {
+    const {ref, out} = figRace();
+    // Turn 2 starts at 80 inside the chaos section 70..90; its seconds after 90 still count for it.
+    const f = sectionFigures(ref, out, {me: 2, sections: [sec('chaos', 70, 90)]});
+    assert.equal(f.chaos.turns, 1);
+    assert.equal(f.plain.turns, 2);
+    const turn2 = ref.turns.slice(1, 2);
+    const only = sectionFigures({...ref, turns: turn2}, out, {me: 2, sections: []}).all;
+    assert.equal(f.chaos.nFlat, only.nFlat);
+    assert.equal(f.chaos.nRest, only.nRest);
+    assert.equal(f.chaos.nFlat + f.chaos.nRest, 139 - 85 + 1, 'seconds 85..139, past the section end at 90 too');
+    assert.equal(f.chaos.okFlat, only.okFlat);
+    assert.equal(f.chaos.stalls, only.stalls);
+    assert.equal(f.chaos.seconds, 20);
+    // A turn that starts at toS is outside (toS is exclusive), one at fromS inside.
+    assert.equal(sectionFigures(ref, out, {me: 2, sections: [sec('hill', 0, 80)]}).hill.turns, 1);
+    assert.equal(sectionFigures(ref, out, {me: 2, sections: [sec('hill', 80, 81)]}).hill.turns, 1);
+});
+
+test('sectionFigures: no sections → plain equals all', () => {
+    const {ref, out} = figRace();
+    const f = sectionFigures(ref, out, {me: 2, sections: []});
+    assert.deepEqual(f.plain, f.all);
+    for (const k of ['chaos', 'hill', 'downhill', 'wrongPuller']) {
+        assert.deepEqual(f[k], ZERO, `${k}: all zero, no missing keys`);
+    }
+    assert.deepEqual(Object.keys(f), ['all', 'plain', 'chaos', 'hill', 'downhill', 'wrongPuller']);
+    assert.deepEqual(Object.keys(f.chaos), Object.keys(ZERO));
+});
+
+test('sectionFigures: unjudged seconds are in all only', () => {
+    const {N, ref, out} = figRace();
+    const sections = [sec('chaos', 10, 30), sec('unjudged', 30, 60), sec('hill', 100, 150), sec('downhill', 150, 160), sec('wrongPuller', 170, 180)];
+    const f = sectionFigures(ref, out, {me: 2, sections});
+    assert.equal(f.all.seconds, N);
+    assert.equal(KINDS.reduce((a, k) => a + f[k].seconds, 0), N - 30);
+    assert.deepEqual(KINDS.map(k => f[k].seconds), [200 - 30 - 20 - 50 - 10 - 10, 20, 50, 10, 10]);
+    // The turn starting at 0 is plain; none starts in the unjudged part, and an unjudged start counts in all only.
+    const u = sectionFigures(ref, out, {me: 2, sections: [sec('unjudged', 80, 90)]});
+    assert.equal(u.all.turns, 3);
+    assert.equal(KINDS.reduce((a, k) => a + u[k].turns, 0), 2);
+    // cdJumps (at 60 and 70) in an unjudged part are in all only.
+    const j = sectionFigures(ref, out, {me: 2, sections: [sec('unjudged', 55, 75)]});
+    assert.equal(j.all.cdJumps, 2);
+    assert.equal(KINDS.reduce((a, k) => a + j[k].cdJumps, 0), 0);
+});
+
+test('sectionFigures: dispS per kind', () => {
+    const N = 200;
+    const ref = mkRef({N, turns: [{who: 1, start: 0, end: 199, kind: 'first'}]});
+    const disp = fill(new Array(N).fill(0), 1, 110, 129);    // 20 s inside the hill section
+    fill(disp, 1, 10, 14);                                    // 5 s of plain riding
+    const f = sectionFigures(ref, mkOut(N, {disp}), {me: 1, sections: [sec('hill', 100, 150)]});
+    assert.equal(f.hill.dispS, 20);
+    assert.equal(f.plain.dispS, 5);
+    assert.equal(f.all.dispS, 25);
+    assert.equal(f.chaos.dispS + f.downhill.dispS + f.wrongPuller.dispS, 0);
+});
+
+test('sectionFigures: figures of the kinds add up to all; cdJumps per second by kind; overlap takes the first section', () => {
+    const {ref, out} = figRace();
+    const f = sectionFigures(ref, out, {me: 2, sections: [sec('chaos', 55, 65), sec('hill', 100, 150), sec('wrongPuller', 20, 40)]});
+    for (const key of Object.keys(ZERO)) {
+        assert.equal(KINDS.reduce((a, k) => a + f[k][key], 0), f.all[key], key);
+    }
+    assert.equal(f.chaos.cdJumps, 1, 'the +24 jump at 60');
+    assert.equal(f.plain.cdJumps, 1, 'the -11 at 70');
+    // Overlapping sections: the first in the given order that contains the second wins.
+    const a = sectionFigures(ref, out, {me: 2, sections: [sec('hill', 100, 120), sec('chaos', 110, 130)]});
+    assert.equal(a.hill.seconds, 20);
+    assert.equal(a.chaos.seconds, 10);
+    const b = sectionFigures(ref, out, {me: 2, sections: [sec('chaos', 110, 130), sec('hill', 100, 120)]});
+    assert.equal(b.chaos.seconds, 20);
+    assert.equal(b.hill.seconds, 10);
+});
+
+
 test('score: byCause counts the turns after traffic and the others separately', () => {
     const N = 300;
     const turns = [{who: 1, start: 0, end: 99, kind: 'first'}, {who: 2, start: 100, end: 199, kind: 'next'},
@@ -1320,6 +1435,97 @@ test('score CLI: numbers the riders by the plan the reference was built on; with
 });
 
 
+test('runEngine extras: off changes nothing', async () => {
+    const {ride, opts} = engineInput();
+    const plain = await runEngine(REPO, ride, opts);
+    const off = await runEngine(REPO, ride, {...opts, extras: false});
+    assert.equal(JSON.stringify(off), JSON.stringify(plain));
+    assert.ok(!('x' in plain), 'no x key without extras');
+    assert.ok(!('x' in off));
+});
+
+
+test('runEngine extras: on adds x of length N and no ids', async () => {
+    const {ride, opts} = engineInput();
+    const plain = await runEngine(REPO, ride, opts);
+    const out = await runEngine(REPO, ride, {...opts, extras: true});
+    assert.deepEqual(Object.keys(out.x).sort(), ['cut', 'fin', 'km', 'sig', 'terr']);
+    for (const [key, arr] of Object.entries(out.x)) {
+        assert.ok(Array.isArray(arr), key);
+        assert.equal(arr.length, opts.N, key);
+    }
+    const text = JSON.stringify(out.x);
+    for (const id of Object.values(M.IDS)) {
+        assert.ok(!text.includes(String(id)), `no Zwift id ${id} in x`);
+    }
+    // Everything else is what the run without extras gives.
+    const {x, ...rest} = out;
+    assert.equal(JSON.stringify(rest), JSON.stringify(plain));
+    // km: my metres to the line... eventDistance in km, 3 decimals, null where there is none.
+    assert.ok(out.x.km.some(k => k !== null && k > 0));
+    assert.ok(out.x.km.every(k => k === null || (Number.isFinite(k) && k === Math.round(k * 1000) / 1000)));
+    // sig: null or {p, on} with the four signals and a plan position.
+    const waits = out.x.sig.filter(e => e !== null);
+    for (const e of waits) {
+        assert.deepEqual(Object.keys(e).sort(), ['on', 'p']);
+        assert.equal(e.on.length, 4);
+        assert.ok(Number.isInteger(e.p) && e.p >= 0 && e.p <= 5);
+    }
+    assert.ok(out.x.cut.every(p => Number.isInteger(p) && p >= 0 && p <= 5));
+    // terr and fin: null or the checkout's detail.
+    assert.ok(out.x.terr.every(t => t === null || (Array.isArray(t.score) && t.score.length === 2)));
+    assert.ok(out.x.fin.every(f => f === null || (Number.isFinite(f.score) && Array.isArray(f.ind))));
+    assert.ok(out.x.terr.some(t => t !== null) && out.x.fin.some(f => f !== null), 'the current engine has both details');
+});
+
+
+test('runEngine extras: the old adapter gives x null, a checkout without the detail functions gives null keys', async () => {
+    const {ride, opts} = engineInput();
+    const old = await runEngine(REPO, ride, {...opts, core: 'rotation', extras: true});
+    assert.equal(old.x, null);
+    assert.ok(!('x' in await runEngine(REPO, ride, {...opts, core: 'rotation'})));
+    const stub = await runEngine(STUB_TURNS, ride, {...opts, extras: true});
+    for (const key of ['sig', 'terr', 'fin', 'cut']) {
+        assert.equal(stub.x[key].length, opts.N, key);
+        assert.ok(stub.x[key].every(v => v === null), `${key}: no turnDet / terrainDet / finDet in the stub: null throughout`);
+    }
+    assert.equal(stub.x.km.length, opts.N);
+});
+
+
+test('runEngine extras: a waiting change, the cut rider and the details map to plan positions, a rider outside the plan to 0', async t => {
+    const {ride, opts} = engineInput();
+    // A copy of the stub turns checkout whose turns.mjs also exports the three detail functions of turntable.mjs.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'extras-stub-'));
+    t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+    fs.cpSync(STUB_TURNS, dir, {recursive: true});
+    const [waitId, cutId] = [M.IDS.cleo, '987654321'];
+    fs.appendFileSync(`${dir}/pages/src/engine/turns.mjs`, `
+export const turnDet = st => ({wait: st.n % 4 === 0 ? {id: ${JSON.stringify(waitId)}, on: [true, null, false, true], obs: {a: 1}} :
+                                    st.n % 4 === 1 ? {id: '123456789', on: [false, false, false, false]} : undefined,
+                               line: {out: [], id: st.n % 4 === 2 ? ${JSON.stringify(cutId)} : st.n % 4 === 3 ? ${JSON.stringify(M.IDS.dora)} : null}});
+export const terrainDet = st => (st.n % 2 ? {mode: null, descent: false, score: [1, 2], ind: [[true, false, false], [false, false, false]]} : null);
+export const finDet = st => ({why: null, score: st.n, need: 5, ind: [false, 0, 0], obs: null});
+`);
+    const out = await runEngine(dir, ride, {...opts, extras: true});
+    const sigs = out.x.sig.filter(e => e !== null);
+    assert.ok(sigs.length > 10, 'some seconds have a waiting change');
+    assert.ok(sigs.every(e => e.on.length === 4));
+    const cleo = sigs.filter(e => e.p === opts.pos[M.IDS.cleo]);
+    assert.ok(cleo.length > 0 && cleo.every(e => JSON.stringify(e) === '{"p":3,"on":[true,null,false,true]}'), 'a plan rider: his position and the four signals');
+    assert.ok(sigs.some(e => e.p === 0), 'a rider outside the plan: 0');
+    assert.ok(sigs.every(e => e.p === 0 || e.p === 3), 'nothing but those two');
+    assert.ok(out.x.cut.every(p => p === 0 || p === opts.pos[M.IDS.dora]), 'a cut rider outside the plan gives 0, one in it his position');
+    assert.ok(out.x.cut.includes(opts.pos[M.IDS.dora]) && out.x.cut.includes(0));
+    assert.ok(out.x.terr.some(t => t?.score[1] === 2) && out.x.terr.some(t => t === null), 'terrainDet as it comes, null as it comes');
+    assert.ok(out.x.fin.some(f => f && f.score > 0));
+    const text = JSON.stringify(out.x);
+    for (const id of [...Object.values(M.IDS), cutId, '123456789']) {
+        assert.ok(!text.includes(String(id)), `no Zwift id ${id} in x`);
+    }
+});
+
+
 test('runEngine: a plan given wins over the last known one', async () => {
     const {stub} = await import('./fixtures/race-ref/stub-engine/pages/src/engine/rotation.mjs');
     const {ride, opts} = engineInput();
@@ -1441,11 +1647,13 @@ const stubsOfTurns = async () => ({
     terrain: (await import('./fixtures/race-ref/stub-turns/pages/src/engine/terrain.mjs')).stub,
 });
 const resetTurnsStubs = ({turns, gaps, terrain}) => {
-    Object.assign(turns, {puller: null, onlyFiltered: false, disp: false, present: [0, 1, 2], hanging: [], view: null, prov: null});
+    Object.assign(turns, {puller: null, onlyFiltered: false, disp: false, present: [0, 1, 2], hanging: [], view: null, prov: null,
+                          endGaps: null, endGapsFrom: 0, scoreFinish: null, scoreDefault: 'fixed', groups: null});
     turns.calls.length = 0;
     turns.status.length = 0;
     gaps.calls.length = 0;
     terrain.builds.length = 0;
+    terrain.aheads.length = 0;
 };
 // A route as Sauce's getRoute gives it, made up: flat for 1 km, a climb of 100 m over the next km, flat.
 const ROUTE = {distances: [0, 1000, 2000, 6000], elevations: [0, 0, 100, 100], meta: {weldDistance: 0, leadinDistance: 0}, segments: []};
@@ -1563,6 +1771,248 @@ test('score CLI: --provisional forces the view on, --no-provisional off, neither
 });
 
 
+test('runEngine: signals reaches turnsStep only when given', async () => {
+    const stubs = await stubsOfTurns();
+    const {ride, opts} = engineInput();
+    resetTurnsStubs(stubs);
+    await runEngine(STUB_TURNS, ride, opts);
+    assert.ok(stubs.turns.calls.length > 100 && stubs.turns.calls.every(c => !('signals' in c)),
+              'not passed by default: the checkout runs its own default');
+    for (const signals of [true, false, {posM: 2}]) {
+        stubs.turns.calls.length = 0;
+        await runEngine(STUB_TURNS, ride, {...opts, signals});
+        assert.ok(stubs.turns.calls.length > 100 && stubs.turns.calls.every(c => c.signals === signals),
+                  `${JSON.stringify(signals)} reaches turnsStep as given`);
+    }
+    stubs.turns.calls.length = 0;
+    await runEngine(STUB_TURNS, ride, {...opts, signals: null});
+    assert.ok(stubs.turns.calls.every(c => !('signals' in c)), 'null counts as not given');
+    resetTurnsStubs(stubs);
+});
+
+
+test('runEngine: terrainMode and hillEnd reach turnsStep only when given', async () => {
+    const stubs = await stubsOfTurns();
+    const {ride, opts} = engineInput();
+    resetTurnsStubs(stubs);
+    await runEngine(STUB_TURNS, ride, opts);
+    assert.ok(stubs.turns.calls.length > 100 && stubs.turns.calls.every(c => !('terrainMode' in c) && !('hillEnd' in c)),
+              'not passed by default: the checkout runs its own default');
+    for (const terrainMode of ['live', 'profile']) {
+        stubs.turns.calls.length = 0;
+        await runEngine(STUB_TURNS, ride, {...opts, terrainMode});
+        assert.ok(stubs.turns.calls.length > 100 && stubs.turns.calls.every(c => c.terrainMode === terrainMode && !('hillEnd' in c)),
+                  `${terrainMode} reaches turnsStep as given`);
+    }
+    for (const hillEnd of [true, false]) {
+        stubs.turns.calls.length = 0;
+        await runEngine(STUB_TURNS, ride, {...opts, hillEnd});
+        assert.ok(stubs.turns.calls.length > 100 && stubs.turns.calls.every(c => c.hillEnd === hillEnd && !('terrainMode' in c)),
+                  `${hillEnd} reaches turnsStep as given`);
+    }
+    // Anything but 'live' / 'profile' and booleans counts as not given.
+    stubs.turns.calls.length = 0;
+    await runEngine(STUB_TURNS, ride, {...opts, terrainMode: null, hillEnd: undefined});
+    assert.ok(stubs.turns.calls.every(c => !('terrainMode' in c) && !('hillEnd' in c)));
+    stubs.turns.calls.length = 0;
+    await runEngine(STUB_TURNS, ride, {...opts, terrainMode: 'live', hillEnd: true});
+    assert.ok(stubs.turns.calls.every(c => c.terrainMode === 'live' && c.hillEnd === true), 'both together');
+    resetTurnsStubs(stubs);
+});
+
+
+test('runEngine: finishRule reaches turnsStep only when given', async () => {
+    const stubs = await stubsOfTurns();
+    const {ride, opts} = engineInput();
+    resetTurnsStubs(stubs);
+    await runEngine(STUB_TURNS, ride, opts);
+    assert.ok(stubs.turns.calls.length > 100 && stubs.turns.calls.every(c => !('finishRule' in c)),
+              'not passed by default: the checkout runs its own default');
+    for (const finishRule of ['score', 'fixed']) {
+        stubs.turns.calls.length = 0;
+        await runEngine(STUB_TURNS, ride, {...opts, finishRule});
+        assert.ok(stubs.turns.calls.length > 100 && stubs.turns.calls.every(c => c.finishRule === finishRule),
+                  `${finishRule} reaches turnsStep as given`);
+    }
+    for (const finishRule of [null, undefined, 'Score', '']) {
+        stubs.turns.calls.length = 0;
+        await runEngine(STUB_TURNS, ride, {...opts, finishRule});
+        assert.ok(stubs.turns.calls.every(c => !('finishRule' in c)), `${JSON.stringify(finishRule)} counts as not given`);
+    }
+    resetTurnsStubs(stubs);
+});
+
+
+test('runEngine: gapStep gets onlyCritical and quiet from the turn state\'s endGaps, as paceline.mjs; none without endGaps', async () => {
+    const stubs = await stubsOfTurns();
+    const {ride, opts} = engineInput();
+    resetTurnsStubs(stubs);
+    await runEngine(STUB_TURNS, ride, opts);
+    assert.ok(stubs.gaps.calls.length > 100 && stubs.gaps.calls.every(c => !('onlyCritical' in c) && !('quiet' in c)),
+              'an older checkout (no endGaps): gapStep as before');
+    // The end gaps from the 200th step on: gapStep of the same tick gets them (it runs after turnsStep).
+    for (const endGaps of [{onlyCritical: false, sprint: false}, {onlyCritical: true, sprint: false}, {onlyCritical: true, sprint: true}]) {
+        resetTurnsStubs(stubs);
+        Object.assign(stubs.turns, {endGaps, endGapsFrom: 200});
+        await runEngine(STUB_TURNS, ride, opts);
+        const calls = stubs.gaps.calls;
+        assert.ok(calls.slice(0, 200).every(c => !('onlyCritical' in c) && !('quiet' in c)), JSON.stringify(endGaps));
+        assert.ok(calls.length > 300 && calls.slice(200).every(c => c.onlyCritical === endGaps.onlyCritical && c.quiet === endGaps.sprint &&
+                                                                    c.active === true), JSON.stringify(endGaps));
+    }
+    resetTurnsStubs(stubs);
+});
+
+
+test('runEngine: the terrain gets the hill ahead from the recorded climbs, by the checkout\'s hillAhead; none without items or a next hill', async () => {
+    const stubs = await stubsOfTurns();
+    const {ride, opts} = engineInput();
+    const terrains = () => stubs.turns.calls.map(c => c.terrain);
+    // No items at all: no terrain, so no ahead and no lookup.
+    resetTurnsStubs(stubs);
+    await runEngine(STUB_TURNS, ride, opts);
+    assert.ok(terrains().every(t => t === undefined));
+    assert.equal(stubs.terrain.aheads.length, 0);
+    // Recorded items from tick 50: a hill to 100 m, then a descent at 150 m, nothing after it.
+    const items = [{from: 0, to: 100, kind: 'climb', roller: false, tag: 'a'}, {from: 150, to: 250, kind: 'descent', roller: false}];
+    ride.ticks[50] = {...ride.ticks[50], climbs: {routeId: 1, laps: 1, endM: 5000, items}};
+    resetTurnsStubs(stubs);
+    await runEngine(STUB_TURNS, ride, opts);
+    const t = terrains();
+    assert.equal(t[49], undefined, 'before the recorded index: the live grade, no ahead');
+    assert.equal(stubs.terrain.aheads.length, t.filter(x => x !== undefined).length, 'one lookup per step with a terrain');
+    assert.ok(stubs.terrain.aheads.every(a => a.items === items), 'in the recorded items');
+    const withAhead = stubs.terrain.aheads.filter(a => a.out);
+    assert.ok(withAhead.length > 0 && withAhead.length < stubs.terrain.aheads.length, 'ahead for some ticks, none after the last hill');
+    // Every step's terrain holds the helper's answer as it is, and no `ahead` key where the helper has none.
+    const answers = stubs.terrain.aheads.map(a => a.out);
+    t.filter(x => x !== undefined).forEach((x, k) => {
+        assert.ok('hill' in x);
+        assert.deepEqual(x.ahead, answers[k] ?? undefined);
+        assert.equal('ahead' in x, answers[k] !== null, `step ${k}: key only with a next hill`);
+    });
+    assert.equal(withAhead[0].out.kind, 'descent');
+    assert.equal(withAhead[0].out.inM, 150 - withAhead[0].pos);
+    resetTurnsStubs(stubs);
+});
+
+test('runEngine: the old adapter ignores signals', async () => {
+    const {ride, opts} = engineInput();
+    const {stub} = await import('./fixtures/race-ref/stub-engine/pages/src/engine/rotation.mjs');
+    Object.assign(stub, STUB_QUIET);
+    const plain = await runEngine(STUB, ride, opts);
+    for (const signals of [true, false, {posM: 2}]) {
+        assert.deepEqual(await runEngine(STUB, ride, {...opts, signals}), plain);
+    }
+    const rot = await runEngine(REPO, ride, {...opts, core: 'rotation'});
+    assert.deepEqual(await runEngine(REPO, ride, {...opts, core: 'rotation', signals: true}), rot);
+});
+
+
+test('score CLI: --signals, --signals=<json>, --no-signals', async () => {
+    const stubs = await stubsOfTurns();
+    const root = raceFolder();
+    try {
+        const dir = path.join(root, 'race');
+        const {outDir} = run([dir], {log: quiet});
+        const argv = [STUB_TURNS, path.join(outDir, 'reference.json'), path.join(dir, 'a.jsonl'),
+                      '--plan', `P2TEST=${path.join(dir, 'plans', 'P2TEST.json')}`];
+        const callsFor = async (...flags) => {
+            resetTurnsStubs(stubs);
+            assert.equal(await scoreRun([...argv, ...flags], {log: quiet}), 0);
+            assert.ok(stubs.turns.calls.length > 100, 'turnsStep was called');
+            return stubs.turns.calls;
+        };
+        assert.ok((await callsFor()).every(c => !('signals' in c)), 'no flag: no key at all');
+        assert.ok((await callsFor('--signals')).every(c => c.signals === true));
+        assert.ok((await callsFor('--no-signals')).every(c => c.signals === false));
+        assert.ok((await callsFor('--signals={"posM":2,"toOut":3}')).every(c => c.signals?.posM === 2 && c.signals.toOut === 3));
+        for (const bad of ['--signals={nope', '--signals=7', '--signals=null', '--signals=[1]', '--signals=']) {
+            resetTurnsStubs(stubs);
+            await assert.rejects(scoreRun([...argv, bad], {log: quiet}), /--signals needs/, bad);
+        }
+        // Every key the engine reads is accepted; a misspelt or unknown one is refused (it would run as the defaults).
+        const all = {toOut: 3, fromWind: 1, fromWindShare: 0.5, fromIn: 2, posM: 2, fallbackMs: 9000};
+        assert.deepEqual((await callsFor(`--signals=${JSON.stringify(all)}`))[0].signals, all);
+        for (const bad of ['--signals={"posm":2}', '--signals={"posM":2,"fallback":9000}', '--signals={"fallbackMs":9000,"x":1}']) {
+            resetTurnsStubs(stubs);
+            await assert.rejects(scoreRun([...argv, bad], {log: quiet}), /--signals: unknown key (posm|fallback|x) \(allowed: toOut, fromWind, fromWindShare, fromIn, posM, fallbackMs\)/, bad);
+        }
+        const lines = [];
+        assert.equal(await scoreRun([STUB_TURNS, 'x'], {log: l => lines.push(l)}), 2);
+        assert.match(lines.join('\n'), /\[--signals\[=<json>\] \| --no-signals\]/);
+    } finally {
+        resetTurnsStubs(stubs);
+        fs.rmSync(root, {recursive: true, force: true});
+    }
+});
+
+
+test('score CLI: --terrain=live|profile, --hill-end, --no-hill-end', async () => {
+    const stubs = await stubsOfTurns();
+    const root = raceFolder();
+    try {
+        const dir = path.join(root, 'race');
+        const {outDir} = run([dir], {log: quiet});
+        const argv = [STUB_TURNS, path.join(outDir, 'reference.json'), path.join(dir, 'a.jsonl'),
+                      '--plan', `P2TEST=${path.join(dir, 'plans', 'P2TEST.json')}`];
+        const callsFor = async (...flags) => {
+            resetTurnsStubs(stubs);
+            assert.equal(await scoreRun([...argv, ...flags], {log: quiet}), 0);
+            assert.ok(stubs.turns.calls.length > 100, 'turnsStep was called');
+            return stubs.turns.calls;
+        };
+        assert.ok((await callsFor()).every(c => !('terrainMode' in c) && !('hillEnd' in c)), 'no flag: no key at all');
+        assert.ok((await callsFor('--terrain=live')).every(c => c.terrainMode === 'live' && !('hillEnd' in c)));
+        assert.ok((await callsFor('--terrain=profile')).every(c => c.terrainMode === 'profile'));
+        assert.ok((await callsFor('--hill-end')).every(c => c.hillEnd === true && !('terrainMode' in c)));
+        assert.ok((await callsFor('--no-hill-end')).every(c => c.hillEnd === false));
+        assert.ok((await callsFor('--terrain=live', '--hill-end')).every(c => c.terrainMode === 'live' && c.hillEnd === true));
+        for (const bad of ['--terrain=', '--terrain=nope', '--terrain=Live', '--terrain']) {
+            resetTurnsStubs(stubs);
+            await assert.rejects(scoreRun([...argv, bad], {log: quiet}), /--terrain needs live or profile/, bad);
+        }
+        const lines = [];
+        assert.equal(await scoreRun([STUB_TURNS, 'x'], {log: l => lines.push(l)}), 2);
+        assert.match(lines.join('\n'), /\[--terrain=live\|profile\] \[--hill-end \| --no-hill-end\]/);
+    } finally {
+        resetTurnsStubs(stubs);
+        fs.rmSync(root, {recursive: true, force: true});
+    }
+});
+
+test('score CLI: --finish=score|fixed, anything else is an error', async () => {
+    const stubs = await stubsOfTurns();
+    const root = raceFolder();
+    try {
+        const dir = path.join(root, 'race');
+        const {outDir} = run([dir], {log: quiet});
+        const argv = [STUB_TURNS, path.join(outDir, 'reference.json'), path.join(dir, 'a.jsonl'),
+                      '--plan', `P2TEST=${path.join(dir, 'plans', 'P2TEST.json')}`];
+        const callsFor = async (...flags) => {
+            resetTurnsStubs(stubs);
+            assert.equal(await scoreRun([...argv, ...flags], {log: quiet}), 0);
+            assert.ok(stubs.turns.calls.length > 100, 'turnsStep was called');
+            return stubs.turns.calls;
+        };
+        assert.ok((await callsFor()).every(c => !('finishRule' in c)), 'no flag: no key at all');
+        assert.ok((await callsFor('--finish=score')).every(c => c.finishRule === 'score'));
+        assert.ok((await callsFor('--finish=fixed')).every(c => c.finishRule === 'fixed'));
+        assert.ok((await callsFor('--finish=score', '--terrain=live')).every(c => c.finishRule === 'score' && c.terrainMode === 'live'));
+        for (const bad of ['--finish=', '--finish=nope', '--finish=Score', '--finish', '--finish=line']) {
+            resetTurnsStubs(stubs);
+            await assert.rejects(scoreRun([...argv, bad], {log: quiet}), /--finish needs score or fixed/, bad);
+        }
+        const lines = [];
+        assert.equal(await scoreRun([STUB_TURNS, 'x'], {log: l => lines.push(l)}), 2);
+        assert.match(lines.join('\n'), /\[--finish=score\|fixed\]/);
+    } finally {
+        resetTurnsStubs(stubs);
+        fs.rmSync(root, {recursive: true, force: true});
+    }
+});
+
+
 test('score: provS, provRight (from 5 s into the reference turn) and provJump (countdown steps of 10 s or more when the provisional view ends)', () => {
     const N = 200;
     const turns = [{who: 1, start: 0, end: 99, kind: 'first'}, {who: 2, start: 100, end: 199, kind: 'next'}];
@@ -1602,17 +2052,92 @@ test('runEngine: the new adapter steps turnsStep then gapStep per tick as paceli
     await runEngine(STUB_TURNS, ride, opts);
     assert.equal(stubs.turns.calls.length, ride.ticks.length);
     assert.equal(stubs.gaps.calls.length, ride.ticks.length);
-    // turnsStep gets the gap state of the step before: n counts gapStep calls so far.
+    // turnsStep gets the gap state of the step before (n counts gapStep calls so far), for a checkout whose clocks read
+    // it; one with the in-line score gets muted and planned instead (the adapter: never muted, a plan).
     stubs.turns.calls.forEach((c, i) => assert.equal(c.gaps.n, i));
+    stubs.turns.calls.forEach((c, i) => assert.deepEqual([c.muted, c.planned], [false, true], `tick ${i}`));
     const g = stubs.gaps.calls[200];
     assert.equal(g.hill, false);
     assert.equal(g.needed, 4, 'the plan has no minimum: the fallback');
     assert.deepEqual(Object.keys(g.riders).sort(), ['9000001', '9000002', '9000003', '9000004']);
-    assert.deepEqual(Object.keys(g.riders['9000001']).sort(), ['age', 'power', 'speed']);
+    // The rows carry the draft too (27 Nov 2026, the gap warning from the draft).
+    assert.deepEqual(Object.keys(g.riders['9000001']).sort(), ['age', 'draft', 'power', 'speed']);
+    assert.equal(g.puller, null, 'nobody pulls: null, not undefined');
+    // The current puller of the step's turns state goes to gapStep (the making-room and passed filters).
+    resetTurnsStubs(stubs);
+    Object.assign(stubs.turns, {puller: 1});
+    await runEngine(STUB_TURNS, ride, opts);
+    assert.ok(stubs.gaps.calls.length > 0);
+    assert.ok(stubs.gaps.calls.every(c => c.puller === '9000002'), 'plan #2 pulls in every step');
     // The distance to the end of the event, so the end phase works.
     const me = stubs.turns.calls[200].nearby.find(e => e.self);
     assert.equal(me.remaining, ride.finish.endM - me.state.eventDistance);
     assert.equal(me.remainingMetric, 'distance');
+    resetTurnsStubs(stubs);
+});
+
+
+// A made-up sensors.mjs with the split step (stampPull), for a copy of the stub checkout: every call in `stub.calls`;
+// a store is {n: steps so far, now: the last step's, pulls: [[puller, now], ...]}.
+const SPLIT_SENSORS = `export const stub = {calls: []};
+export function initialSensors() {
+    return {n: 0, now: null, pulls: []};
+}
+export function sensorsStep(prev, args) {
+    stub.calls.push({kind: 'step', args});
+    return {...prev, n: prev.n + 1, now: args.now};
+}
+export function stampPull(s, puller, now) {
+    stub.calls.push({kind: 'stamp', puller, now});
+    return {...s, pulls: [...s.pulls, [puller, now]]};
+}
+`;
+
+test('runEngine: a checkout with stampPull gets the sensors before turnsStep, my power from them, the puller before gapStep', async () => {
+    const {ride, opts} = engineInput();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'race-ref-split-'));
+    try {
+        fs.cpSync(STUB_TURNS, dir, {recursive: true});
+        fs.writeFileSync(path.join(dir, 'pages/src/engine/sensors.mjs'), SPLIT_SENSORS);
+        const mod = f => import(pathToFileURL(path.join(dir, `pages/src/engine/${f}.mjs`)).href);
+        const [turns, gaps, sensors] = [(await mod('turns')).stub, (await mod('gaps')).stub, (await mod('sensors')).stub];
+        turns.puller = 1;
+        await runEngine(dir, ride, opts);
+        const n = ride.ticks.length;
+        assert.equal(turns.calls.length, n);
+        assert.equal(gaps.calls.length, n);
+        // Per tick: the step, then the stamp (turnsStep in between, gapStep after).
+        assert.deepEqual(sensors.calls.map(c => c.kind), Array.from({length: 2 * n}, (_, i) => (i % 2 ? 'stamp' : 'step')));
+        turns.calls.forEach((c, i) => {
+            const step = sensors.calls[2 * i];
+            // This tick's store (stepped before turnsStep) from the same nearby list; my power fed once a tick with the
+            // replay's 10 s keep, and none of powerFeed's.
+            assert.deepEqual([c.sensors.n, c.sensors.now, c.sensors.pulls.length], [i + 1, c.now, i], `tick ${i}`);
+            assert.equal(step.args.nearby, c.nearby);
+            assert.equal(step.args.now, c.now);
+            assert.equal(step.args.feedOwn, undefined, 'my power fed by the step (its default)');
+            assert.equal(step.args.ownKeepMs, 10000);
+            assert.equal(step.args.puller, undefined, 'no puller before turnsStep');
+            assert.deepEqual(step.args.positions.filter(p => step.args.riderIds.has(p.id)), gaps.calls[i].positions);
+            assert.equal(['hist', 'drafts', 'sampleT'].some(k => k in c), false, `tick ${i}: no own power passed`);
+            // gapStep: the stamped store, with turnsStep's puller (plan #2) at this tick.
+            assert.deepEqual(gaps.calls[i].sensors.pulls.at(-1), ['9000002', c.now], `tick ${i}`);
+            assert.deepEqual(sensors.calls[2 * i + 1], {kind: 'stamp', puller: '9000002', now: c.now});
+        });
+    } finally {
+        fs.rmSync(dir, {recursive: true, force: true});
+    }
+    // A checkout without the sensors keeps powerFeed's own power.
+    const stubs = await stubsOfTurns();
+    resetTurnsStubs(stubs);
+    await runEngine(STUB_TURNS, ride, opts);
+    assert.ok(stubs.turns.calls.every(c => Array.isArray(c.hist) && Array.isArray(c.drafts) && 'sampleT' in c));
+    assert.ok(stubs.turns.calls.some(c => Number.isFinite(c.sampleT)));
+    // Fed before the step: a tick's sample is in its hist (sampleT its time).
+    for (const c of stubs.turns.calls.filter(x => Number.isFinite(x.sampleT))) {
+        assert.equal(c.hist.at(-1).t, c.sampleT);
+        assert.equal(c.sampleT, c.now);
+    }
     resetTurnsStubs(stubs);
 });
 
@@ -1634,6 +2159,10 @@ test('runEngine: the new core over the ride-report fixture returns arrays of N, 
     // A route does not break it either (the made-up climb in the middle of the ride).
     const out = await runEngine(REPO, ride, {...opts, core: 'turns', route: ROUTE, segments: []});
     assert.equal(out.pul.length, opts.N);
+    // The live terrain and the hill end run on the repository's own engine, with the route's hill ahead.
+    const live = await runEngine(REPO, ride, {...opts, core: 'turns', route: ROUTE, segments: [], terrainMode: 'live', hillEnd: true});
+    assert.equal(live.pul.length, opts.N);
+    assert.ok(live.pul.every(x => Number.isInteger(x) && x >= 0 && x <= 5));
     // And the score runs on it, with the new figures.
     const ref = buildReference(engineInput().input);
     const sc = score(ref, out, {me: ref.selfPos[0]});
@@ -1777,4 +2306,949 @@ test('run: --core, --filter, --route parsed; unknown options still fail', async 
         fs.rmSync(root, {recursive: true, force: true});
         resetTurnsStubs(stubs);
     }
+});
+
+
+
+// ---- The finish (finish-rule review fixes, 27 Nov 2026) ----------------------------------------------------------
+
+const LINE_M = M.SPEED / 3.6 * M.LINE_S;               // the made-up event's end (its endDistance)
+// The made-up recording with my event subgroup on my rows, as Sauce records it, while I am more than `untilM`
+// metres from the line (null: to the end), none after; `pen` [from, to] (tick indexes) leaves it out there too
+// (a pen or a gap mid-race).
+function withSubgroup(text, untilM, {pen = null} = {}) {
+    return text.split('\n').map((l, k) => {
+        if (!l) {
+            return l;
+        }
+        const o = JSON.parse(l);
+        for (const r of o.riders || []) {
+            if (r.self && (untilM === null || LINE_M - r.eventDistance > untilM) && !(pen && k >= pen[0] && k <= pen[1])) {
+                r.eventSubgroupId = 7;
+            }
+        }
+        return JSON.stringify(o);
+    }).join('\n');
+}
+const rideOf = text => analyse(text, {plans: P2}).ride;
+// The index of the first tick at which I am within m metres of the line.
+const tickWithin = (ride, m) => ride.ticks.findIndex(t => LINE_M - t.riders.find(r => r.self).eventDistance <= m);
+
+test('eventEnd: the tick after my last row with a subgroup; a pen without one is no end; else det.finish going off while I ride', () => {
+    const plain = M.makeRecording();
+    const at8 = rideOf(withSubgroup(plain, 8, {pen: [5, 20]}));
+    assert.equal(eventEnd(at8), tickWithin(at8, 8));
+    assert.ok(eventEnd(at8) > 500);
+    const at300 = rideOf(withSubgroup(plain, 300));
+    assert.equal(eventEnd(at300), tickWithin(at300, 300));
+    // To the end of the recording, and none at all with det.finish on to the end: never.
+    assert.equal(eventEnd(rideOf(withSubgroup(plain, null))), Infinity);
+    assert.equal(eventEnd(rideOf(plain)), Infinity);
+    // No subgroups: an old version's finish mode going off at the line while I ride (afterLine).
+    const after = rideOf(M.makeRecording({afterLine: true}));
+    assert.equal(eventEnd(after), after.ticks.findIndex((t, i) => i > 0 && after.ticks[i - 1].det.finish && !t.det.finish));
+    assert.equal(eventEnd(after), after.finish.index);
+});
+
+test('runEngine: from eventEnd on my entry has no event distance, as Sauce gives it; before, the distance to the end', async () => {
+    const stubs = await stubsOfTurns();
+    const {opts} = engineInput();
+    const ride = rideOf(withSubgroup(M.makeRecording(), 300));
+    const end = eventEnd(ride);
+    resetTurnsStubs(stubs);
+    await runEngine(STUB_TURNS, ride, opts);
+    const mine = stubs.turns.calls.map(c => c.nearby.find(e => e.self));
+    assert.equal(mine.length, ride.ticks.length);
+    for (const [i, e] of mine.entries()) {
+        const left = LINE_M - ride.ticks[i].riders.find(r => r.self).eventDistance;
+        if (i < end) {
+            assert.deepEqual([e.remainingType, e.remainingMetric, e.remaining], ['event', 'distance', left], `tick ${i}`);
+        } else {
+            assert.ok(!('remaining' in e) && !('remainingType' in e), `tick ${i}`);
+        }
+    }
+    assert.ok(end < mine.length - 30);
+    resetTurnsStubs(stubs);
+});
+
+test('runEngine: finishOpts reach turnsStep only when given as an object', async () => {
+    const stubs = await stubsOfTurns();
+    const {ride, opts} = engineInput();
+    resetTurnsStubs(stubs);
+    stubs.turns.scoreFinish = true;
+    await runEngine(STUB_TURNS, ride, {...opts, finishRule: 'score'});
+    assert.ok(stubs.turns.calls.length > 100 && stubs.turns.calls.every(c => !('finishOpts' in c)));
+    stubs.turns.calls.length = 0;
+    await runEngine(STUB_TURNS, ride, {...opts, finishRule: 'score', finishOpts: {FIN_FAR_M: 1500}});
+    assert.ok(stubs.turns.calls.length > 100 && stubs.turns.calls.every(c => c.finishOpts?.FIN_FAR_M === 1500));
+    for (const finishOpts of [null, undefined, 7, 'x']) {
+        stubs.turns.calls.length = 0;
+        await runEngine(STUB_TURNS, ride, {...opts, finishOpts});
+        assert.ok(stubs.turns.calls.every(c => !('finishOpts' in c)), JSON.stringify(finishOpts));
+    }
+    resetTurnsStubs(stubs);
+});
+
+test('runEngine: --finish-opts that no finish score read give one line on stderr (fixed default, no finish score, the old adapter)', async () => {
+    const stubs = await stubsOfTurns();
+    const {ride, opts} = engineInput();
+    const lines = async (more, stub = {}) => {
+        resetTurnsStubs(stubs);
+        Object.assign(stubs.turns, stub);
+        const got = [];
+        await runEngine(STUB_TURNS, ride, {...opts, ...more, warn: l => got.push(l)});
+        return got;
+    };
+    const FO = {finishOpts: {FIN_FAR_M: 1500}};
+    // Used: --finish=score on a checkout with the score, or no flag where the checkout's default is 'score'.
+    assert.deepEqual(await lines({finishRule: 'score', ...FO}, {scoreFinish: true}), []);
+    assert.deepEqual(await lines(FO, {scoreFinish: true, scoreDefault: 'score'}), []);
+    // Without finishOpts nothing is said, whatever the finish.
+    assert.deepEqual(await lines({}, {scoreFinish: true}), []);
+    assert.deepEqual(await lines({finishOpts: null}), []);
+    // Not used: the checkout's default is 'fixed' and no --finish=score ...
+    const fixed = await lines(FO, {scoreFinish: true, scoreDefault: 'fixed'});
+    assert.equal(fixed.length, 1);
+    assert.match(fixed[0], /^race ref score: --finish-opts not used: .*'fixed'.*--finish=score/);
+    // ... or the checkout has no finish score at all (also with --finish=score).
+    for (const more of [FO, {finishRule: 'score', ...FO}]) {
+        const none = await lines(more, {scoreFinish: null});
+        assert.equal(none.length, 1, JSON.stringify(more));
+        assert.match(none[0], /^race ref score: --finish-opts not used: .*no finish score/);
+    }
+    // The old adapter (rotation.mjs: a checkout without turns.mjs) has none either.
+    const old = [];
+    await runEngine(STUB, ride, {...opts, ...FO, warn: l => old.push(l)});
+    assert.equal(old.length, 1);
+    assert.match(old[0], /^race ref score: --finish-opts not used: the old adapter/);
+    resetTurnsStubs(stubs);
+});
+
+test('runEngine (this repository): \'score\' starts the finish where Sauce drops my event 8 m out, not 300 m out; \'fixed\' as before', async () => {
+    const input = engineInput();
+    const ref = buildReference(input.input);
+    const me = {me: ref.selfPos[0]};
+    const figs = async (text, finishRule) => {
+        const out = await runEngine(REPO, rideOf(text), {...input.opts, finishRule});
+        for (const key of ['fin', 'left', 'gap']) {
+            assert.equal(out[key].length, input.opts.N, key);
+        }
+        const sc = score(ref, out, me);
+        return [sc.finishStartS, sc.finishStartM, sc.gapEnd];
+    };
+    // Dora's critical gap at 1.3 km (12 s shown) is inside the last 2 km; nothing else warns there.
+    const gapEnd = {critical: 12, other: 0};
+    const plain = M.makeRecording();
+    // The event distance to the line and past it: the line at <= 0 (the first second past it, -8.5 m).
+    assert.deepEqual(await figs(withSubgroup(plain, null), 'score'), [471, -8.5, gapEnd]);
+    // Dropped 8 m out: the finish at that tick (the line by the last known distance), 1 s earlier.
+    const at8 = withSubgroup(plain, 8);
+    const s8 = await figs(at8, 'score');
+    assert.equal(s8[0], 470);
+    assert.ok(s8[1] > 0 && s8[1] <= 8, `${s8[1]} m`);
+    // Dropped 300 m out: no finish from the score (no distance to judge, no line).
+    assert.deepEqual(await figs(withSubgroup(plain, 300), 'score'), [null, null, gapEnd]);
+    // 'fixed': its 500 m latch is on before the event goes, whatever Sauce does then.
+    for (const text of [plain, at8, withSubgroup(plain, 300)]) {
+        assert.deepEqual(await figs(text, 'fixed'), [431, 493.5, gapEnd]);
+    }
+});
+
+test('score: finishStartS, finishStartM (rounded to 0.1 m) and gapEnd (last GAP_END_M, by critical); null without the arrays', () => {
+    const N = 100;
+    const ref = mkRef({N, turns: T2});
+    const left = Array.from({length: N}, (_, s) => 2600 - 30 * s);          // 2000 m at s 20, the line at s 86.7
+    const gap = new Array(N).fill(0);
+    fill(gap, 1, 10, 19);           // before the last 2 km: not counted
+    fill(gap, 1, 20, 24);
+    fill(gap, 2, 40, 42);
+    fill(gap, 2, 95, 99);           // past the line, still in the grid: counted
+    const fin = fill(new Array(N).fill(0), 1, 60, 99);
+    const sc = score(ref, mkOut(N, {fin, left, gap}), {me: 1});
+    assert.equal(GAP_END_M, 2000);
+    assert.deepEqual([sc.finishStartS, sc.finishStartM, sc.gapEnd], [60, 800, {critical: 8, other: 5}]);    // 2000 m itself counts
+    assert.equal(score(ref, mkOut(N, {fin, left: left.map(x => x + 0.04), gap}), {me: 1}).finishStartM, 800);
+    assert.equal(score(ref, mkOut(N, {fin, left: left.map(x => x + 0.06), gap}), {me: 1}).finishStartM, 800.1);
+    assert.deepEqual(score(ref, mkOut(N, {fin, left: left.map(x => x + 0.04), gap}), {me: 1}).gapEnd, {critical: 8, other: 4});
+    // No finish, or no metres there: null; an old adapter's output (no fin, left, gap): all null.
+    assert.deepEqual(score(ref, mkOut(N, {fin: new Array(N).fill(0), left, gap}), {me: 1}).finishStartS, null);
+    assert.deepEqual(score(ref, mkOut(N, {fin, left: new Array(N).fill(null), gap}), {me: 1}).finishStartM, null);
+    const old = score(ref, mkOut(N), {me: 1});
+    assert.deepEqual([old.finishStartS, old.finishStartM, old.gapEnd], [null, null, null]);
+});
+
+test('score CLI: --finish-opts=<json> reaches turnsStep as finishOpts; unknown keys, non-numbers and --finish=fixed are errors', async () => {
+    assert.deepEqual(FINISH_OPT_KEYS, ENGINE_FINISH_OPT_KEYS);
+    const stubs = await stubsOfTurns();
+    const root = raceFolder();
+    try {
+        const dir = path.join(root, 'race');
+        const {outDir} = run([dir], {log: quiet});
+        const argv = [STUB_TURNS, path.join(outDir, 'reference.json'), path.join(dir, 'a.jsonl'),
+                      '--plan', `P2TEST=${path.join(dir, 'plans', 'P2TEST.json')}`];
+        let warned = [];
+        const callsFor = async (...flags) => {
+            resetTurnsStubs(stubs);
+            stubs.turns.scoreFinish = true;             // a checkout with the score, default 'fixed'
+            warned = [];
+            assert.equal(await scoreRun([...argv, ...flags], {log: quiet, warn: l => warned.push(l)}), 0);
+            assert.ok(stubs.turns.calls.length > 100, 'turnsStep was called');
+            return stubs.turns.calls;
+        };
+        assert.ok((await callsFor('--finish=score')).every(c => !('finishOpts' in c)), 'no flag: no key at all');
+        const all = Object.fromEntries(FINISH_OPT_KEYS.map((k, i) => [k, i + 1]));
+        assert.ok((await callsFor('--finish=score', `--finish-opts=${JSON.stringify(all)}`)).every(c => c.finishRule === 'score' &&
+            JSON.stringify(c.finishOpts) === JSON.stringify(all)));
+        assert.deepEqual(warned, []);
+        // Without --finish: the checkout's own rule gets them (it may be 'score'); this one's is 'fixed', so one line
+        // on stderr says they were not used.
+        assert.ok((await callsFor('--finish-opts={"FIN_FAR_M":1500}')).every(c => c.finishOpts.FIN_FAR_M === 1500 && !('finishRule' in c)));
+        assert.equal(warned.length, 1);
+        assert.match(warned[0], /--finish-opts not used: .*'fixed'/);
+        for (const [bad, msg] of [['--finish-opts={"FIN_FAR":1500}', /--finish-opts: unknown key FIN_FAR \(allowed: FIN_SCORE, /],
+                                  ['--finish-opts={"fin_far_m":1}', /unknown key fin_far_m/],
+                                  ['--finish-opts={"FIN_FAR_M":"1500"}', /--finish-opts: FIN_FAR_M must be a number/],
+                                  ['--finish-opts={"GAP_END_M":null}', /GAP_END_M must be a number/],
+                                  ['--finish-opts=[1]', /--finish-opts needs a JSON object/],
+                                  ['--finish-opts={nope', /--finish-opts needs a JSON object/],
+                                  ['--finish-opts', /--finish-opts needs a JSON object/]]) {
+            resetTurnsStubs(stubs);
+            await assert.rejects(scoreRun([...argv, '--finish=score', bad], {log: quiet}), msg, bad);
+        }
+        await assert.rejects(scoreRun([...argv, '--finish=fixed', '--finish-opts={"FIN_FAR_M":1500}'], {log: quiet}),
+                             /--finish-opts are the score's values: not with --finish=fixed/);
+        const lines = [];
+        assert.equal(await scoreRun([STUB_TURNS, 'x'], {log: l => lines.push(l)}), 2);
+        assert.match(lines.join('\n'), /\[--finish=score\|fixed\] \[--finish-opts=<json>\]/);
+    } finally {
+        resetTurnsStubs(stubs);
+        fs.rmSync(root, {recursive: true, force: true});
+    }
+});
+
+
+
+// ---- Road groups: the replay's figures (road groups spec 2026-11-27, "Measurement after the build") --------------------
+
+// The made-up recording with me falling `m` metres back from race second `from` to `to` (exclusive): the others are `m`
+// further ahead of me (gapDistance), my own event distance is that much less. No Emil (his 400 m would be a group of his own).
+function fallBack(text, from, to, m) {
+    return text.split('\n').map(l => {
+        if (!l) {
+            return l;
+        }
+        const o = JSON.parse(l);
+        const s = (o.ts - M.T0) / 1000 - M.PEN_S;
+        if (s >= from && s < to) {
+            for (const r of o.riders || []) {
+                if (r.self) {
+                    r.eventDistance -= m;
+                    r.distance -= m;
+                } else {
+                    r.gapDistance -= m;
+                }
+            }
+        }
+        return JSON.stringify(o);
+    }).join('\n');
+}
+// Five plan riders in the road groups' own shape: `g` the groups as ids, the time rider `time`.
+const groupsState = (g, ref, timeId, extra = {}) => ({groups: g.map(ids => ({ids, ghost: []})), ref, timeId, outside: false, ahead: false,
+                                                       me: null, done: false, finished: [], ...extra});
+
+test('score: groupsMulti (seconds with several groups outside the hill windows +/- DISP_NEAR_HILL_S), refSwitches, outsideS; null without the arrays', () => {
+    const N = 400;
+    const ref = {...mkRef({N, turns: T2}), hills: [{start: 200, end: 219}]};      // the window and 60 s each side: 140 .. 279
+    const grp = new Array(N).fill(1);
+    fill(grp, 2, 50, 59);               // 10 s of two groups on the flat
+    fill(grp, 2, 139, 139);             // 1 s, one before the window's lead
+    fill(grp, 3, 140, 145);             // inside the lead: not counted
+    fill(grp, 3, 200, 219);             // on the hill itself: not counted
+    fill(grp, 2, 275, 279);             // inside the tail: not counted
+    fill(grp, 2, 280, 284);             // 5 s beyond it
+    const outside = fill(new Array(N).fill(0), 1, 200, 229);
+    // The time rider: #3, then #4 for a while in the same group (a rotation), then #1 of a group the old one is not in.
+    const timeP = new Array(N).fill(3);
+    fill(timeP, 4, 20, 99);
+    fill(timeP, 1, 300, 399);
+    const groups = timeP.map((p, s) => ({g: s < 300 ? [[1, 2, 3, 4]] : [[1, 2], [3, 4]], ref: 0, time: [p], out: false, ahead: false, done: false}));
+    const sc = score(ref, mkOut(N, {grp, outside, refN: new Array(N).fill(4), timeP, groups}), {me: 2});
+    assert.equal(sc.groupsMulti, 16);
+    assert.equal(sc.outsideS, 30);
+    // The time rider changes at 20 and 100 inside the one group (a rotation: no switch), at 300 to #1 of a reference group
+    // that does not hold #3 (the one before) any more: one switch.
+    assert.equal(sc.refSwitches, 1);
+    // A time rider who vanishes (0) and returns is no switch of its own. refSwitches compares each second with the one
+    // before only, so a hole hides a switch across it too: one who comes back as another after a hole is not counted.
+    const gone = new Array(N).fill(3);
+    fill(gone, 0, 50, 59);
+    assert.equal(score(ref, mkOut(N, {grp, outside, timeP: gone, groups: groups.map(g => ({...g, g: [[1, 2, 3, 4]]}))}), {me: 2}).refSwitches, 0);
+    // An old adapter (none of the arrays), or a checkout without road groups (null arrays): all three null.
+    for (const out of [mkOut(N), mkOut(N, {grp: null, outside: null, refN: null, timeP: null, groups: null})]) {
+        const old = score(ref, out, {me: 2});
+        assert.deepEqual([old.groupsMulti, old.refSwitches, old.outsideS], [null, null, null]);
+    }
+});
+
+
+test('runEngine: the new adapter passes Sauce\'s gap, builds the group arrays from st.groups (plan positions, riders outside the plan left out), null without road groups', async () => {
+    const stubs = await stubsOfTurns();
+    const {ride, opts} = engineInput();
+    // Sauce's per-rider gap in seconds, as the recorded row holds it, reaches turnsStep's nearby as `gap`.
+    ride.ticks[200].riders.forEach((x, i) => {
+        x.gap = 3 * i - 4;
+    });
+    resetTurnsStubs(stubs);
+    const none = await runEngine(STUB_TURNS, ride, opts);
+    const near = stubs.turns.calls[200].nearby;
+    assert.deepEqual(near.map(e => e.gap), ride.ticks[200].riders.map(x => x.gap), 'top-level gap, not in state');
+    assert.ok(near.every(e => !('gap' in e.state)));
+    // A checkout whose state has no groups: the five arrays are null (the three figures then are too).
+    for (const key of ['grp', 'outside', 'refN', 'timeP', 'groups']) {
+        assert.equal(none[key], null, key);
+    }
+    // With groups: ids 9000001 .. 9000005 are plan positions 1..5; a stranger (not in the plan) is left out everywhere.
+    const IDS5 = ['9000001', '9000002', '9000003', '9000004', '9000005'];
+    resetTurnsStubs(stubs);
+    Object.assign(stubs.turns, {puller: 1, groups: n => n < 250 ? groupsState([[IDS5[0], 'stranger', IDS5[1], IDS5[2]], [IDS5[3]]], 0, IDS5[2]) :
+                                    groupsState([[IDS5[0], IDS5[1]], [IDS5[2], IDS5[3]], [IDS5[4]]], 1, IDS5[3], {outside: true, ahead: true})});
+    const out = await runEngine(STUB_TURNS, ride, opts);
+    for (const key of ['grp', 'outside', 'refN', 'timeP', 'groups']) {
+        assert.equal(out[key].length, opts.N, key);
+    }
+    const s0 = Math.round((ride.ticks[100].ts - opts.t0) / 1000);
+    const s1 = Math.round((ride.ticks[400].ts - opts.t0) / 1000);
+    assert.deepEqual([out.grp[s0], out.outside[s0], out.refN[s0], out.timeP[s0]], [2, 0, 3, 3], 'the stranger is no plan rider: not counted in refN');
+    assert.deepEqual(out.groups[s0], {g: [[1, 2, 3], [4]], ref: 0, time: [3], out: false, ahead: false, done: false}, 'positions; the stranger is left out');
+    assert.deepEqual([out.grp[s1], out.outside[s1], out.refN[s1], out.timeP[s1]], [3, 1, 2, 4]);
+    assert.deepEqual(out.groups[s1], {g: [[1, 2], [3, 4], [5]], ref: 1, time: [4], out: true, ahead: true, done: false});
+    // `below` is still the plan riders (not me) outside the turn state's present list; here: the reference group of the
+    // checkout's own present list, as before.
+    assert.deepEqual(out.below[s0], [4, 5], 'below is what the engine\'s present list leaves out');
+    resetTurnsStubs(stubs);
+});
+
+
+test('runEngine: gapStep gets the flags of the checkout\'s own gapGate when it has one (never a third copy of the rule), else today\'s inline ones', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'race-ref-gate-'));
+    try {
+        fs.cpSync(STUB_TURNS, tmp, {recursive: true});
+        const gapsFile = `${tmp}/pages/src/engine/gaps.mjs`;
+        fs.appendFileSync(gapsFile, `
+export const gate = {calls: []};
+export function gapGate(rot, args) {
+    gate.calls.push({rot, args});
+    return {active: 'from-gate', quiet: 'q', onlyCritical: 'oc'};
+}
+`);
+        const {ride, opts} = engineInput();
+        const turnsStub = (await import(`${tmp}/pages/src/engine/turns.mjs`)).stub;
+        const gapsMod = await import(`${tmp}/pages/src/engine/gaps.mjs`);
+        turnsStub.groups = groupsState([['9000001', '9000002']], 0, '9000002', {outside: true});
+        await runEngine(tmp, ride, opts);
+        assert.ok(gapsMod.stub.calls.length > 100 && gapsMod.gate.calls.length === gapsMod.stub.calls.length);
+        assert.ok(gapsMod.stub.calls.every(c => c.active === 'from-gate' && c.quiet === 'q' && c.onlyCritical === 'oc'), 'its three flags, as given');
+        const {rot, args} = gapsMod.gate.calls[200];
+        assert.equal(rot.groups.outside, true, 'it gets the turn state of this step');
+        assert.deepEqual(args, {live: true, planned: true, muted: false});
+        // The checkouts without gapGate (the stub the other tests use) keep the inline rule: the existing tests above pin it.
+        const stubs = await stubsOfTurns();
+        resetTurnsStubs(stubs);
+        await runEngine(STUB_TURNS, ride, opts);
+        assert.ok(stubs.gaps.calls.every(c => c.active === true));
+        resetTurnsStubs(stubs);
+    } finally {
+        fs.rmSync(tmp, {recursive: true, force: true});
+    }
+});
+
+
+test('runEngine (this repository): I fall 300 m back for 60 s: outsideS and groupsMulti 25 s or more, no switch of the reference group; the old adapter gives null', async () => {
+    const {opts} = engineInput();
+    const ref = buildReference(engineInput().input);
+    const me = {me: ref.selfPos[0]};
+    const ride = rideOf(fallBack(M.makeRecording({stripE: true}), 100, 160, 300));
+    // The reference group is the time rider's: the 3rd of the riders in road order (the plan's minimum 3 of the 4 who ride).
+    const plan = {...ride.planAt(ride.ticks.length - 1), minimumFinishers: 3};
+    const out = await runEngine(REPO, ride, {...opts, plan});
+    for (const key of ['grp', 'outside', 'refN', 'timeP', 'groups']) {
+        assert.equal(out[key].length, opts.N, key);
+    }
+    const sc = score(ref, out, me);
+    // 30 s of hold after the fall, then outside until I am back (60 s after the fall: the hold of the others' side is none).
+    assert.ok(sc.outsideS >= 25 && sc.outsideS <= 40, `outsideS ${sc.outsideS}`);
+    assert.ok(sc.groupsMulti >= 25 && sc.groupsMulti <= 40, `groupsMulti ${sc.groupsMulti}`);
+    assert.equal(sc.refSwitches, 0, 'the time rider rotates with the pulls but the reference group stays the one of the others');
+    assert.ok(new Set(out.timeP.filter(x => x)).size > 1, 'the time rider himself does change with the rotating line: the figure is no plain count of that');
+    assert.ok(out.outside.every((x, s) => !x || (s >= 100 && s < 175)), 'outside only in and just after the fall');
+    const mid = out.outside.indexOf(1) + 5;
+    assert.deepEqual([out.grp[mid], out.refN[mid], out.groups[mid].out, out.groups[mid].ahead], [2, 3, true, false], 'two groups, three in the reference one, I am behind');
+    assert.ok(out.groups[mid].g[1].length === 1 && out.groups[mid].g[1][0] === me.me, 'my group is me alone, as plan position');
+    // An orderly ride: one group, no outside second, no switch.
+    const orderly = await runEngine(REPO, rideOf(M.makeRecording({stripE: true})), {...opts, plan});
+    const o2 = score(ref, orderly, me);
+    assert.deepEqual([o2.groupsMulti, o2.refSwitches, o2.outsideS], [0, 0, 0]);
+    // The old adapter: null.
+    const old = score(ref, await runEngine(REPO, ride, {...opts, plan, core: 'rotation'}), me);
+    assert.deepEqual([old.groupsMulti, old.refSwitches, old.outsideS], [null, null, null]);
+});
+
+
+// ---- Signal architecture: the gap and drop figures, the line per second (28 Nov 2026) ---------------------------------
+
+test('score: gapAll counts the seconds of early, full and critical warnings; dropLag the seconds from a known drop to the first warning on that rider', () => {
+    const N = 120;
+    const ref = mkRef({N, turns: T2});
+    const gv = new Array(N).fill(null);
+    const set = (from, to, v) => {
+        for (let s = from; s <= to; s++) {
+            gv[s] = {...v};
+        }
+    };
+    set(10, 14, {lv: 'early', c: false, p: 2, m: 12});          // a warning on #2 from the first second of his drop
+    set(15, 19, {lv: 'full', c: true, p: 2, m: 25});
+    set(25, 29, {lv: 'early', c: true, p: 5, m: 14});           // another rider: no help for #3 (drop at 20)
+    set(30, 31, {lv: 'full', c: false, p: 3, m: 30});           // #3: 10 s after his drop
+    set(80, 80, {lv: 'early', c: false, p: 4, m: 11});          // #4, drop at 50: 30 s, as late as a warning counts
+    set(110, 111, {lv: 'early', c: false, p: 6, m: 11});        // #6, drop at 70: 40 s, missed
+    set(5, 5, {lv: 'early', c: false, p: 7, m: 11});            // #7, drop at 60: a warning before the drop does not count
+    const drops = [{s: 10, p: 2}, {s: 20, p: 3}, {s: 50, p: 4}, {s: 70, p: 6}, {s: 60, p: 7}];
+    const sc = score(ref, mkOut(N, {gv, drops}), {me: 1});
+    // early: 5 (10-14) + 5 (25-29) + 1 + 2 + 1 = 14; full: 5 + 2 = 7; critical: 5 + 5 = 10
+    assert.deepEqual(sc.gapAll, {early: 14, full: 7, crit: 10});
+    // Lags 0, 10, 30 of three; two missed. median = the middle of the sorted lags, p90 = the one at floor(0.9 n).
+    assert.deepEqual(sc.dropLag, {n: 5, med: 10, p90: 30, missed: 2});
+    // Without the drops: gapAll only; without the warnings: neither; none known: n 0 and no median.
+    assert.deepEqual(score(ref, mkOut(N, {gv}), {me: 1}).gapAll, {early: 14, full: 7, crit: 10});
+    assert.equal(score(ref, mkOut(N, {gv}), {me: 1}).dropLag, null);
+    const noGv = score(ref, mkOut(N, {drops}), {me: 1});
+    assert.deepEqual([noGv.gapAll, noGv.dropLag], [null, null]);
+    assert.deepEqual(score(ref, mkOut(N, {gv, drops: []}), {me: 1}).dropLag, {n: 0, med: null, p90: null, missed: 0});
+    assert.deepEqual(score(ref, mkOut(N, {gv, drops: [{s: 50, p: 6}]}), {me: 1}).dropLag, {n: 1, med: null, p90: null, missed: 1});
+    // An output with null arrays (a checkout without gapView) is the same as none; an old adapter's output has neither key.
+    const nulls = score(ref, mkOut(N, {gv: null, drops: []}), {me: 1});
+    assert.deepEqual([nulls.gapAll, nulls.dropLag], [null, null]);
+    const old = score(ref, mkOut(N), {me: 1});
+    assert.deepEqual([old.gapAll, old.dropLag], [null, null]);
+    // A gv longer than the grid counts only the grid's seconds.
+    assert.deepEqual(score(ref, mkOut(N, {gv: [...gv, ...new Array(10).fill({lv: 'full', c: true, p: 2, m: 20})]}), {me: 1}).gapAll,
+                     {early: 14, full: 7, crit: 10});
+});
+
+// The made-up recording with Dora (last in the line until s 30) `off` metres further back and her draft `draft` W in
+// each of the listed seconds [from, to) after the roll-off: edits [from, to, off, draft].
+function moveDora(text, edits) {
+    return text.split('\n').map(l => {
+        if (!l) {
+            return l;
+        }
+        const o = JSON.parse(l);
+        const s = (o.ts - M.T0) / 1000 - M.PEN_S;
+        for (const [from, to, off, draft] of edits) {
+            if (s >= from && s < to) {
+                const d = o.riders.find(r => r.id === M.IDS.dora);
+                d.gapDistance += off;
+                d.draft = draft;
+            }
+        }
+        return JSON.stringify(o);
+    }).join('\n');
+}
+const PLAN_POS = {alma: 1, bert: 2, cleo: 3, dora: 4};      // PLAN2's order
+const rollS = (opts, s) => Math.round((M.T0 + (M.PEN_S + s) * 1000 - opts.t0) / 1000);
+
+test('runEngine (this repository): the made-up ride\'s one real drop (Dora 15 m back, no draft) is the one known drop, and the windows warned within 30 s', async () => {
+    const {opts, input} = engineInput();
+    const ref = buildReference(input);
+    const out = await runEngine(REPO, rideOf(M.makeRecording({stripE: true})), opts);
+    assert.deepEqual(out.drops, [{s: rollS(opts, M.GAP_AT_S), p: PLAN_POS.dora}],
+                     'the 14 m back at +125 s in full draft is no drop; the one at +362 s starts at its first second');
+    for (const key of ['gv', 'line']) {
+        assert.equal(out[key].length, opts.N, key);
+    }
+    const shown = out.gv.filter(x => x);
+    assert.ok(shown.length > 0, 'a warning was shown');
+    assert.ok(shown.every(x => (x.lv === 'early' || x.lv === 'full') && typeof x.c === 'boolean' && Number.isInteger(x.p) && x.m > 0), JSON.stringify(shown[0]));
+    assert.ok(shown.some(x => x.p === PLAN_POS.dora && x.c === true), 'the warning on Dora, critical');
+    const sc = score(ref, out, {me: ref.selfPos[0]});
+    assert.equal(sc.dropLag.n, 1);
+    assert.equal(sc.dropLag.missed, 0);
+    assert.ok(sc.dropLag.med >= 0 && sc.dropLag.med <= 30, `lag ${sc.dropLag.med}`);
+    assert.equal(sc.dropLag.p90, sc.dropLag.med);
+    // Early + full seconds are the seconds with a warning; the critical ones are among them.
+    assert.equal(sc.gapAll.early + sc.gapAll.full, shown.length);
+    assert.ok(sc.gapAll.crit > 0 && sc.gapAll.crit <= shown.length);
+    // The windows' gap flag of the same output (0 none) is on in the seconds of gv, the figure of the finish unchanged.
+    assert.ok(out.gap.every((g, s) => (g > 0) === !!out.gv[s]));
+    // The line per second: plan positions, as the turn state's hanging (this commit: the same set; Task 7 compares two runs).
+    assert.deepEqual(out.line, out.hang);
+    assert.ok(out.line.every(x => Array.isArray(x)));
+});
+
+test('runEngine (this repository): a known drop is 10 m or more behind the rider ahead with no more than 60 W of draft, 2 s in a row; one per rider until the gap is under 6 m', async () => {
+    const {opts} = engineInput();
+    const base = M.makeRecording({stripE: true});
+    const dropsOf = async edits => (await runEngine(REPO, rideOf(moveDora(base, edits)), opts)).drops
+        .filter(d => d.s < rollS(opts, 300));        // the ride's own drop at +362 s is not under test here
+    const at = (s, p = PLAN_POS.dora) => ({s: rollS(opts, s), p});
+    // Dora is 2 m behind the rider ahead; `off` more makes the gap 2 + off.
+    assert.deepEqual(await dropsOf([[5, 7, 8.5, 0]]), [at(5)], '10.5 m, no draft, 2 s: the drop starts at the first of them');
+    assert.deepEqual(await dropsOf([[5, 6, 8.5, 0]]), [], '1 s is not enough');
+    assert.deepEqual(await dropsOf([[5, 6, 8.5, 0], [7, 8, 8.5, 0]]), [], 'two seconds that are not in a row');
+    assert.deepEqual(await dropsOf([[5, 7, 7.5, 0]]), [], '9.5 m is not 10');
+    assert.deepEqual(await dropsOf([[5, 7, 12, 61]]), [], '61 W of draft: someone in between');
+    assert.deepEqual(await dropsOf([[5, 7, 12, 60]]), [at(5)], '60 W counts');
+    assert.deepEqual(await dropsOf([[5, 6, 12, 0], [6, 7, 12, 110]]), [], 'the second second has draft');
+    // Without a draft value the drop is not known.
+    const noDraft = moveDora(base, [[5, 8, 12, 0]]).split('\n').map(l => {
+        const o = l ? JSON.parse(l) : null;
+        if (o && (o.ts - M.T0) / 1000 - M.PEN_S >= 5 && (o.ts - M.T0) / 1000 - M.PEN_S < 8) {
+            delete o.riders.find(r => r.id === M.IDS.dora).draft;
+        }
+        return o ? JSON.stringify(o) : l;
+    }).join('\n');
+    assert.deepEqual((await runEngine(REPO, rideOf(noDraft), opts)).drops.filter(d => d.s < rollS(opts, 300)), []);
+    // One drop per rider while he stays 6 m or more behind, however the gap and draft go meanwhile ...
+    assert.deepEqual(await dropsOf([[5, 15, 10, 0]]), [at(5)], 'ten seconds of it are one drop');
+    assert.deepEqual(await dropsOf([[5, 9, 10, 0], [9, 12, 6, 0], [12, 16, 10, 0]]), [at(5)], '8 m is not yet back');
+    assert.deepEqual(await dropsOf([[5, 9, 10, 0], [9, 12, 6, 110], [12, 16, 10, 0]]), [at(5)], 'back in a draft but not under 6 m');
+    // ... and the next one after he was under 6 m again (here 5 m back).
+    assert.deepEqual(await dropsOf([[5, 9, 10, 0], [9, 12, 3, 100], [12, 16, 10, 0]]), [at(5), at(12)]);
+    // A drop at 5 s and the ride's own at +362 s are two drops, both Dora's (the ride's own is hers too): a drop much
+    // later is a new one once she was back under 6 m in between.
+    assert.deepEqual((await runEngine(REPO, rideOf(moveDora(base, [[5, 7, 8.5, 0]])), opts)).drops,
+                     [at(5), at(362)], 'with the ride\'s own at +362 s');
+});
+
+test('runEngine: old checkouts give no gv or line, the old adapter nothing of the new outputs; their figures are null and the old ones as before', async () => {
+    const {ride, opts, input} = engineInput();
+    const ref = buildReference(input);
+    const me = {me: ref.selfPos[0]};
+    const stubs = await stubsOfTurns();
+    resetTurnsStubs(stubs);
+    // A turns checkout without gapView, sensors and inline (the stub): the arrays are null, the known drops still come from the rows.
+    const stub = await runEngine(STUB_TURNS, ride, opts);
+    assert.equal(stub.gv, null);
+    assert.equal(stub.line, null);
+    assert.ok(Array.isArray(stub.drops));
+    const sc = score(ref, stub, me);
+    assert.deepEqual([sc.gapAll, sc.dropLag], [null, null]);
+    // The rotation core (a checkout without turns.mjs, and this repository's forced to it) has none of the keys.
+    const {stub: rot} = await import('./fixtures/race-ref/stub-engine/pages/src/engine/rotation.mjs');
+    Object.assign(rot, STUB_QUIET);
+    for (const out of [await runEngine(STUB, ride, opts), await runEngine(REPO, ride, {...opts, core: 'rotation'})]) {
+        for (const key of ['gv', 'line', 'drops']) {
+            assert.equal(key in out, false, key);
+        }
+        const o = score(ref, out, me);
+        assert.deepEqual([o.gapAll, o.dropLag], [null, null]);
+        assert.equal(o.gapEnd, null);
+    }
+    resetTurnsStubs(stubs);
+});
+
+
+// ---- The engine pipeline (spec 2026-11-28-paceline-analyser-design.md, Part 0): the runner calls pipelineStep ------
+
+test('runEngine: the pipeline gives the same out as the hand adapter', async () => {
+    const {ride, opts} = engineInput();
+    for (const extra of [{}, {signals: false}, {finishRule: 'fixed'}, {finishOpts: {FIN_FAR_M: 1500}},
+                         {terrainMode: 'profile', hillEnd: false}, {filter: true, signals: false}]) {
+        const o = {...opts, ...extra};
+        assert.deepEqual(await runEngine(REPO, ride, o), await runEngine(REPO, ride, {...o, hand: true}),
+                         JSON.stringify(extra));
+    }
+});
+
+
+// The made-up recording with my own rows gone for `n` race seconds from `fromS` (the others keep coming).
+function withoutMyRows(text, fromS, n) {
+    return text.split('\n').map((l, k) => {
+        if (!l || k === 0) {
+            return l;
+        }
+        const tick = JSON.parse(l);
+        const s = Math.round((tick.ts - M.T0) / 1000) - M.PEN_S;
+        return s >= fromS && s < fromS + n ? JSON.stringify({...tick, riders: tick.riders.filter(x => x.self !== true)}) : l;
+    }).join('\n');
+}
+
+
+test('runEngine: the pipeline keeps my own power 10 s across a hole in my rows, as the hand adapter', async () => {
+    // My rows go for 7 s just before my pull at +150 s: 8 s between two of my samples, over the mod's 5 s
+    // (POWER_KEEP_MS) but under the runner's KEEP_MS (10 s), so my samples from before the hole are kept. The hand
+    // adapter feeds my power with KEEP_MS; the pipeline stepper must pass the same keep time (with 5 s this differs).
+    const {opts} = engineInput();
+    const text = withoutMyRows(M.makeRecording(), 145, 7);
+    const {ride} = analyse(text, {plans: P2});
+    const gone = ride.ticks.filter(tk => !tk.riders.some(x => x.self === true) && tk.riders.length > 0);
+    assert.equal(gone.length, 7, 'seven ticks without my row, the others in them');
+    const out = await runEngine(REPO, ride, opts);
+    assert.deepEqual(out, await runEngine(REPO, ride, {...opts, hand: true}));
+    // The hole is seen by the engine at all: the out differs from the whole recording's.
+    assert.notDeepEqual(out, await runEngine(REPO, engineInput().ride, opts));
+});
+
+
+test('runEngine: a gap warning that throws in the pipeline ends the run with its error', async () => {
+    // A checkout whose pipeline.mjs is this repository's, with the gap state of the step before throwing on its first
+    // read at the 200th step (the gap warning is active from about the 100th on the made-up recording), a good state
+    // after it: the pipeline keeps it and goes on (sideError, as in the mod), the runner throws the error rather than
+    // score the rest of the ride on a frozen warning.
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'race-ref-sideerror-'));
+    try {
+        const eng = path.join(root, 'pages', 'src', 'engine');
+        fs.mkdirSync(eng, {recursive: true});
+        const href = f => pathToFileURL(path.join(REPO, 'pages', 'src', 'engine', `${f}.mjs`)).href;
+        for (const f of ['rotation', 'turns', 'gaps', 'terrain', 'sensors']) {
+            fs.writeFileSync(path.join(eng, `${f}.mjs`), `export * from '${href(f)}';\n`);
+        }
+        fs.writeFileSync(path.join(eng, 'pipeline.mjs'),
+            `import * as P from '${href('pipeline')}';\n` +
+            'export const initialPipeline = P.initialPipeline;\n' +
+            'let n = 0;\n' +
+            'let thrown = false;\n' +
+            'const once = g => new Proxy(g, {get(t, k, r) {\n' +
+            '    if (!thrown) { thrown = true; throw new Error(\'broken gap state\'); }\n' +
+            '    return Reflect.get(t, k, r);\n' +
+            '}});\n' +
+            'export function pipelineStep(p, a) {\n' +
+            '    n += 1;\n' +
+            '    return P.pipelineStep(n === 200 ? {...p, gaps: once(p.gaps)} : p, a);\n' +
+            '}\n');
+        const {ride, opts} = engineInput();
+        await assert.rejects(runEngine(root, ride, opts), /broken gap state/);
+    } finally {
+        fs.rmSync(root, {recursive: true, force: true});
+    }
+});
+
+
+test('stepperOf: the repository gets the pipeline, --hand and old checkouts the hand adapter', () => {
+    assert.equal(stepperOf(REPO), 'pipeline');
+    assert.equal(stepperOf(REPO, {hand: true}), 'hand');
+    assert.equal(stepperOf(STUB_TURNS), 'hand', 'the stub has no pipeline.mjs');
+});
+
+
+test('runEngine: a checkout with pipeline.mjs is stepped through its pipelineStep, once a tick; --hand never calls it', async () => {
+    // A checkout whose engine files are this repository's, its pipeline.mjs counting the steps.
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'race-ref-pipeline-'));
+    try {
+        const eng = path.join(root, 'pages', 'src', 'engine');
+        fs.mkdirSync(eng, {recursive: true});
+        const href = f => pathToFileURL(path.join(REPO, 'pages', 'src', 'engine', `${f}.mjs`)).href;
+        for (const f of ['rotation', 'turns', 'gaps', 'terrain', 'sensors']) {
+            fs.writeFileSync(path.join(eng, `${f}.mjs`), `export * from '${href(f)}';\n`);
+        }
+        fs.writeFileSync(path.join(eng, 'pipeline.mjs'),
+            `import * as P from '${href('pipeline')}';\n` +
+            'export const initialPipeline = P.initialPipeline;\n' +
+            'export function pipelineStep(p, a) {\n' +
+            '    globalThis.racerefPipelineSteps = (globalThis.racerefPipelineSteps ?? 0) + 1;\n' +
+            '    return P.pipelineStep(p, a);\n' +
+            '}\n');
+        const {ride, opts} = engineInput();
+        globalThis.racerefPipelineSteps = 0;
+        const viaPipeline = await runEngine(root, ride, opts);
+        assert.equal(globalThis.racerefPipelineSteps, ride.ticks.length);
+        globalThis.racerefPipelineSteps = 0;
+        const viaHand = await runEngine(root, ride, {...opts, hand: true});
+        assert.equal(globalThis.racerefPipelineSteps, 0);
+        assert.deepEqual(viaPipeline, viaHand);
+        assert.deepEqual(viaPipeline, await runEngine(REPO, ride, opts));
+    } finally {
+        delete globalThis.racerefPipelineSteps;
+        fs.rmSync(root, {recursive: true, force: true});
+    }
+});
+
+
+test('runEngine: a checkout without pipeline.mjs runs the hand adapter', async () => {
+    const stubs = await stubsOfTurns();
+    const {ride, opts} = engineInput();
+    resetTurnsStubs(stubs);
+    Object.assign(stubs.turns, {puller: 1, hanging: [2]});
+    const auto = await runEngine(STUB_TURNS, ride, opts);
+    assert.ok(stubs.turns.calls.length > 100, 'the stub was stepped');
+    assert.deepEqual(auto, await runEngine(STUB_TURNS, ride, {...opts, hand: true}));
+    resetTurnsStubs(stubs);
+});
+
+
+test('score: --out-json writes runEngine\'s out', async () => {
+    const root = raceFolder();
+    try {
+        const dir = path.join(root, 'race');
+        const {outDir} = run([dir], {log: quiet});
+        const refFile = path.join(outDir, 'reference.json');
+        const file = path.join(root, 'out.json');
+        const lines = [];
+        const code = await scoreRun([REPO, refFile, path.join(dir, 'a.jsonl'), '--plan',
+                                     `P2TEST=${path.join(dir, 'plans', 'P2TEST.json')}`, '--out-json', file],
+                                    {log: l => lines.push(l)});
+        assert.equal(code, 0);
+        assert.equal(typeof JSON.parse(lines.join('\n')).pullerRest, 'number', 'the score is printed too');
+        const out = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const ref = JSON.parse(fs.readFileSync(refFile, 'utf8'));
+        assert.equal(out.pul.length, ref.N);
+        // runEngine's out, in process (as the score CLI test above builds it).
+        const {ride} = analyse(M.makeRecording(), {plans: P2});
+        const plan = ride.plans.get(ref.planSig);
+        const pos = Object.fromEntries(plan.riders.map((r, i) => [String(r.id), i + 1]));
+        assert.deepEqual(out, JSON.parse(JSON.stringify(await runEngine(REPO, ride, {N: ref.N, t0: ref.t0, pos, plan}))));
+        await assert.rejects(scoreRun([REPO, refFile, path.join(dir, 'a.jsonl'), '--out-json'], {log: quiet}), /--out-json/);
+        // A flag in its place is no file.
+        await assert.rejects(scoreRun([REPO, refFile, path.join(dir, 'a.jsonl'), '--out-json', '--hand'], {log: quiet}),
+                             /--out-json needs a file/);
+    } finally {
+        fs.rmSync(root, {recursive: true, force: true});
+    }
+});
+
+
+// ---- Engine settings (params.mjs): one tree per run, through runEngine and the score CLI ---------------------------
+
+// A checkout whose engine files are this repository's, its pipeline.mjs counting the steps (globalThis.racerefParamSteps).
+// `withParams` false: a checkout with the pipeline but without params.mjs (as next at d31afac). `marker` false: one that
+// has params.mjs but whose pipeline.mjs does not export PIPELINE_PARAMS (a commit between params.mjs and the wiring).
+function countingCheckout(fn, {withParams = true, marker = true} = {}) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'race-ref-params-'));
+    const eng = path.join(root, 'pages', 'src', 'engine');
+    fs.mkdirSync(eng, {recursive: true});
+    const href = f => pathToFileURL(path.join(REPO, 'pages', 'src', 'engine', `${f}.mjs`)).href;
+    for (const f of ['rotation', 'turns', 'gaps', 'terrain', 'sensors', ...(withParams ? ['params'] : [])]) {
+        fs.writeFileSync(path.join(eng, `${f}.mjs`), `export * from '${href(f)}';\n`);
+    }
+    fs.writeFileSync(path.join(eng, 'pipeline.mjs'),
+        `import * as P from '${href('pipeline')}';\n` +
+        'export const initialPipeline = P.initialPipeline;\n' +
+        (marker ? 'export const PIPELINE_PARAMS = P.PIPELINE_PARAMS;\n' : '') +
+        'export function pipelineStep(p, a) {\n' +
+        '    globalThis.racerefParamSteps = (globalThis.racerefParamSteps ?? 0) + 1;\n' +
+        '    return P.pipelineStep(p, a);\n' +
+        '}\n');
+    globalThis.racerefParamSteps = 0;
+    return Promise.resolve(fn(root)).finally(() => {
+        delete globalThis.racerefParamSteps;
+        fs.rmSync(root, {recursive: true, force: true});
+    });
+}
+
+
+test('runEngine: params change out', async () => {
+    const {ride, opts} = engineInput();
+    const none = await runEngine(REPO, ride, opts);
+    const gaps = await runEngine(REPO, ride, {...opts, params: {gaps: {GAP_ON_M: 30}}});
+    const full = o => o.gv.filter(g => g?.lv === 'full').length;
+    assert.ok(full(none) > 0, 'the made-up ride has full gap warnings (its gaps are 16 to 17 m)');
+    // GAP_ON_M 30: no gap is full any more; the early ones stay, so out.gap (any warning) is the same.
+    assert.equal(full(gaps), 0, 'the gap warning follows the run\'s GAP_ON_M');
+    assert.notDeepEqual(gaps.gv, none.gv);
+    assert.deepEqual(gaps.pul, none.pul, 'the clocks never read the gap warning');
+    // The shown warning (gapView) reads the same settings as the step: with GAP_OFF_M 18 it shows none of the 16 to
+    // 17 m gaps (a gapView on the defaults would still show those the step keeps).
+    const off = await runEngine(REPO, ride, {...opts, params: {gaps: {GAP_OFF_M: 18}}});
+    assert.ok(off.gv.every(g => g === null || g.m >= 18), 'gv follows the run\'s GAP_OFF_M');
+    assert.ok(none.gap.some(v => v > 0) && off.gap.every(v => v === 0), 'out.gap follows it too');
+    // None given, or an empty tree: the same out as no params at all.
+    assert.deepEqual(await runEngine(REPO, ride, {...opts, params: {}}), none);
+    assert.deepEqual(await runEngine(REPO, ride, {...opts, params: null}), none);
+    // The main chain gets its part too.
+    assert.notDeepEqual((await runEngine(REPO, ride, {...opts, params: {line: {LINE_ON_M: 30}}})).hang, none.hang);
+});
+
+
+test('runEngine: params on a checkout without params.mjs is an error', async () => {
+    const stubs = await stubsOfTurns();
+    const {ride, opts} = engineInput();
+    resetTurnsStubs(stubs);
+    const NO_PARAMS = /has no pages\/src\/engine\/params\.mjs/;
+    for (const params of [{gaps: {GAP_ON_M: 12}}, {gaps: {}}]) {
+        await assert.rejects(runEngine(STUB_TURNS, ride, {...opts, params}), NO_PARAMS, JSON.stringify(params));
+        assert.equal(stubs.turns.calls.length, 0, 'refused before the first tick');
+    }
+    // A checkout with the engine pipeline but before engine settings (next at d31afac) refuses them too.
+    await countingCheckout(async root => {
+        await assert.rejects(runEngine(root, ride, {...opts, params: {gaps: {GAP_ON_M: 12}}}), NO_PARAMS);
+        assert.equal(globalThis.racerefParamSteps, 0, 'refused before the first tick');
+    }, {withParams: false});
+    // An empty tree or none is no setting: the old checkout runs as before.
+    await runEngine(STUB_TURNS, ride, {...opts, params: {}});
+    assert.ok(stubs.turns.calls.length > 100);
+    // The old adapter (rotation.mjs) reads no settings either.
+    await assert.rejects(runEngine(REPO, ride, {...opts, core: 'rotation', params: {gaps: {GAP_ON_M: 12}}}),
+                         /only the engine pipeline/);
+    resetTurnsStubs(stubs);
+});
+
+
+test('runEngine: params on a checkout whose pipeline has no PIPELINE_PARAMS is an error', async () => {
+    // params.mjs is there, the pipeline does not say it reads the tree: it would accept the settings and run the defaults.
+    const {ride, opts} = engineInput();
+    const NO_MARKER = /has params\.mjs but its pipeline does not read settings.*PIPELINE_PARAMS/;
+    await countingCheckout(async root => {
+        await assert.rejects(runEngine(root, ride, {...opts, params: {gaps: {GAP_ON_M: 12}}}), NO_MARKER);
+        assert.equal(globalThis.racerefParamSteps, 0, 'refused before the first tick');
+        // no settings: it runs as before
+        await runEngine(root, ride, {...opts, params: {}});
+        assert.equal(globalThis.racerefParamSteps, ride.ticks.length);
+        // through the score CLI too, before the reference and the recording are read (the files here do not exist)
+        const none = ['/no/such/ref.json', '/no/such/rec.jsonl'];
+        await assert.rejects(scoreRun([root, ...none, '--set', 'gaps.GAP_ON_M=12'], {log: quiet}), NO_MARKER);
+        await assert.rejects(scoreRun([root, ...none, '--params={"line":{"LINE_ON_M":8}}'], {log: quiet}), NO_MARKER);
+    }, {marker: false});
+    // with the marker the same checkout takes them (and the score CLI goes on to read the files)
+    await countingCheckout(async root => {
+        await runEngine(root, ride, {...opts, params: {gaps: {GAP_ON_M: 12}}});
+        assert.equal(globalThis.racerefParamSteps, ride.ticks.length);
+        await assert.rejects(scoreRun([root, '/no/such/ref.json', '/no/such/rec.jsonl', '--set', 'gaps.GAP_ON_M=12'],
+                                      {log: quiet}), /ENOENT/);
+    });
+    assert.equal((await import('../pages/src/engine/pipeline.mjs')).PIPELINE_PARAMS, 1);
+});
+
+
+test('runEngine: one tree object reused and changed between runs gives each run its own values', async () => {
+    // The checkout memoises a resolved tree by its identity; runEngine hands it a copy, so a changed object is read anew.
+    const {ride, opts} = engineInput();
+    const full = o => o.gv.filter(g => g?.lv === 'full').length;
+    const fresh = async v => full(await runEngine(REPO, ride, {...opts, params: {gaps: {GAP_ON_M: v}}}));
+    const tree = {gaps: {GAP_ON_M: 30}};
+    const first = full(await runEngine(REPO, ride, {...opts, params: tree}));
+    tree.gaps.GAP_ON_M = 10;
+    const second = full(await runEngine(REPO, ride, {...opts, params: tree}));
+    assert.equal(first, 0);
+    assert.ok(second > 0, 'the made-up ride has full warnings at GAP_ON_M 10');
+    assert.equal(second, await fresh(10), 'the same as a fresh object');
+    // A misspelt key added after the first use is refused, not skipped; the caller's object is not touched.
+    tree.gaps.GAP_ONM = 12;
+    await assert.rejects(runEngine(REPO, ride, {...opts, params: tree}), /gaps\.GAP_ONM/);
+    delete tree.gaps.GAP_ONM;
+    assert.equal(full(await runEngine(REPO, ride, {...opts, params: tree})), second);
+    assert.deepEqual(tree, {gaps: {GAP_ON_M: 10}});
+    // Not plain data: an error of its own, never a silent run.
+    await assert.rejects(runEngine(REPO, ride, {...opts, params: {gaps: {GAP_ON_M: () => 1}}}), /params/);
+});
+
+
+test('runEngine: params with hand: true is an error', async () => {
+    const {ride, opts} = engineInput();
+    await assert.rejects(runEngine(REPO, ride, {...opts, hand: true, params: {gaps: {GAP_ON_M: 12}}}), /params.*--hand/);
+    await countingCheckout(async root => {
+        await assert.rejects(runEngine(root, ride, {...opts, hand: true, params: {line: {LINE_ON_M: 12}}}), /params.*--hand/);
+        await runEngine(root, ride, {...opts, params: {line: {LINE_ON_M: 12}}});
+        assert.equal(globalThis.racerefParamSteps, ride.ticks.length, 'the same checkout runs them through its pipeline');
+    });
+});
+
+
+test('runEngine: a bad tree is an error before the first tick', async () => {
+    const {ride, opts} = engineInput();
+    await countingCheckout(async root => {
+        await assert.rejects(runEngine(root, ride, {...opts, params: {gaps: {GAP_ONM: 12}}}), /gaps\.GAP_ONM/);
+        await assert.rejects(runEngine(root, ride, {...opts, params: {gap: {GAP_ON_M: 12}}}), /unknown module gap/);
+        assert.equal(globalThis.racerefParamSteps, 0);
+    });
+});
+
+
+test('runEngine: params for a part the run switches off are an error', async () => {
+    const {ride, opts} = engineInput();
+    await countingCheckout(async root => {
+        for (const [extra, params, part] of [[{signals: false}, {signals: {SIG_POS_M: 3}}, 'signals'],
+                                             [{finishRule: 'fixed'}, {finish: {FIN_FAR_M: 1500}}, 'finish'],
+                                             [{terrainMode: 'profile'}, {terrain: {SCORE_IN: 14}}, 'terrain']]) {
+            await assert.rejects(runEngine(root, ride, {...opts, ...extra, params}), new RegExp(`params\\.${part}`), part);
+            assert.equal(globalThis.racerefParamSteps, 0, `${part}: refused before the first tick`);
+            // The same part switched on (the checkout's default), or another part's settings: no error.
+            await runEngine(root, ride, {...opts, ...extra, params: {gaps: {GAP_ON_M: 12}}});
+            assert.ok(globalThis.racerefParamSteps > 0, `${part}: another part runs`);
+            globalThis.racerefParamSteps = 0;
+        }
+    });
+});
+
+
+test('score: --set parses numbers and refuses non-numbers', async () => {
+    assert.deepEqual(buildParams({sets: ['gaps.GAP_ON_M=12']}), {gaps: {GAP_ON_M: 12}});
+    assert.equal(typeof buildParams({sets: ['gaps.GAP_ON_M=12']}).gaps.GAP_ON_M, 'number');
+    assert.deepEqual(buildParams({sets: ['gaps.GAP_ON_M=12.5', 'line.LINE_ON_M=-1', 'gaps.GAP_OFF_M=0']}),
+                     {gaps: {GAP_ON_M: 12.5, GAP_OFF_M: 0}, line: {LINE_ON_M: -1}});
+    assert.equal(buildParams({}), null, 'none given: no tree');
+    for (const bad of ['abc', '', ' ', 'NaN', 'Infinity', '-Infinity', '12abc']) {
+        assert.throws(() => buildParams({sets: [`gaps.GAP_ON_M=${bad}`]}), /--set gaps\.GAP_ON_M/, JSON.stringify(bad));
+    }
+    for (const bad of ['GAP_ON_M=12', 'gaps.GAP_ON_M', 'gaps=12', '.GAP_ON_M=12', 'gaps.=12', 'gaps.a.b=1']) {
+        assert.throws(() => buildParams({sets: [bad]}), /--set needs <module>\.<KEY>=<number>/, bad);
+    }
+    // Through the CLI: refused before any file is read (the files here do not exist).
+    const none = ['/no/such/ref.json', '/no/such/rec.jsonl'];
+    for (const bad of ['abc', '', 'NaN', 'Infinity']) {
+        await assert.rejects(scoreRun([REPO, ...none, '--set', `gaps.GAP_ON_M=${bad}`], {log: quiet}), /--set gaps\.GAP_ON_M/);
+    }
+    await assert.rejects(scoreRun([REPO, ...none, '--set'], {log: quiet}), /--set needs/);
+    // A misspelt module or key is refused by the checkout's own checkParams, naming it; an old checkout refuses any.
+    await assert.rejects(scoreRun([REPO, ...none, '--set', 'gaps.GAP_ONM=12'], {log: quiet}), /gaps\.GAP_ONM/);
+    await assert.rejects(scoreRun([REPO, ...none, '--set', 'gap.GAP_ON_M=12'], {log: quiet}), /unknown module gap/);
+    await assert.rejects(scoreRun([REPO, ...none, '--set', '__proto__.GAP_ON_M=12'], {log: quiet}), /unknown module __proto__/);
+    await assert.rejects(scoreRun([STUB_TURNS, ...none, '--set', 'gaps.GAP_ON_M=12'], {log: quiet}),
+                         /has no pages\/src\/engine\/params\.mjs/);
+    await assert.rejects(scoreRun([REPO, ...none, '--params={"gaps":{"GAP_ON_M":"12"}}'], {log: quiet}), /gaps\.GAP_ON_M/);
+    await assert.rejects(scoreRun([REPO, ...none, '--params=[1]'], {log: quiet}), /--params needs a JSON object/);
+    await assert.rejects(scoreRun([REPO, ...none, '--params={'], {log: quiet}), /--params needs a JSON object/);
+    await assert.rejects(scoreRun([REPO, ...none, '--params'], {log: quiet}), /--params needs a JSON object/);
+});
+
+
+test('score: --set overrides --params', async () => {
+    const json = {gaps: {GAP_ON_M: 20, GAP_OFF_M: 5}, line: {LINE_ON_M: 9}};
+    assert.deepEqual(buildParams({json, sets: ['gaps.GAP_ON_M=12', 'groups.GROUP_LINK_M=3']}),
+                     {gaps: {GAP_ON_M: 12, GAP_OFF_M: 5}, line: {LINE_ON_M: 9}, groups: {GROUP_LINK_M: 3}});
+    assert.deepEqual(json, {gaps: {GAP_ON_M: 20, GAP_OFF_M: 5}, line: {LINE_ON_M: 9}}, '--params\' object is not changed');
+    assert.deepEqual(buildParams({sets: ['gaps.GAP_ON_M=12', 'gaps.GAP_ON_M=14']}), {gaps: {GAP_ON_M: 14}}, 'the last --set wins');
+    // Through the CLI, whatever the order of the flags: the run is that of the --set value, and it reaches the run.
+    const root = raceFolder();
+    try {
+        const dir = path.join(root, 'race');
+        const {outDir} = run([dir], {log: quiet});
+        const refFile = path.join(outDir, 'reference.json');
+        const file = path.join(root, 'out.json');
+        const argv = [REPO, refFile, path.join(dir, 'a.jsonl'), '--plan', `P2TEST=${path.join(dir, 'plans', 'P2TEST.json')}`,
+                      '--out-json', file];
+        const outOf = async (...flags) => {
+            assert.equal(await scoreRun([...argv, ...flags], {log: quiet}), 0);
+            return JSON.parse(fs.readFileSync(file, 'utf8'));
+        };
+        const ref = JSON.parse(fs.readFileSync(refFile, 'utf8'));
+        const {ride} = analyse(M.makeRecording(), {plans: P2});
+        const plan = ride.plans.get(ref.planSig);
+        const pos = Object.fromEntries(plan.riders.map((r, i) => [String(r.id), i + 1]));
+        const want = JSON.parse(JSON.stringify(await runEngine(REPO, ride, {N: ref.N, t0: ref.t0, pos, plan,
+                                                                             params: {gaps: {GAP_ON_M: 30}}})));
+        assert.notDeepEqual(want, await outOf(), 'GAP_ON_M 30 changes the out');
+        assert.deepEqual(await outOf('--set', 'gaps.GAP_ON_M=30', '--params={"gaps":{"GAP_ON_M":10}}'), want);
+        assert.deepEqual(await outOf('--params={"gaps":{"GAP_ON_M":10}}', '--set', 'gaps.GAP_ON_M=30'), want);
+        assert.deepEqual(await outOf('--params={"gaps":{"GAP_ON_M":30}}'), want);
+    } finally {
+        fs.rmSync(root, {recursive: true, force: true});
+    }
+});
+
+
+test('score: --finish-opts with --set finish.* is an error', async () => {
+    const none = ['/no/such/ref.json', '/no/such/rec.jsonl'];
+    await assert.rejects(scoreRun([REPO, ...none, '--finish-opts={"FIN_FAR_M":1500}', '--set', 'finish.FIN_SCORE=5'],
+                                  {log: quiet}), /--finish-opts.*finish/);
+    await assert.rejects(scoreRun([REPO, ...none, '--params={"finish":{"FIN_SCORE":5}}', '--finish-opts={"FIN_FAR_M":1500}'],
+                                  {log: quiet}), /--finish-opts.*finish/);
+    await assert.rejects(scoreRun([REPO, ...none, '--signals={"posM":2}', '--set', 'signals.SIG_POS_M=3'], {log: quiet}),
+                         /--signals.*signals/);
+    await assert.rejects(scoreRun([REPO, ...none, '--params={"signals":{"SIG_POS_M":3}}', '--signals={"posM":2}'], {log: quiet}),
+                         /--signals.*signals/);
+    // Another module beside them is fine (refused here only for the missing files).
+    await assert.rejects(scoreRun([REPO, ...none, '--finish-opts={"FIN_FAR_M":1500}', '--set', 'gaps.GAP_ON_M=12'],
+                                  {log: quiet}), /ENOENT/);
+    await assert.rejects(scoreRun([REPO, ...none, '--signals={"posM":2}', '--set', 'line.LINE_ON_M=12'], {log: quiet}),
+                         /ENOENT/);
 });

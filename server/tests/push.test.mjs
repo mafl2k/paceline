@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {planJson, clubJson, seedDb, liveId, T} from './helpers.mjs';
-import {CID, NOW, SETUP_AT, ROLLERS, makeClub, serve, textOf, count, post, followPost, intake, upload, storeOk, storePost, storeFlash, element} from './manage-helpers.mjs';
+import {CID, NOW, SETUP_AT, ROLLERS, makeClub, storeClub, serve, textOf, count, post, followPost, intake, upload, storeOk, storePost, storeFlash, element} from './manage-helpers.mjs';
 import {teamView} from '../team-view.mjs';
 import {
     addEntry, receiveEntry, entryOf, sweepInbox, ClubError, INBOX_MAX, INBOX_BYTES, INBOX_KEEP_MS, RECEIVE_KEEP_MS, deleteTeam, plannerName,
@@ -202,7 +202,7 @@ test('push: the secret survives a restart, so a link handed out before still wor
     const {createServer} = await import('../server.mjs');
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paceline-push-'));
     const kf = makeClub();
-    seedDb(dataDir, ({store}) => store.create(kf.club));
+    seedDb(dataDir, ({store}) => storeClub(store, kf));
     const running = [];
     const start = async () => {
         const log = console.log;

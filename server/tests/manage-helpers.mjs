@@ -1,13 +1,19 @@
-// What the /manage tests share (manage.test.mjs, captain.test.mjs): Kettenfett RC with its teams
-// and link cookie, a second club, uploads, a server on a mutable clock, form and upload POSTs, the
+// What the /manage tests share (manage.test.mjs, captain.test.mjs): Kettenfett RC with its teams and
+// its Club person Lena with her device cookie, a second club (Spokesmen CC, Tom's or Lena's), uploads, a server on a mutable clock, form and upload POSTs, the
 // intake with Store, the visible text of a page and its flash.
 import assert from 'node:assert/strict';
 import {startServer, planJson, T, pageFields, seedDb, clubJson} from './helpers.mjs';
 import {newClub, addTeam, uploadSheet} from '../club.mjs';
 import {newToken, randomId} from '../ids.mjs';
-import {addLink, openLink} from '../tokens.mjs';
+import {addDevice} from '../devices.mjs';
+import {newPerson} from '../people.mjs';
+import {addMember} from '../members.mjs';
 
 export const CID = 'k7f3q9x2m4';
+export const CID2 = 'p2m8c4t1v9';
+// Lena, Kettenfett RC's Club person; Tom, Spokesmen CC's
+export const LENA = 'n3c4b7p2q9';
+export const TOM = 't5m8r2k4w6';
 export const DATE = '2026-11-19';
 export const NOW = T('2026-11-19T18:25:00Z');
 export const SETUP_AT = T('2026-11-10T10:00:00Z');
@@ -17,30 +23,71 @@ export const iso = ms => new Date(ms).toISOString();
 export const CLUB_FIELD = `<input type="hidden" name="club" value="${CID}">`;
 
 
-// Kettenfett RC, active, with its teams and an active link. The cookie holds that link.
-export function makeClub({name = 'Kettenfett RC', teams = [['Rollers', '19:30'], ['Sprockets', '19:40']]} = {}) {
-    const club = newClub({id: CID, name, email: 'captain@example.org', tz: 'Europe/Berlin', now: SETUP_AT});
-    club.status = 'active';
-    club.confirmedAt = iso(SETUP_AT);
+// A confirmed person with one device ("Chrome on Mac", signed in at `deviceAt`): {person, token}.
+function personWithDevice(id, name, email, deviceAt) {
+    const person = newPerson({id, name, email, now: SETUP_AT, confirmed: true});
     const tk = newToken();
-    addLink(club, SETUP_AT, tk);
-    openLink(club, tk.hash, SETUP_AT);
-    const slugs = teams.map(([n, start]) => addTeam(club, {name: n, start}, {slugTaken: () => false, now: SETUP_AT}));
-    return {club, slugs, cookie: `__Host-pl_club=${tk.token}`};
+    addDevice(person, {label: 'Chrome on Mac', via: 'mail'}, deviceAt, tk);
+    return {person, token: tk.token};
 }
 
 
-// Spokesmen CC (p2m8c4t1v9), active, with its teams and its own link: {club, slugs, cookie}. The
-// test stores it (srv.store.create).
-export function secondClub({teams = []} = {}) {
-    const club = newClub({id: 'p2m8c4t1v9', name: 'Spokesmen CC', email: 'spokes@example.org', tz: 'Europe/Berlin', now: SETUP_AT});
+// Kettenfett RC, active, with its teams, and its Club person and starter Lena (LENA,
+// captain@example.org, confirmed) with one device signed in at `deviceAt` (devices.mjs: it lasts 30
+// days from its last renewal). The cookie holds that device's token and the club worked in. NOW by
+// default, so a GET on the test day renews nothing and a page that changes nothing leaves the rows
+// as they were. {club, person, slugs, cookie}; serve() stores club and person.
+export function makeClub({name = 'Kettenfett RC', teams = [['Rollers', '19:30'], ['Sprockets', '19:40']], deviceAt = NOW} = {}) {
+    const {person, token} = personWithDevice(LENA, 'Lena', 'captain@example.org', deviceAt);
+    const club = newClub({id: CID, name, tz: 'Europe/Berlin', now: SETUP_AT, startedBy: LENA});
     club.status = 'active';
     club.confirmedAt = iso(SETUP_AT);
-    const tk = newToken();
-    addLink(club, SETUP_AT, tk);
-    openLink(club, tk.hash, SETUP_AT);
+    addMember(club, LENA, {role: 'club'}, SETUP_AT);
     const slugs = teams.map(([n, start]) => addTeam(club, {name: n, start}, {slugTaken: () => false, now: SETUP_AT}));
-    return {club, slugs, cookie: `__Host-pl_club=${tk.token}`};
+    return {club, person, slugs, cookie: `__Host-pl_me=${token}; __Host-pl_at=${CID}`};
+}
+
+
+// Spokesmen CC (CID2), active, with its teams. Its Club person is Tom (TOM, spokes@example.org) with
+// his own device (signed in at `deviceAt`, as makeClub's) and cookie; or, with `person` (a stored
+// person such as makeClub's Lena), that person, and the cookie works in this club with the same
+// __Host-pl_me as `cookie` gives. {club, person (Tom, to store; null when `person` was given),
+// slugs, cookie}. The test stores them (storeSecond, or srv.store.create and createPerson).
+export function secondClub({teams = [], deviceAt = NOW, person = null, cookie = null} = {}) {
+    const club = newClub({id: CID2, name: 'Spokesmen CC', tz: 'Europe/Berlin', now: SETUP_AT, startedBy: person?.id ?? TOM});
+    club.status = 'active';
+    club.confirmedAt = iso(SETUP_AT);
+    const slugs = teams.map(([n, start]) => addTeam(club, {name: n, start}, {slugTaken: () => false, now: SETUP_AT}));
+    if (person !== null) {
+        addMember(club, person.id, {role: 'club'}, SETUP_AT);
+        const me = /__Host-pl_me=([^;]+)/.exec(cookie ?? '')?.[1];
+        return {club, person: null, slugs, cookie: me ? `__Host-pl_me=${me}; __Host-pl_at=${CID2}` : null};
+    }
+    const tom = personWithDevice(TOM, 'Tom', 'spokes@example.org', deviceAt);
+    addMember(club, TOM, {role: 'club'}, SETUP_AT);
+    return {club, person: tom.person, slugs, cookie: `__Host-pl_me=${tom.token}; __Host-pl_at=${CID2}`};
+}
+
+
+// Stores a club of makeClub or secondClub with its person (when it has one of its own) in one write.
+export function storeClub(store, {club, person = null}) {
+    store.changeTogether({person: person && store.person(person.id) === null ? person : null, club}, () => {});
+}
+
+
+// Another person of club `cid` on the running server `srv` (Mia, the Team person for Rollers, by
+// default the Team role): confirmed, with one device ("Chrome on Mac", signed in now), made a member
+// in the same changeTogether as the person is stored. {pid, cookie}: the cookie works in `cid`.
+export function addPerson(srv, {name, email, role = 'team', teams = [], cid = CID}) {
+    let pid;
+    do {
+        pid = randomId(10);
+    } while (srv.store.person(pid) !== null);
+    const {person, token} = personWithDevice(pid, name, email, srv.clock?.now ?? NOW);
+    srv.store.changeTogether({person, cids: [cid]}, x => {
+        addMember(x.clubs.get(cid), pid, role === 'club' ? {role} : {role, teams}, srv.clock?.now ?? NOW);
+    });
+    return {pid, cookie: `__Host-pl_me=${token}; __Host-pl_at=${cid}`};
 }
 
 
@@ -57,14 +104,15 @@ export function upload(club, slug, {type = null, riders = [], bench = [], at, li
 
 
 // A server holding `club`; GET as the captain (or without a cookie). With `beforeStart` the club is
-// in paceline.db before the server starts (so the start's sweep sees it).
-export async function serve(t, {club, cookie}, {env = {}, now = NOW, beforeStart = false} = {}) {
+// in paceline.db before the server starts (so the start's sweep sees it). `discord` replaces the
+// calls to Discord (startServer's; left out, Discord is off without its config).
+export async function serve(t, {club, person = null, cookie}, {env = {}, now = NOW, beforeStart = false, discord} = {}) {
     const clock = {now};
-    const prepare = beforeStart ? dataDir => seedDb(dataDir, ({store}) => store.create(club)) : undefined;
-    const srv = await startServer({env, clock, prepare});
+    const prepare = beforeStart ? dataDir => seedDb(dataDir, ({store}) => storeClub(store, {club, person})) : undefined;
+    const srv = await startServer({env, clock, prepare, discord});
     t.after(() => srv.stop());
     if (!beforeStart) {
-        srv.store.create(club);
+        storeClub(srv.store, {club, person});
     }
     const get = (p = '/manage', c = cookie) => fetch(srv.base + p, {redirect: 'manual', headers: c ? {cookie: c} : {}});
     const body = async () => {
@@ -87,6 +135,18 @@ export const textOf = html => html.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, '\
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 
 export const count = (s, sub) => s.split(sub).length - 1;
+
+
+// The Set-Cookie lines of a captain page answered to a GET: `others` (all but the sign-in cookies, in
+// their order), and the sign-in cookies of `cookie` (its __Host-pl_me and __Host-pl_at pairs) set
+// again for 30 days (web.mjs renewSignIn sets them on every such GET).
+export function assertSetCookies(res, cookie, others, msg) {
+    const all = res.headers.getSetCookie();
+    const mine = l => l.startsWith('__Host-pl_me=') || l.startsWith('__Host-pl_at=');
+    assert.deepEqual(all.filter(l => !mine(l)), others, msg);
+    const pairs = cookie.split('; ').filter(mine);
+    assert.deepEqual(all.filter(mine), pairs.map(pair => `${pair}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000`), msg);
+}
 
 
 // The whole element that starts at the first match of `open` (e.g. '<details class="more">'),
@@ -131,7 +191,7 @@ export function flashOf(body) {
 // (pageFields). {status, body, headers}.
 export async function post(srv, cookie, p, fields = {}, {headers = {}} = {}) {
     const h = {'content-type': 'application/x-www-form-urlencoded', ...(cookie ? {cookie} : {}), ...headers};
-    const body = new URLSearchParams(pageFields(srv.store, cookie, p, fields)).toString();
+    const body = new URLSearchParams(pageFields(srv.store, cookie, p, fields, srv.clock?.now)).toString();
     const res = await fetch(srv.base + p, {method: 'POST', redirect: 'manual', headers: h, body});
     return {status: res.status, body: await res.text(), headers: res.headers};
 }
@@ -165,7 +225,7 @@ export const storedClub = srv => clubJson(srv.server.db, CID);
 export async function postUpload(srv, cookie, fields, {headers = {}, path: to = null} = {}) {
     const fd = new FormData();
     const p = to ?? `/manage/upload${fields.team === undefined ? '' : `?team=${encodeURIComponent(fields.team)}`}`;
-    const all = pageFields(srv.store, cookie, p, {base: fields.team && srv.store.get(CID).teams[fields.team] ? VERSION_OF(srv, fields.team) : '', ...fields});
+    const all = pageFields(srv.store, cookie, p, {base: fields.team && srv.store.get(CID).teams[fields.team] ? VERSION_OF(srv, fields.team) : '', ...fields}, srv.clock?.now);
     for (const [k, v] of Object.entries(all)) {
         if (v === undefined) {
             continue;

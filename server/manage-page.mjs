@@ -6,7 +6,7 @@ import {html} from './http.mjs';
 import {t} from './pages.mjs';
 import {teamsPage} from './teams-page.mjs';
 import {teamGonePage, teamSettingsPage, newTeamPage} from './team-page.mjs';
-import {settingsPage} from './settings-page.mjs';
+import {settingsPage, logNames} from './settings-page.mjs';
 import {ClubError} from './club.mjs';
 import {isSlug, SHEET_RE} from './ids.mjs';
 import {planOfId} from './plans.mjs';
@@ -14,11 +14,23 @@ import {redirectWithFlash} from './flash.mjs';
 import {principal, noLonger} from './web.mjs';
 import {frameOf, clubErrorText} from './manage-frame.mjs';
 import {renderCockpit} from './manage-cockpit.mjs';
+import {openInvites} from './members.mjs';
 import {cockpitPath} from './cockpit-page.mjs';
 
 // The captain frame's clock, riders seen and other clubs (a leaf module: manage-cockpit.mjs uses it
 // too, without an import cycle).
 export {frameOf};
+
+
+// The store as person `pid` acts on it (handleManage puts it in ctx.store for a signed-in person,
+// never in the operator view): the same store, whose `change` passes {by: pid}, so every club log
+// entry a captain form writes names who did it (store.mjs change). changeTogether is not wrapped:
+// its callers set `by` themselves. A store already acting as someone may be wrapped again: the
+// outer pid wins (the principal as it is after a form's body). A caller's own `by` wins, `by: null`
+// included: no stamping at all (storeThenMail's take-back restores lines that are not new).
+export function actingAs(store, pid) {
+    return {...store, change: (cid, fn, opts = {}) => store.change(cid, fn, {...opts, by: 'by' in opts ? opts.by : pid})};
+}
 
 
 // The team picker of club `cid` as HTML, with an optional flash ({kind: 'ok' | 'err', text});
@@ -29,13 +41,33 @@ export function renderTeams(ctx, cid, {flash = null, refresh = true} = {}) {
 
 
 // The club settings of club `cid` as HTML, with an optional flash and the club form filled with
-// `typed` ({name}) after a refusal.
+// `typed` ({name}) after a refusal. Delete club names the signed-in person's masked address
+// (ctx.pid; none in the operator view). The activity names who did each line by the person's name
+// now (logNames); a Team person sees its teams' lines only. People: the members with their names and
+// addresses as they are now, and the open invites.
 export function renderSettings(ctx, cid, {flash = null, typed = null} = {}) {
     const {store, cfg, logs} = ctx;
-    return settingsPage(store.get(cid), {
-        ...frameOf(ctx, cid), cfg, recordings: {files: logs.list(cid), bytes: logs.circleBytes(cid)}, flash, typed,
+    const club = store.get(cid);
+    const people = club.members.map(m => {
+        const p = store.person(m.pid);
+        return {pid: m.pid, role: m.role, teams: m.teams, name: p?.name ?? null, email: p?.email ?? null};
+    });
+    return settingsPage(club, {
+        ...frameOf(ctx, cid), person: personOf(ctx), cfg,
+        recordings: {files: logs.list(cid), bytes: logs.circleBytes(cid)}, flash, typed, names: logNames(club, pid => store.person(pid)),
+        people, invites: openInvites(club, ctx.now),
     });
 }
+
+
+// The club settings as the answer (`status`).
+export function settingsAnswer(res, ctx, cid, status, opts = {}) {
+    html(res, status, renderSettings(ctx, cid, opts));
+}
+
+
+// The signed-in person of a captain request (ctx.pid, handleManage), or null (the operator view).
+const personOf = ctx => (typeof ctx.pid === 'string' ? ctx.store.person(ctx.pid) : null);
 
 
 // The page text of a ClubError: in the leaf manage-frame.mjs (the cockpit's dry run needs it).
@@ -113,9 +145,9 @@ export function renderPlace(ctx, cid, place, {flash = null, typed = null} = {}) 
 
 
 // After the body of a /manage POST: who is asking, again. It must still be the club the gate saw
-// (`cid`; the link may have been replaced while the body came in): else 403 (noLonger). And it must
+// (`cid`; the device may have been ended while the body came in): else 403 (noLonger). And it must
 // be the club the page names, `posted` (its hidden club field, withClub in ui.mjs): a page of
-// another club (the captain switched in another tab, or the page's club link ended and the cookie
+// another club (the captain switched in another tab, or the page's device was ended and the cookie
 // fell through to the next club) gets 409 with the open club's teams and the reason, and nothing
 // changes; a form without one (a page from before the field) the same, as out of date. `posted`
 // null skips that check: only for a route that changes nothing. The principal, or null when the
@@ -147,9 +179,15 @@ export function done(res, ctx, cid, place, text, kind = 'ok', extra = {}) {
 }
 
 
-// A refusal: the page of `place` with the text as an error flash, its form filled with `typed`.
+// A refusal: the page of `place` with the text as an error flash, its form filled with `typed`
+// (the club settings through settingsAnswer).
 export function refuse(res, ctx, cid, text, {status = 400, place = {page: 'teams'}, typed = null} = {}) {
-    html(res, status, renderPlace(ctx, cid, place, {flash: {kind: 'err', text}, typed}));
+    const flash = {kind: 'err', text};
+    if (place.page === 'settings') {
+        settingsAnswer(res, ctx, cid, status, {flash, typed});
+        return;
+    }
+    html(res, status, renderPlace(ctx, cid, place, {flash, typed}));
 }
 
 

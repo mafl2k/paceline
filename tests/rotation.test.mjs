@@ -888,6 +888,20 @@ test('dashReason and dashKind', () => {
                      ['climb', 'unknown', 'unknown', 'unknown', 'none', 'none', 'none', 'none']);
 });
 
+test('dashReason and dashKind: outside the reference group (spec 2026-11-27 road groups), the team time set', () => {
+    const plan = {riders: [{id: 'me'}, {id: 'b'}]};
+    const ok = {plan, selfId: 'me', live: true, finish: false, climbing: false, chain: [{id: 'me', self: true}, {id: 'b'}]};
+    assert.equal(R.dashReason({...ok, outside: true}), 'outside');
+    assert.equal(R.dashReason({...ok, outside: true, finish: true}), 'finish');      // 'finish' before it
+    assert.equal(R.dashReason({...ok, outside: true, done: true}), 'finish');        // the team's time is set
+    assert.equal(R.dashReason({...ok, done: true}), 'finish');
+    assert.equal(R.dashReason({...ok, outside: true, climbing: true}), 'outside');   // 'climb' after it
+    assert.equal(R.dashReason({...ok, outside: true, chain: []}), 'outside');        // and 'alone'
+    assert.equal(R.dashReason({...ok, outside: true, still: true}), 'still');
+    assert.equal(R.dashKind('outside'), 'outside');
+    assert.equal(R.dashKind('outside', {started: false}), 'outside');
+});
+
 test('alignedPositions carries the sample age (for a fresh teammate behind me)', () => {
     const p = R.alignedPositions([n(1, 0, {self: true, age: 100}), n(2, 3, {age: 1800})], new Set(['2']));
     assert.deepEqual(p.map(x => [x.id, x.age]), [['1', 100], ['2', 1800]]);
@@ -968,6 +982,29 @@ test('finishStep: once on, finish mode stays on past the line until I stand stil
     assert.equal(step(true, null, {live: false}), true);
     assert.equal(step(false, ev(300), {live: false}), false);
     assert.equal(step(undefined, {}), false);
+});
+
+test('finishStep: `on` replaces finishMode and `farM` the 500 m of the another-event check; left out, today\'s rule', () => {
+    const ev = (remaining, remainingMetric = 'distance', remainingType = 'event') =>
+        ({remaining, remainingMetric, remainingType});
+    const live = true, still = false;
+    // The old call is the same as the defaults given explicitly.
+    for (const [prev, entry, s] of [[false, ev(800), false], [false, ev(500), false], [true, ev(501), false], [true, {}, false],
+                                    [true, ev(300), true], [true, ev(1200, 'time'), false], [true, null, false]]) {
+        assert.equal(R.finishStep(prev, {live, entry, still: s}),
+                     R.finishStep(prev, {live, entry, still: s, on: R.finishMode(entry), farM: R.FINISH_M}));
+    }
+    // `on` starts it at any distance, and without it 300 m does not.
+    assert.equal(R.finishStep(false, {live, entry: ev(1500), still, on: true}), true);
+    assert.equal(R.finishStep(false, {live, entry: ev(300), still, on: false}), false);
+    // Once on, `farM` 2000 keeps it on at 900 m (500 m would end it) and ends it beyond 2000 m.
+    assert.equal(R.finishStep(true, {live, entry: ev(900), still, on: false}), false);
+    assert.equal(R.finishStep(true, {live, entry: ev(900), still, on: false, farM: 2000}), true);
+    assert.equal(R.finishStep(true, {live, entry: ev(2000), still, on: false, farM: 2000}), true);
+    assert.equal(R.finishStep(true, {live, entry: ev(2001), still, on: false, farM: 2000}), false);
+    // Standing still and a step without live data as before.
+    assert.equal(R.finishStep(true, {live, entry: ev(900), still: true, on: false, farM: 2000}), false);
+    assert.equal(R.finishStep(true, {live: false, entry: ev(5000), still, on: false, farM: 2000}), true);
 });
 
 
@@ -1322,6 +1359,8 @@ test('captainNext: live next, planned next after the last puller, plan #1 before
     assert.deepEqual(R.captainNext({plan, view: null, reason: 'nolive', pullerId: 'zz'}), {rider: a, planned: true});
     // Final sprint (rotation off) and no plan: nothing.
     assert.equal(R.captainNext({plan, view: null, reason: 'finish', pullerId: 'a'}), null);
+    // Outside the reference group (road groups spec 2026-11-27, Goal 5): no guess, the Next line is a dim dash.
+    assert.equal(R.captainNext({plan, view: null, reason: 'outside', pullerId: 'a'}), null);
     assert.equal(R.captainNext({plan: null, view: null, reason: 'noplan', pullerId: null}), null);
 });
 

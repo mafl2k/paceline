@@ -11,8 +11,10 @@ recordings, per club.
 Node 22, `node:http` only, no npm dependencies. It validates and strips plans with the mod's own
 `pages/src/engine/plan.mjs`, so plan codes are the same as in the mod.
 
-Captains work in a browser: they register a club at `/register`, open their teams with a link that
-arrives by mail, and plan on ZwiftGopher or upload the planner's JSON export there. A team races in
+Captains work in a browser: each has an account of their own; they register a club at `/register`,
+sign in each device with a mail to their own address (a link or a code), with Google or with Discord, and plan
+on ZwiftGopher or upload the
+planner's JSON export there. A team races in
 **races**: a race is one date of the team with its start time, its event link and one **live
 version** (what riders get), and a team may have several races ahead (its weekly race and an extra
 one on a Sunday, say). A race may have a few plans ("Rollers", "Rollers · slow"); every Store of a
@@ -73,72 +75,323 @@ code. Weight is in the plans for W/kg.
 
 ## Pages
 
-All pages are server-rendered HTML with plain forms and one functional cookie (plus the short-lived
-flash cookie, below). The captain pages need one first-party script, `/static/app.js`: it swaps the
+All pages are server-rendered HTML with plain forms and two functional cookies, `__Host-pl_me` (this
+browser's sign-in) and `__Host-pl_at` (the club it works in; Several clubs, below), plus the
+short-lived flash cookie, below, the two short sign-in cookies under Sign-in and devices and
+Discord and Google, and in the operator's browser only the operator cookie of Open club, under Operator page.
+The club cookie of before, `__Host-pl_club`, is only read (its devices become the sign-in once, Sign-in
+and devices; old club links) and cleared.
+The captain pages need one first-party script, `/static/app.js`: it swaps the
 team page's panel in place, redraws the Store form when a choice changes, opens the confirm strips
 in place and does the guarded reload. Every row of the team page is a plain link to the page with
 that row picked, which the server draws in full; Make live and every
 action that asks first work without it, as a plain POST answered by the server's confirm page; the
 captain pages say in a note that they need the script (the team page's note says what works without
 it: whole pages per row, and a changed Store form's first Store showing what happens). The public pages and `/admin` have no script. The public pages (start page,
-register, lost link, the `/m/` and `/t/` pages, privacy) look like the captain pages: cards, buttons
+register, sign in, the `/m/`, `/s/`, `/t/` and `/i/` pages, privacy) look like the captain pages: cards, buttons
 and fields from the same stylesheet, light and dark; `/admin` keeps its plain look. Every state change is a POST from the same site; no GET changes anything,
 so link previews and mail scanners do no harm. Pages carry `noindex`, `Referrer-Policy:
 no-referrer` and a neutral title.
 
 | Path | What |
 | --- | --- |
-| `/` | without a club open: register, lost link, privacy. A browser whose cookie still opens a club goes straight to `/manage` (303; Several clubs, below) |
-| `/register` | club name, e-mail address, time zone and the required box "I will tell my riders that their Zwift IDs and names are in the plans". Answers "Check your inbox" whatever happens. A club that is not confirmed within 24 hours is deleted |
-| `/m/<token>` | the club link from the mail (open it within 24 hours; from then on it is the club's link for good, until a new link from Lost link is opened: the mails, this page and the first-run page tell the captain to bookmark it): a page with one button; the button starts a pending club or opens the club, puts the club first in the cookie `__Host-pl_club` (up to 5 clubs per browser; every time the server sets the cookie, all of them are kept for another 400 days) and goes to `/manage`. Opening a new link ends the older links |
-| `/switch` | POST only, from the captain pages' footer: `club=<id>` of a club the cookie opens becomes the active one, then `/manage`; any other id changes nothing and goes back to `/` |
-| `/logout-all` | POST only, from the captain pages' footer: clears the club cookie |
-| `/lost` | the address gets a new link for each club it registered; the answer is always the same neutral text. The old link keeps working until the new one is opened |
-| `/t/<token>` | confirmations: an address change or a deletion (both first by the current address; a new address confirms too) |
+| `/` | signed out: Register a club, Sign in (and Register with Google and Register with Discord while each is on and registration open), privacy. A browser signed in goes straight to `/manage` (303) when it has a club to work in (the one `__Host-pl_at` names, or the person's only club); in several clubs with none chosen it shows "Your clubs", each club by name with the person's role there and Open (a POST to `/switch`), New club, Your account and Log out; in no club "You are in no club yet." with New club, Your account and Log out (Several clubs, below). An `__Host-pl_at` naming no club of the person is cleared. A browser whose club cookie holds only old club links gets "Sign in again": each of their clubs by name with "Send a sign-in mail to c…@example.org" (its first Club person), and the cookie is cleared |
+| `/register` | club name, "Your name" (the person's, 1 to 60 characters), e-mail address, time zone and the required box "I will tell my riders that their Zwift IDs and names are in the plans". Answers "Check your inbox" whatever happens: an address without an account gets the confirmation mail, and a pending person (not yet confirmed) and a pending club with it as Club person are stored together (a refused mail takes both back); an address that has an account (any case) gets a mail "You already have a Paceline account: sign in and start the club with New club" and nothing else. A club that is not confirmed within 24 hours is deleted. With Google or Discord on, "Register with Google" / "Register with Discord" (Discord and Google, below): back from there the form shows the address it has verified instead of the field, and Register starts the club and the account at once |
+| `/m/<token>` | the registration mail's link, and the club links of before (they sign in nobody: Sign-in and devices, below). A GET shows a page with one button and changes nothing. A pending club's link (within 24 hours) starts the club, confirms the address of the person who registered it (one write), signs in this device as that person and goes to `/manage`, once: opened again it is an old link. An old link of an active club names the club and offers "Send a sign-in mail to c…@example.org", its first Club person (a POST under Sign in's per-client limit, with Sign in's neutral answer); a club without one offers Sign in instead; in a browser signed in as a person of that club, its GET and POST make it the club worked in and go to `/manage`, and nothing is mailed; a link that names no club gets the Sign in page with "This link is not valid." (404) |
+| `/switch` | POST only, from the club picker and the captain pages' footer: `club=<id>` of a club of the signed-in person becomes the club worked in (`__Host-pl_at`), then `/manage`; any other id changes nothing and goes back to `/` |
+| `/logout-all` | POST only: Log out, for the picker and pages left open (as `POST /manage/logout`): ends this browser's device on the server and clears both sign-in cookies, then `/` |
+| `/signin` | Sign in: your address. The POST answers "If that address has a Paceline account, a mail is on its way." with a field for the code, the same for every address and before any lookup; only an address with an account (any case; also one not yet confirmed) gets the sign-in mail, at its stored spelling (Sign-in and devices, below). Under the form "Sign in with Google" and then "Sign in with Discord", each while it is on |
+| `POST /signin/code` | the 6-digit code from the mail, typed on the page that asked (its `__Host-pl_ask` cookie): signs in this browser and goes to `/manage` (or back to the invite page the sign-in was asked from: People and invites, below). A wrong one: "That code is wrong or has expired." (400); after 5 wrong ones the request is dead: "Too many wrong codes. Ask for a new mail." |
+| `/s/<token>` | the sign-in mail's link: a GET shows one button, "Sign in this device", and changes nothing; its POST signs in the browser that opened the link and goes to `/manage`. A link that has expired or was used: the Sign in page with the reason (404) |
+| `/lost` | the Lost link of before: GET and POST answer 303 to `/` (old forms and bookmarks) |
+| `POST /discord/start`, `GET /discord/back` | Discord (Discord and Google, below): the start (`purpose` `signin`, `register`, `create` or `link`) goes on to Discord with the flow's state in the cookie `__Host-pl_dc`; the return does what the start was for. 404 while Discord is off |
+| `POST /google/start`, `GET /google/back` | Google, the same (Discord and Google, below). 404 while Google is off |
+| `/t/<token>` | confirmations: a person's address change (first by the current address, then the new address confirms itself; a new address another account has meanwhile is refused, 409), a person's Delete account (refused, 409, while it is the last Club person of an active club: "Give the Club role to someone first, or delete the club"; else it leaves every club, a pending club it alone is in goes, and its row goes with its devices; "Your Paceline account is deleted.") or a club's deletion (by the address of whoever pressed Delete, and only while that person still has the Club role there, else 409; a Remove, a Leave or a role other than Club drops that person's delete links of the club in the same write, so the link is dead (404) and stays dead when the Club role comes back) |
+| `/i/<token>` | an invite (People and invites, below): a GET asks "Join Kettenfett RC as Team for Rollers?" and changes nothing; signed in, with Join (its POST, same origin: the person joins with the invite's role, `__Host-pl_at` is that club, then `/manage`), or "You are already in Kettenfett RC." (a Team member of the club opening a Club invite is asked "Join Kettenfett RC as Club?" and its Join makes them Club); not signed in, with Sign in by mail and, while each is on, Sign in with Google and Sign in with Discord, which all come back here, and Create account ("Your name" and the address; by mail, below, or with Google or Discord). A link that is used, withdrawn or past its 7 days: "This invite is no longer valid. Ask the club for a new one." (404) |
+| `POST /i/<token>/account` | Create account by mail (`name`, 1 to 60 characters, and `email`; else the invite page with the reason, 400): with the sign-in limits of `/signin`, the answer "A mail is on its way to that address. Open its link, or type its code below." with the code field, the same for every address and before any lookup. Then an address without an account gets "Paceline: create your account to join Kettenfett RC" with a link and a code (as a sign-in mail: 15 minutes, once; budget `new`, as the registration mails, so made-up addresses cannot use up the sign-in mails); its use makes the account (the address confirmed, as typed), signs the browser in and goes back to the invite page, where Join is its own step. Send another mail on that page, a wrong or dead code, and the mail's link once expired or used all lead back to the invite page, which asks again. An address that has an account gets "You already have a Paceline account: sign in with this address and open the invite again." with the Sign in page as its link, and no request. Nothing is stored before the link or code is used, and the invite stays open until Join |
+| `/new-club` | New club for a signed-in person (account.mjs; without a sign-in a GET goes to `/signin`, a POST gets 403): club name, time zone and the riders box, no address. The POST (same origin) checks what Register checks (the registration switch, the fields, 3 new clubs a day per client address, Register and New club together, the server's room) and the person's own limits: at most 3 clubs it started that are still active or pending ("You have started 3 clubs; that is the most.", 409; a club it joined by invite does not count) and at most 20 clubs (409). Then the club starts at once, active, with the person as its Club person and starter, `__Host-pl_at` is it, then `/manage`; no mail. Linked from the start page's club picker and no-club page and from Your clubs in Your account |
+| `/account` | Your account (account.mjs), the signed-in person's own page, the same from every club, without a script: the name (Save name), the masked address with Change e-mail, the ways in (mail; while each is on, "Google: added on <day>" with Remove or Add Google, and the same for Discord), the devices (End, End all other devices, Log out everywhere), the person's clubs with its role and Leave, its activity (the newest 6, the rest folded) and Delete account; New club under its clubs; a back bar to `/manage` when a club is open. Only this browser's own sign-in (`__Host-pl_me`) opens it, never the operator cookie: without one a GET goes to `/signin`, a POST gets 403. A real GET renews the device as a captain page does. Linked from the captain pages' footer and the start page's signed-in states |
+| `POST /account/name`, `/account/email` | the name (1 to 60 characters); Change e-mail (`email`): a confirmation to the current address first (`/t/`, above). Each answers 303 `/account` with a flash kept for the person |
+| `POST /account/device/end`, `/account/device/end-others`, `/account/logout-all` | End (`device=<id>`, the device's id, never its token) signs that device out at once (this browser's own: both sign-in cookies go, then `/`); End all other devices all but this browser's; Log out everywhere every device of the person, this one too, then `/`. Each logs on the person and sets its `idleFrom` |
+| `POST /account/discord/remove`, `POST /account/google/remove` | Remove (Discord and Google, below): the link goes and the address gets "Discord was removed from your account" (or Google; best effort) |
+| `POST /account/leave` | Leave (`club=<id>`): the membership goes, the club logs "Left the club" by the person, `__Host-pl_at` is cleared when it named that club; the last Club person is refused (409, "Give the Club role to someone first, or delete the club"), checked in the same write |
+| `POST /account/delete` | Delete account: refused (409) for the last Club person of an active club; else a confirmation to the person's address (`/t/`, above) |
 | `/manage` | the club hub: what to fix, plans waiting, the races (Captain pages, below) |
 | `/manage/team/<slug>` | the team page (Team page, below; `?r=<race date>`: that race's live version, whichever it is): the list (every race still to race, nearest first, each with its race line and its ⋯; the plans not stored yet under "Not stored yet"; the race's plans, each with its ⋯ and its versions; the races that are over in the "Over" fold; "How races work") and the panel, one card (with nothing picked the nearest race's live version, its riders). `?v=<version id>` picks a version: the card shows its rider table against the race's live version and Make live; `?e=<entry id>` picks a plan not stored yet: its Store form and its table. Every row links to the page with its selection and the fragment `#panel`; a version or entry that is gone draws "This version no longer exists." or "This plan is stored or no longer here." in the panel. With `panel=1&tv=<team version>` the server answers the panel alone (the script's swap; 409 when the team changed since `tv`). With `PUBLIC_URL` "Plan on ZwiftGopher" with the quiet "Upload a file" under it, else "Upload a plan" |
 | `/manage/team/<slug>/plan/<id>` | redirects to (303) the team page with the plan's live version, else its newest, picked (`?v=<id>#panel`; any version id of the plan works); a plan that is gone to the team page; a team that is gone answers 404. The plan page went with 0.5 |
-| `/manage/team/<slug>/settings` | rename, race day and time (rhythm and start time, one Save), New ZwiftGopher link, delete the team; never reloads |
-| `/manage/new-team` | add a team |
+| `/manage/team/<slug>/settings` | rename, race day and time (rhythm and start time, one Save), New ZwiftGopher link, delete the team (the Club role's); never reloads |
+| `/manage/new-team` | add a team (the Club role's) |
 | `/manage/upload?team=<slug>[&plan=<id>][&date=<date>]` | the upload page: the planner's JSON file, its field labelled "ZwiftGopher JSON export" (or pasted, folded), no text export; Continue goes on to the team page with the plan picked (`?e=<id>#panel`), its Store form open; never reloads. `plan` ("Upload for Sprockets" when its race has one plan) preselects that plan, `date` ("Upload for Sprockets") that race; the plan ⋯'s New version and the race ⋯'s "Upload a file for this race" went (user, 23 Nov 2026), and their links already handed out still work |
-| `/manage/inbox/<id>` | redirects to (303) the team page of the entry's team with the entry picked (`?e=<id>#panel`); an entry that is gone, or one of no team, answers 404. `POST /manage/inbox/<id>` is Store (Upload and Store, below): it answers 303 |
+| `/manage/inbox/<id>` | redirects to (303) the team page of the entry's team with the entry picked (`?e=<id>#panel`); an entry that is gone, or one of no team, answers 404 (403 for a role that may not work on it: Roles, below). `POST /manage/inbox/<id>` is Store (Upload and Store, below): it answers 303 |
 | `POST /manage/live` | Make live of a version (the action bar of its card); it lands on the team page at the race's live pointer, `?r=<race date>#panel` (the version now live, and whichever is live at a later reload; a refusal keeps its version picked, `?v=`; Make live, below). `POST /manage/live/undo`, the Undo of a page drawn before Undo went (23 Nov 2026), answers like `/manage/undo`: the page was out of date, nothing changes |
 | `POST /manage/race` | the race ⋯: `action=when` moves the race to another date or start time with all its plans (asks first), `event` sets its event link, `unlink` removes it; a race that is over takes none |
 | `POST /manage/plan/rename` | the plan ⋯'s Rename: a new type for every version of the plan (the label stays the team's name plus the type) |
-| `/manage/settings` | club settings: name and zone, address, private club, remove a rider, recordings, activity, delete the club |
+| `/manage/settings` | club settings: name and zone, People (People and invites, below), private club, get help from the operator, remove a rider, recordings, activity, delete the club; for a Team person People with names and roles only and its teams' activity (Roles, below). The person's own address, Discord and devices are on `/account` |
+| `POST /manage/people/invite`, `/manage/people/withdraw`, `/manage/people/role`, `/manage/people/remove` | the People card (People and invites, below): Invite (`role`, `teams`, `email` optional), Withdraw (`invite`, its id), a member's role (`person`, `role`, `teams`), Remove (`person`; asks first without `confirm=1`). The Club role's; 403 in the operator view |
+| `POST /manage/support`, `POST /manage/support/stop` | the club settings' "Get help from the operator": Allow the operator in (`note`, optional, one line of at most 200 characters) for 7 days, or renew it; Stop ends it (Operator page, below). The captain's only: 403 in the operator view |
+| `POST /manage/logout` | Log out (the footer): ends this browser's device on the server and clears both sign-in cookies, then `/`; honoured with or without a club open. 403 in the operator view |
+| `POST /manage/operator/leave` | Leave in the operator view's band: the operator cookie goes and its session ends, then `/admin` (same site only) |
 | `/static/app.css`, `/static/app.js` | the captain pages' stylesheet and script; each has an ETag of its content, and a link with the matching `?v=` is cached for a year |
 | `/static/banner.png`, `/static/favicon.svg`, `/static/apple-touch-icon.png` | the Paceline banner (start page only, as wide as its card; `docs/images/banner.png` at 832 px) and the icons every page links; from `server/assets/`, cached the same way |
 | `/admin` | the operator page (below) |
+| `POST /admin/person/address`, `POST /admin/invite`, `POST /admin/resend` | Change address (`pid`, `email`) of a person, Invite as Club (`cid`, `email`) to an active club, Resend confirmation (`cid`) of a pending club to the person who registered it (Operator page, below) |
+| `POST /admin/restore`, `POST /admin/purge` | Restore (`cid`, and `email` when no Club person is left) of a deleted club, Purge (`cid`, `confirm`) (Operator page, below) |
+| `POST /admin/open` | Open club (`cid`) of a club whose help request runs: the operator view of `/manage` for an hour, no sign-in made (below) |
 | `/admin/recordings?cid=<cid>`, `/admin/recordings/file`, `/admin/recordings/race` | an active club's recordings for the operator to download (below, Recordings for analysis) |
-| `/privacy` | what is kept, who sees it, for how long and where it is processed; with a club cookie a back bar to `/manage` |
+| `/privacy` | what is kept, who sees it, for how long and where it is processed; signed in a back bar to `/manage` |
 
-**Several clubs in one browser.** One address may own several clubs, and one captain may plan for
-several, so the club cookie keeps up to 5 club links, joined by `.` (a character no token has), the
-active club first; a cookie of one token is the same format. The captain pages act on the active
-club only: the first token that still opens an active club. Opening a club link puts that club
-first and drops its older tokens; a sixth club pushes out the one used longest ago. `/` goes to
-the active club's `/manage`; the start page is only for a browser without a club open. The captain
-pages' footer (at the bottom of the sidebar from 1024 px, at the end of the hub and the club
-settings on a phone) lists each other club the cookie still opens, by name, as a button that posts
-its club id (never a token) to `/switch`, which moves that club first. Every
-captain page names its club (the hub's heading, the right side of the top bar, the kicker, or
-from 1024 px the breadcrumb), and every form that posts to `/manage` carries the club it was drawn for (a hidden
-`club=<id>`). The server acts only when that is still the club the cookie has open: a page left open
-from another club (the captain switched in another tab, or the page's club link ended and the
-cookie fell through to the next club) gets 409 with the open club's teams and "This page was for
-another club", and nothing changes; a form without the field, as out of date. With more than one
-club the footer has, after the other clubs and Privacy, "Log out of <club>" and "Log out of all
-clubs". Log out drops only the club of its page, also from a tab left open on a club that is no
-longer the active one; `/` then leads to the next club the cookie opens, or to the start page when
-none is left. "Log out of all clubs" clears the cookie, and a club deleted by its confirm link drops out of
-the cookie that confirms it. Tokens that no longer work drop out whenever the server sets the
-cookie, and a cookie with none that works is cleared. A Cookie header that names the club cookie
-twice counts as none.
+**Several clubs, one person.** A captain has one account (a person: name, address, devices) and may
+be in several clubs, each with a role (Club, or Team with its teams). One browser is signed in as one
+person: `__Host-pl_me` holds one device token of that person, `__Host-pl_at` the id of the club it
+works in (not secret: every request checks that the person is still in that club). The captain pages
+act on that club; without one chosen, the person's only club; with several and none chosen, `/`
+shows the club picker and `/manage` goes there (a POST then answers 403 "You are not in this club any
+more. Pick a club on the start page." and changes nothing; so does a page left open after the person
+left the club `__Host-pl_at` names, when it has several clubs left; with one left, that one opens).
+The captain pages' footer (at the bottom of the sidebar from 1024 px, at the end of the hub and the
+club settings on a phone) lists each other club of the person, by name, as a button that posts its
+club id (never a token) to `/switch`, then Your account (`/account`), Privacy and one Log out (the
+operator view has only Privacy). Every captain page names its club
+(the hub's heading, the right side of the top bar, the kicker, or from 1024 px the breadcrumb), and
+every form that posts to `/manage` carries the club it was drawn for (a hidden `club=<id>`). The
+server acts only when that is still the club worked in: a page left open from another club (the
+captain switched in another tab) gets 409 with the open club's teams and "This page was for another
+club", and nothing changes; a form without the field, as out of date. Log out ends this browser's
+device on the server and clears both cookies. Signing in as another person ends this browser's
+device of the person before on the server. A deleted club leaves its people signed in to their other
+clubs. A Cookie header that names a cookie twice counts as none.
 
-**Captain pages.** After the club link a captain lands on the club hub (`/manage`), then works on
+**Roles: Club and Team** (captain accounts, 1 Dec 2026). Each member of a club has one role there.
+**Club** does everything, in every team. **Team** works only in its teams (`members[].teams`): their
+team pages and settings (name, race day and time, New ZwiftGopher link), their plans (upload, Store,
+Make live, delete, rename, the race ⋯, unpin), the plans received for them (Store, Discard) and their
+lines of the activity; it sees only those teams (the hub, its to-dos, received plans and race tables,
+the sidebar, the Store form's team choices) and has no "Add a team" and no Delete team. The club's
+name, zone and unit, the rider code, adding and deleting teams, Remove a rider, the recordings,
+support access, the full activity, Delete club and the plans received with no team are the Club
+role's; in Club settings a Team person sees its teams' activity only (its own address and devices
+are on `/account`, as everyone's). A
+Team person with no team left (its last one was deleted: Delete team takes the team out of every
+grant and invite in the same change) sees "No team is shared with you yet". The operator view acts as
+the Club role (what is barred there stays barred). The check is one place, `allowed(who, action,
+team)` (`members.mjs`) with the principal as it is when the request arrives (for a form: after its
+body), and every captain route goes through it: a form by the role table `FORM_ROLES`
+(`manage.mjs`; `roles.test.mjs` fails for a form without a rule), the GETs of a team's pages
+(`team`), the upload page and its POST (`plan`), the new-team page (`teams`), the inbox routes
+(`inbox` in the entry's team; a Store also `plan` in the team it stores into). A refused request
+answers 403 with the hub as the role sees it and "Not allowed in your role", and changes nothing; so
+does a page left open after the person lost that team.
+
+| Form | Rule (action, team) | Team role |
+| --- | --- | --- |
+| `POST /manage/live`, `/manage/plan/rename`, `/manage/race`, `/manage/sheet/delete`, `/manage/sheet/unpin` | `plan`, the form's `team` | in its teams |
+| `POST /manage/team` with `action` `add` or `delete` | `teams` | no |
+| `POST /manage/team`, any other `action` (rename, rhythm, start, kind, push-link) | `team`, the form's `team` | in its teams |
+| `POST /manage/club` | `club` | no |
+| `POST /manage/code` | `code` | no |
+| `POST /manage/rider/remove` | `rider` | no |
+| `POST /manage/logs/delete` | `records` | no |
+| `POST /manage/support`, `/manage/support/stop` | `support` | no |
+| `POST /manage/delete` | `delete` | no |
+| `POST /manage/people/invite`, `/manage/people/withdraw`, `/manage/people/role`, `/manage/people/remove` | `people` | no |
+| `POST /manage/live/undo`, `/manage/plan/back`, `/manage/undo`, `/manage/upload/preview` | none: they change nothing | yes |
+| `POST /manage/upload?team=<slug>` | `plan`, the form's `team` | in its teams |
+| `POST /manage/inbox/<id>`, `/manage/inbox/<id>/discard` | `inbox`, the entry's team; Store also `plan`, the form's `team` | in its teams; an entry of no team: no |
+
+The activity names who did each line: a log line written by a person's request carries `by: <pid>`
+(`store.change(cid, fn, {by})` stamps every line `fn` added; `manage-page.mjs actingAs` gives the
+captain routes a store that passes it), and the page shows "Lena: Make live 'Rollers v2'" with the
+person's name now; a line of a person who no longer exists, and every older line, reads without a
+name. A line that names another person (`whom`: a role change, a removal) names it by its name now,
+or "someone" once that person is gone.
+
+**People and invites** (captain accounts, 1 Dec 2026). The club settings' People card lists every
+member with its name, its role ("Club", "Team (Rollers, Sprockets)") and "(you)" on the signed-in
+person's row; the Club role also sees each address, and has the forms (`manage-people.mjs`): Change
+role and Remove on every row but the last Club person's, Invite, and "Open invites" (role, address
+masked or "link", the day it ends) with Withdraw. A Team person sees names and roles only, no address
+and no form; the operator view sees the Club role's card read only (its POSTs answer 403). Invite
+takes a role, for Team at least one team, and an optional address. The link `/i/<token>` (22
+characters) works once, for 7 days; the club keeps only its hash, `{hash, id, role, teams, by,
+createdAt, expiresAt, to}` in `invites`, and a Delete team takes the team out of every invite (one
+left with none goes). Without an address the answer is a page with the link, shown this once (no
+later page, log or URL holds it). With one the server mails it ("Paceline: join Kettenfett RC",
+"Lena invites you to Kettenfett RC on Paceline as Team (Rollers).", the link, "The link works once,
+for 7 days."; budget `other`), stored first and taken back with its log line when the mail is
+refused, and the flash says "Invite mailed to m…@example.org". Who opens the link is never checked
+against that address: a captain may forward it, and the activity names who joined. Join is one write
+of the club: the invite goes, the member comes in with the invite's role ("Mia: Joined as Team
+(Rollers)"); a refusal (the club has 20 people, the person is in 20 clubs, a failed write) changes
+nothing and the invite stays usable. A Team member of the club who opens a Club invite (a captain's,
+or the operator's after a restore) is asked "Join Kettenfett RC as Club?" and Join makes them Club in
+the same one write ("Mia: Role changed: Mia is now Club"); any other member gets "You are already in
+Kettenfett RC." and the invite stays unused. Sign in by mail, Sign in with Google and Sign in with Discord from the
+invite page carry it along (the hidden `invite`: the sign-in request or the flow keeps `/i/<token>`, and
+nothing else is ever a place to go back to) and land back on its question. So does Create account
+(someone without an account): by mail (`POST /i/<token>/account`, above: the request carries "Your
+name" and the address as typed, and its link or code makes the person, confirmed, unless the
+address has an account by then, which then signs in) or with Google or Discord (below). Making the account
+uses no invite: the invite is taken only by Join, so an account that never joins uses up nothing. The log lines are
+"Invite: Team (Rollers)", "Invite withdrawn: Club", "Joined as …", "Role changed: Mia is now Club" and
+"Removed: Mia", each with who did it. A role change or a removal counts from the person's next
+request (a page left open gets 403); Remove also sets the removed person's `usedAt`, and its
+`idleFrom` when it is then in no club, in the same write. Remove and a role change away from Club
+drop the club's delete confirmations that person asked for, in the same write
+(`members.mjs dropDeleteLinks`): a Delete club link mailed while they were Club never works again,
+also after they get the Club role back. The same four doors (Remove, a role change away from Club,
+Leave, Delete account) end the invites that person made (`by`), in the same write and each logged
+"Invite withdrawn: Club" with who did it (`members.mjs dropInvitesBy`): nobody joins by a link made
+while they were Club, they themselves included. The operator's invites (`by: null`) and the other
+captains' stay. A club always keeps a Club person: a role
+change or a removal of the last one is refused in the write itself, "Give the Club role to someone
+first, or delete the club" (409).
+
+**Sign-in and devices** (device sign-in, 28 Nov 2026; captain accounts, 1 Dec 2026). A person's
+address is the second factor: every browser (a "device") signs in on its own with a mail to it, and
+only a device signs a person in. Sign in (`/signin`) takes the address and answers at once, with the
+same neutral text for every address and a field for the code; the work runs after the answer. For an
+address with an account (case ignored; a person not yet confirmed too: the mailbox proves it) the
+server keeps a request in memory (the address, the person and the hashes of a link and a 6-digit
+code; 15 minutes; at most 3 per address, a fourth replaces the oldest, and 200 in all; a restart
+drops them) and mails "Sign in to Paceline" to the stored spelling of the address: "Someone asked to
+sign in to your Paceline account", the link `/s/<token>` and the code, both good for 15 minutes and
+once, and "If you did not ask for this, ignore it: nothing changes." The link signs in the browser
+that opens it and presses its button; the code only the page that asked (the session cookie
+`__Host-pl_ask`, a random value), so a captain can ask on the laptop and read the mail on the phone.
+Using the link or the code ends the request; 5 wrong codes kill it, counted on the request and on the
+asking page alike (either reaching 5 is enough), and asking for another address on that page ends it
+at once. Either signs in the person when it still exists and still has that address; the first mail
+sign-in also confirms its address.
+
+A sign-in is a token of kind `device` in the person's `tokens`: `{hash, kind: 'device', id, label,
+via, createdAt, usedAt, expiresAt}`. Only the token's hash is stored; `id` is a random id the forms
+post (never the hash), `label` the browser and system read from the User-Agent ("Chrome on Mac",
+"Safari on iPhone", else "Browser"), `via` `mail`, `discord` or `google`. Signing in again on a browser replaces
+its device of that person. A device lasts 30 days after its last use: a captain page answered to a
+`GET` (not a `HEAD`, not a POST; `/account` too) sets both cookies again (`Max-Age` 2592000) and, at most once a day
+per device, writes the device's `usedAt` and `expiresAt` and the person's `usedAt` (one write). A
+person keeps at most 10 devices: an 11th sign-in ends the one used longest ago, and the store's sweep
+ends those past their 30 days. Your account (`/account`) lists the signed-in person's devices (the
+label, "signed in Tue 24 Nov · last used today", "Signed in with Discord" or "Signed in with Google", "This device" on the
+browser asking) with End on every other row, "End all other devices" under the list and "Log out
+everywhere"; Log out ends this browser's device on the server. The person's log notes "Signed in: Safari on iPhone", "Signed in with Discord: Chrome
+on Mac", "Signed in with Google: Chrome on Mac", "Device ended: Chrome on Windows", "All other devices ended", "Device ended: not used for 30
+days (…)", "Device ended: more than 10 (…)" and "Logged out everywhere", never an address; Your
+account shows it as the account's activity. A sign-in that a full person cannot
+store (its size limit) gets "This account is full" (409).
+
+A person's address change (Change e-mail on `/account`) first confirms from the current address,
+then the new address confirms itself; an address another account has by then is refused there ("This
+address belongs to another Paceline account.", 409). The change keeps the person's devices,
+Discord and Google, drops the delete confirmations the person holds in every club, and the old address hears of
+it; the operator's (Operator page, below) ends every device and removes Discord and Google too. A
+club's Delete mails its confirmation to whoever pressed it; the link works only while that person
+still has the Club role in the club. Delete account (`/account`) mails its confirmation to the
+person's address; the last Club person of an active club is refused there and again at the link
+(409, "Give the Club role to someone first, or delete the club"). Confirmed, one write takes the
+person out of every active club (the club logs "Left the club"; its delete confirmations there go)
+and every pending club that lists others too, drops a pending club only it is in, and deletes the
+person's row with its devices; a trashed club keeps listing it (a restore brings back only people
+whose accounts exist). Leave on `/account` is refused for the last Club person the same way, in
+the same write that would remove it.
+
+The club links of before sign in nobody (the hard cut): they stay in `tokens` only to name their
+club. An old link (`/m/<token>`) and a club cookie that holds only old links show their clubs with
+"Send a sign-in mail to c…@example.org" (the club's first Club person), and an old link of a club
+the signed-in person is in just opens it. The registration mail's link still starts the club and
+signs in that device, once.
+
+**The old club cookie after the deploy.** A browser signed in before captain accounts holds its
+sign-ins in `__Host-pl_club` (up to 5 tokens, the club it was working in first); schema 6 moved those
+devices to their persons. On the first page request (anything but `/api/…` and `/static/…`) with
+that cookie the server rewrites it once, before any page sees the request:
+
+- signed in already (a live `__Host-pl_me`): `__Host-pl_club` is cleared, nothing else;
+- no live device token of a person in it (old club links only, or dead tokens): nothing; the start
+  page names the links' clubs as above and clears it;
+- else the first live device in the cookie's order wins: `__Host-pl_me` gets its token,
+  `__Host-pl_at` the club it signed in to (while that club still lists the person), and
+  `__Host-pl_club` is cleared. Every other live device token of the cookie ends on the server, also
+  one of the same person (one browser, one person): a captain of another address in that cookie
+  signs in again once by mail. The request then goes on as signed in, so a bookmarked `/manage`
+  opens the club at once.
+
+**Discord and Google** (Discord 28 Nov 2026; captain accounts with Google, 1 Dec 2026). Two more ways
+in beside the mail, which stays the backup; both run the same routes (`ways-web.mjs`) with the same
+rules, and each is off unless configured: Discord needs `DISCORD_CLIENT_ID` and
+`DISCORD_CLIENT_SECRET`, Google `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (each pair both or
+neither), and both need the server's `PUBLIC_URL`. A way that is off shows no button anywhere, and its
+`/discord/…` or `/google/…` answers 404. The start line says `discord: on`, `discord: off` or
+`discord: off (PUBLIC_URL unset)`, and the same for `google:`. Make one Discord application per
+server (Discord Developer Portal, OAuth2) with the redirect `<PUBLIC_URL>/discord/back` (the server
+asks for the scopes `identify email`), and one Google OAuth client per server (Google Cloud, steps
+in DEPLOY-SWARM.md) with the redirect `<PUBLIC_URL>/google/back` (the scopes `openid email` and
+`prompt=select_account`, so a captain with several Google accounts picks one). Where both are on, the
+Google button comes first. Every button posts to `POST /<way>/start`, which keeps a flow in memory
+(10 minutes, once, at most 200 for both ways together; a restart ends them; the flow keeps the way it
+went to), puts its state in the cookie `__Host-pl_dc` (10 minutes, one cookie for both) and sends the
+browser to the provider; a page with such a button allows that provider's host
+(`https://discord.com`, `https://accounts.google.com`) in its CSP `form-action`, exactly the hosts
+of the buttons on it. At `GET /<way>/back` only a return whose `state` is this browser's cookie and a
+flow to that way does anything (a link preview, a forged return or another way's flow gets the Sign
+in page with 400, nothing asked and nothing stored). The server swaps the code for a token, reads
+the account's id (Discord's user ID, Google's `sub` from its userinfo endpoint), its address and
+whether the provider has verified it (Google: `email_verified` true), and drops the token: no
+token, name, avatar or picture is kept. No Discord or Google account ever attaches itself to an
+account by its address. The provider's rate limit or an error there: "Discord did not answer, sign
+in by mail instead." or "Google did not answer, sign in by mail instead." (502); Cancel on its screen
+(`error=access_denied`) goes back to the page it came from with "… sign-in was cancelled.", nothing
+asked. Each way counts its starts and its returns per client address apart (20 an hour each).
+The copy below says Discord; Google's is the same with "Google".
+
+- **Sign in with Discord** (the Sign in page): this browser signs in as the person that user ID was
+  added to, whatever Discord's address. None: "No account is linked to this Discord account. Sign in
+  by mail and add Discord in your account." Such a sign-in is a device "Signed in with Discord", and
+  for a browser that was not signed in as that person yet its address gets a notice ("Chrome on Mac
+  signed in to your Paceline account with Discord. Not you? End that device and remove Discord in
+  your account.", the start page its only link; under the notices' own budget, apart from the
+  sign-in mails, and skipped beyond it).
+- **Register with Discord** (the start page and `/register`, while registration is open): back from
+  Discord the register form (`/register?discord=1`, `?google=1` for Google) shows the verified
+  address as text and asks "Your name" and the rest; Register stores the person (its address
+  confirmed, Discord added) and the active club in one write, signs in this browser and mails the
+  address that the club is set up and can also be signed in to by mail. It counts toward the 3 clubs
+  a day per client address. A Discord account already added to an account: "This Discord account
+  belongs to a Paceline account: sign in with Discord."; a verified address of an account confirmed
+  once: "This address has a Paceline account: sign in by mail and add Discord in your account"; an
+  address Discord has not verified: "Discord has not verified this account's address. Verify it in
+  Discord, or register with the form below." (Google: "Google has not verified this account's
+  address. Register with the form below instead.") Nothing is stored then. The address of a person
+  never confirmed (someone registered it by mail and never opened the mail) is taken over as Register
+  by mail does: its pending clubs go, and the new club, the name typed, the confirmed address and
+  Discord all go on that same person in the one write. Only while pending clubs alone list it: one
+  that an active or a trashed club lists counts as an account, by mail and with a way alike
+  (`web.mjs takeoverOf`).
+- **Create account with Discord** (an invite page, nobody signed in): a button of the Create account
+  form (purpose `create`, with the invite and "Your name", 1 to 60 characters, checked at the start
+  with the invite still open). Back from Discord a user ID already added to an account signs that
+  account in as Sign in with Discord does; else a verified address without an account makes the
+  person ("Your name", that address confirmed, Discord added) in one write, signs this browser in
+  and goes back to the invite page, where Join is its own step; a verified address that has an
+  account: "This address has a Paceline account: sign in by mail and add Discord in your account"
+  (409), and one Discord has not verified the message above, both on the invite page with nothing
+  stored.
+- **Your account** (`/account`, with Discord on; never the operator view): the signed-in person's
+  "Discord: added on Tue 24 Nov" with Remove, or Add Discord, which goes to Discord and back
+  (purpose `link`, back to `/account` with a flash kept for the person) and adds whatever account
+  comes back to the person who started it (still signed in on this browser by its own sign-in: an
+  operator cookie in the same browser changes nothing, the operator cookie alone gets 403); one that
+  belongs to another account: "This Discord account belongs to another Paceline account." The person
+  stores `discord: {id, at} | null` (and `google: {sub, at} | null`); Remove (`POST
+  /account/discord/remove`, `/account/google/remove`) sets it to null, and that account signs in to
+  nothing. Adding and removing each mail the address ("Discord was added to your account", "Discord
+  was removed from your account"; the account page the only link, budget `other`, skipped beyond
+  it). The operator's address change removes both.
+
+**Captain pages.** After signing in a captain lands on the club hub (`/manage`), then works on
 one team per page. On a phone every page has the team switcher or a way back. From 1024 px wide every
 captain page has the same frame: a sidebar with the club name (the way to the hub), the
-teams and, at its bottom, the browser's other clubs, Privacy and Log out, the current place marked
+teams and, at its bottom, the person's other clubs, Privacy and Log out, the current place marked
 (the club on the hub, the team on its page and every page below it). Club settings is no
 entry of the sidebar or the phone's team switcher: the button beside the hub's title leads
 there. Beside the sidebar is the
@@ -480,11 +733,17 @@ two from 1180 px (the list and the panel).
   ways to a plan (a weekly team without a start time: "No start time set"; a special team: "No race
   planned"), and gets no warning when it uploads nothing; a race moved to another day leaves nothing behind on the
   regular day. A race that is over is never red: it sits under "Over".
+- **Your account** (`/account`, captain accounts Task 6): the person's name, masked address with
+  Change e-mail, ways in (mail; Google; Discord), signed-in devices (End, End all other devices, Log out
+  everywhere), its clubs with role and Leave, its activity and Delete account; a public page without
+  a script (the routes table, above). The Sign-in card of the club settings went there.
 - **Club settings** (`/manage/settings`), in this order (user, 23 Nov 2026): Club (name, zone and
   "Targets in" W/kg or watts, the unit of the rider tables, `club.targetUnit`; W/kg when never set),
   "Who gets your plans" (the private-club switch, a rider code shown once; only while private clubs
-  are on on this server, or for a club still private from before, which can be made open), Sign-in
-  (the masked address with Change e-mail, Mail a new link); then the band "Records": the recordings
+  are on on this server, or for a club still private from before, which can be made open), "Get
+  help from the operator" (Allow the
+  operator in with an optional one-line note; while on "The operator may open this club until Thu
+  26 Nov" with the note and Stop; Operator page, below); then the band "Records": the recordings
   (team, date, rider, a Delete button each that asks first) and their quota, the activity, and
   Remove a rider by Zwift ID; last Delete club, and Log out on a phone. Captains cannot download a
   recording. The zone select lists the common zones first (a group "Common": London, Dublin, Paris,
@@ -498,7 +757,7 @@ two from 1180 px (the list and the panel).
   ZwiftGopher link card ("New ZwiftGopher link", rare and drastic) beside Delete team.
 - **Hints are one line** on both settings pages (user, 23 Nov 2026); what more there is to say stands
   in a closed "More" fold under the hint ("More about Remove a rider" for screen readers), safety
-  included: a new club link signs other phones out; Remove a rider's full GDPR explanation; why the
+  included: how an address change is confirmed; Remove a rider's full GDPR explanation; why the
   operator keeps recordings; what a new ZwiftGopher link ends.
 - **The settings pages on a computer** (club settings and a team's settings; user, 23 Nov 2026):
   from 1180 px they use the team page's frame (its width and left edge, the breadcrumb and title as
@@ -735,11 +994,73 @@ daily limit below.
 **Operator page** (`/admin`). HTTP Basic login with `ADMIN_USER` / `ADMIN_PASS` (else the
 `UPLOAD_*` pair, and the start line says `admin: on (UPLOAD_* fallback — set ADMIN_*)`); without a login set, every `/admin` path answers 404. It shows your own client
 address as the server sees it, the registration switch (stored in `paceline.db`, wins over
-`REGISTRATION`), the clubs with status, creation time and size, the database (below) and the last
-20 mail results (time, kind and SMTP reply code, never an address or text). Per club: "Show a new link once" (works while
-mail is down; the link is shown in that one answer and not logged), Restore (within 7 days of a
-deletion; ends all links and mails a new one) and Purge (deletes at once and frees the name); an
-active club also links to its recordings (below).
+`REGISTRATION`), the clubs with status, their Club people (name and address in full, for an active
+or pending club), creation time and size, the people, the database (below) and the last 20 mail
+results (time, kind and SMTP reply code, never an address or text). The page answers `no-store`
+behind its login, so the addresses may show there; no link or token is ever shown: a link signs in
+nobody, and what the operator starts goes by mail. Per club: **Invite as Club** (an active club
+whose captains are all gone or cannot get in: an address, then the invite mail as a captain's
+invite sends it, from "The Paceline operator", with the Club role, `by` nobody, under the mail
+budget `other` and not on the club's 10 mailed invites a day; the club's 10 open invites hold; the
+activity says "Operator invite: Club", the server log `admin: invite to <cid>`; whoever opens the
+link and joins is Club; a refused mail keeps neither the invite nor the line), **Resend
+confirmation** (a pending club: a new registration link to the address of the person who
+registered it, for a confirmation mail that never arrived, under the registration mails' budget),
+Restore (within 7 days of a deletion; its links, confirmations and open invites end, its members
+come back where their accounts still exist, no device ends, and every Club person gets a mail that the club is back, with the start page to sign
+in; when no Club person is left, the restore answers 400 with a field for an address and restores
+nothing, and with an address it restores the club and sends that address the operator's invite as
+Club (a Team member of the club who joins with it becomes Club); a refused invite mail leaves the club restored without it, and the page says so) and Purge
+(deletes at once and frees the name; its people keep their accounts); an active club also links to
+its recordings (below). **People** lists every account, oldest first: name, address, its active
+clubs with the role ("Kettenfett RC (Club), Spokesmen CC (Team (Rollers))"), created and last used
+(UTC), and **Change address** (a person who lost access: the new address gets the confirmation
+mail a person's change sends to a new address, and only when it confirms itself does that person's
+address change, every device of the person end, Discord and Google get removed, its delete
+confirmations in every club end (the same write) and the old address get a notice; the person's log
+says "Operator changed the address", the server log `admin: address of person <pid>`; the page
+names the address the confirmation went to in full, and another Change address replaces the earlier
+one, whose link then no longer works). What the operator writes into a club or person log carries
+no person (`by: null`).
+
+**Help requests and Open club** (support access, user 25 Nov 2026). A captain who wants the
+operator to look into the club presses "Allow the operator in" in Club settings, with an optional
+note on the problem (one line, at most 200 characters, cleaned like a name). The request runs for 7
+days from then (`club.support = {until, note, at}` in the club's JSON, ISO times; a club stored
+before has none, read as off; `at` is the start of the run); allowing again while on renews it to
+7 days from now and replaces the note in the same run; Stop ends it at once. An ended request (by
+time or by Stop) leaves nothing behind: Stop clears it, and the store's sweep (every 10 minutes)
+clears one that ran out, so its note is not kept; a restore from the trash clears it too and ends
+the club's operator sessions. The club's activity notes "Operator help allowed until <day>", each
+"Operator opened the club" and "Operator help stopped" (the end by time needs no line: the first
+names it). `/admin` lists the running requests in **Help requests**, above Clubs (name, note,
+until in UTC; "No club has asked for help." when none), each with **Open club** (`POST
+/admin/open`, behind the same login and same-site check as the other actions; a club without a
+running request gets the admin page with 409, an unknown one 404, and nothing is set). Open club
+makes no sign-in and changes none of the club's tokens and not the browser's sign-in cookies, so the
+captains stay signed in: it sets the operator cookie `__Host-pl_op` (`HttpOnly; Secure;
+SameSite=Lax; Path=/`, a session cookie without `Max-Age`) with a random token the server keeps in
+memory for 1 hour together with the run it was opened under (a restart ends it), notes the opening in the club log, logs
+`admin: opened <cid>` (the id only) and goes to `/manage`. While the cookie works (a known token
+within its hour, an operator login configured, the club still active and the same run of its
+request still running: Stop or the 7 days end it with the next request, and a new allow after an
+end starts a new run that an old cookie never opens), it wins over the sign-in cookies: the
+**operator view** of that club, with a band on top of every captain page, "Operator view of
+Kettenfett RC · until 14:30 · Leave" (the earlier of the hour's end and the request's, in the
+club's zone). The operator can do what a captain can (teams, plans, Make live, settings, Remove a
+rider), except what changes who owns the club or who gets in: Delete club, Log out, the rider code (Make private, New rider code, Make open; the card
+"Who gets your plans"), People (invites, roles, Remove: the card is read only, with the addresses), a team's New ZwiftGopher link and the help card itself show "Not in the operator view." instead of their forms, and their POSTs
+answer 403; the footer has no club switch, no Your account and no Log out. The captain's address,
+devices, Discord and Google are on `/account`, which never takes the operator cookie (without the
+captain's own sign-in it goes to `/signin`, and its POSTs answer 403), and Add Discord's and Add
+Google's start and return refuse the operator cookie alone (a browser that also holds the captain's
+own sign-in adds the way to the captain). Leave (`POST /manage/operator/leave`)
+clears the cookie and goes back to `/admin`. A cookie that no longer works is cleared with the
+next `/manage` request and the sign-in cookies decide; it is a session cookie, so it goes when the
+browser closes in any case. Change address of a person and Invite as Club stay the way in when no
+captain can get in any more: the first ends every device of that person and removes its Discord and
+Google once the new address has confirmed itself, the second gives the club a new Club person.
+
 The throttle on wrong logins is described under Limits: **choose `ADMIN_PASS` long and random**
 (`openssl rand -base64 24`), because correct credentials always pass and the throttle cannot stop
 guessing by design.
@@ -789,33 +1110,43 @@ reads like `mail: on (smtp.example.org:465 tls); admin: on; registration: open`.
 The certificate is checked against `SMTP_HOST`; a server without TLS is refused. `SMTP_USER` and
 `SMTP_PASS` (both or neither) log in with AUTH PLAIN, or LOGIN if only that is offered. Links in
 the mails are built from `PUBLIC_URL`, never from the request's `Host` header. The mails: confirm a
-new club, a new link, confirm an address change (to the current address), confirm the new address,
-"your address was changed" (to the old one) and confirm a deletion. They are in English, plain text
+new club, the sign-in mail (a link and a code), confirm an address change (to the current address),
+confirm the new address, "your address was changed" (to the old one), confirm a deletion, the club
+is back (after the operator's Restore), an invite to a club (People and invites), Create account from an invite (a link and a code, or "you already have an account"), and with Discord or Google the notice of such a sign-in and the
+mail to a club registered with it. They are in English, plain text
 with an HTML version (multipart/alternative); the HTML loads nothing from elsewhere and links only
 to `PUBLIC_URL`.
 
 Mail leaves from a queue in memory: it is lost on a restart and never makes an answer wait. A
 failed mail is tried again after 1 and after 5 minutes, then dropped. Failures show on `/admin` as a
-kind and a reply code only. Without mail nobody can register, but the operator can still hand out a
-link from `/admin`.
+kind and a reply code only. Without mail nobody can register or sign in by mail, and Change address
+and Resend confirmation on `/admin` send nothing; Sign in with Discord or Google still works, without its
+notice.
 
 ## Limits
 
 All counters are in memory only (a restart clears them). Where a limit is reached, the neutral
-forms (register, lost link) answer as usual and send nothing; the others refuse. The caps on stored
+forms (register, sign in, an old link's Send a sign-in mail) answer as usual and send nothing; the others refuse. The caps on stored
 data (plans, the inbox, plan codes) are constants too.
 
 | What | Limit |
 | --- | --- |
-| register and lost link, per client address | 5 per hour, 20 per day (each) |
-| clubs started per client address | 3 per day; 3 clubs per e-mail address in all |
+| register, and sign-in requests (Sign in, an old link's Send a sign-in mail, Create account from an invite), per client address | 5 per hour, 20 per day (each) |
+| clubs started per client address | 3 per day, Register by mail, Register with Discord or Google and New club together; an address that has an account starts none by Register |
+| clubs a person started | at most 3 still active or pending (New club; a club joined by invite does not count) |
 | pending (unconfirmed) clubs | 20 in all |
-| active clubs | `MAX_CIRCLES` (50); registration and a first click on a link refuse beyond it |
-| mails per e-mail address | 3 per hour, 10 per day |
-| mails for new clubs | 50 per day in all, apart from the rest |
-| all other mail | `MAIL_MAX_PER_DAY` (200) |
+| active clubs | `MAX_CIRCLES` (50); registration, a registration link's first use and Register with Discord or Google refuse beyond it |
+| pending sign-in requests | 3 per e-mail address (a fourth replaces the oldest), 200 in all (the oldest goes); 15 minutes each |
+| wrong sign-in codes | 5 per request, and 5 per asking page, counted the same whether or not the address has a club and not started anew by asking again (the 5th of either ends the page's request: "Ask for a new mail"); 20 per hour per client address, then no code is tried for that client |
+| devices | 10 per person (an 11th ends the one used longest ago); each 30 days after its last use |
+| Discord, Google | each way: 20 starts and 20 returns per hour per client address (each counted apart; then "Too many tries, wait a bit", 429); 200 flows in memory for both together, 10 minutes each |
+| mails per e-mail address | 3 per hour, 10 per day; the sign-in mails apart: 5 per hour, 20 per day; the notices of Discord and Google sign-ins apart from both: 5 per hour, 20 per day |
+| mails for new clubs and new accounts (Register, Create account from an invite) | 50 per day in all, apart from the rest |
+| all other mail | `MAIL_MAX_PER_DAY` (200); the sign-in mails and the Discord and Google notices each have a count of their own of the same size |
 | the operator's notices of removals | 50 per day, apart from the rest, no per-address limit |
 | team deletes per club | 20 per day (429 beyond) |
+| people | 20 members and 10 open invites per club; a person in at most 20 clubs; an invite works once, for 7 days |
+| invites mailed per club | 10 per day, counted when the mail is queued (429 beyond; an invite with a link counts nothing) |
 | Remove a rider per club | 20 per day (429 beyond; a repeat that finds nothing new is free) |
 | wrong logins on `/admin`, per client address | 10 per 15 minutes, then 429. Correct credentials always pass |
 | wrong rider codes, per public client address | 20 per hour, then 429 for checks that carry codes |
@@ -878,6 +1209,9 @@ DATA_DIR/
   dumps/paceline-pre-plan-types-<date>.db   the copy taken before schema 4 (0.5, one type per
                             plan) changed the data; kept and deleted the same way (while 0.5 or
                             later runs)
+  dumps/paceline-pre-accounts-<date>.db   the copy taken before schemas 5 and 6 (captain
+                            accounts) changed the data; kept and deleted the same way (while
+                            captain accounts runs)
   imported-<date>/          the 0.3 files after the one-time import (circles/, trash/, backups/,
                             tombstones.json, seen.json, server.json, every sigs.json, versions.json
                             and .bad file): never read, delete by hand within 7 days (see
@@ -948,6 +1282,27 @@ start of 0.5 gives every version, in `clubs` and in the trash, the type of its p
 version and rebuilds its label, in one transaction after a backup (Database dumps), writing only the
 rows that change; a club loaded from elsewhere (an import, a trash restore) gets the same on load.
 No `copyOf` is written any more (Restore went); an old copy is an ordinary version.
+
+**Accounts (schemas 5 and 6, captain accounts).** Schema 5 adds the table `people` (one JSON row
+per person, `people.mjs`); schema 6 converts every club, in `clubs` and in the trash, in one
+transaction after a backup (Database dumps; `migrate-accounts.mjs`):
+
+- one person per address (case ignored, the oldest club's spelling), named "Captain" (renamable),
+  created when its oldest club was, confirmed when one of its clubs is active or in the trash (a
+  pending club's person is not, as a new registration's);
+- each club gets `members` (that person, Club role), `invites: []` and `startedBy`, and loses
+  `email`, `discord`, `discordOff`, its address-change tokens and its delete confirmations (they
+  name nobody who asked, so they could never work; Delete club mails a new one); its club links
+  stay;
+- a club's Discord link goes to its person; one Discord account on clubs of two addresses goes to
+  the person of the newest link, and the other club's activity says "Discord link moved to
+  Captain's account" (and one whose person kept the Discord link of another of its clubs "Discord
+  link replaced: the account keeps the Discord link of another of its clubs");
+- a club's devices move to its person with the club's id as `cid` (at most the 10 last used per
+  person); a trashed club's devices are dropped.
+
+The first start of the 0.3 file layout (an import) converts the imported clubs the same way, in the
+import's transaction.
 
 ## Plan check
 
@@ -1390,6 +1745,26 @@ of one word only, such as `pre-races`): after the restore, move
 `dumps/paceline-pre-plan-types-<date>.db` out of `dumps/` and delete it within 7 days of its date.
 Everything stored since the upgrade is lost. `server/DEPLOY-SWARM.md` has the steps for the swarm.
 
+**The backup before schema 6.** The first start with captain accounts on a database of 0.5 (schema 4)
+adds the people table (schema 5) and converts every club to accounts (schema 6, Data layout,
+"Accounts"), in one transaction. Before it changes anything it writes
+`dumps/paceline-pre-accounts-<date>.db` (`<date>` in UTC), a full copy made like a nightly dump, and
+logs
+`paceline-server: paceline.db: backup before schema 6: dumps/paceline-pre-accounts-<date>.db (<n> bytes)`
+(schema 5 changes no data, so the line names the first step that does), then, only when a club was
+converted,
+`paceline-server: paceline.db: schema 6 (accounts): <n> people for <m> clubs and <k> trashed clubs`.
+A database still at schema 2 or 3 takes every step in the same start behind its first backup
+(`pre-races` or `pre-plan-types`) alone; there is then no `pre-accounts` file. If the backup cannot be
+written the server does not start and the database is unchanged (still schema 4): fix `dumps/` and
+start again. A new, empty database needs no backup. The file is not one of the 7 nightly dumps: it goes
+with the first nightly dump written from 00:00 UTC seven days after its date on. To go back, restore it
+as a dump (below, steps 1 to 4) and start the older image, never this one again: it would convert the
+restored database once more. The 0.5 image refuses the converted database (`paceline.db has schema
+6; this server knows up to 4`); on the restored one it prunes the backup as this version does (it knows
+backup names of several words), 7 days after its date. Everything stored since the upgrade is lost,
+the accounts with it.
+
 **Deleted data does not linger in the file.** `paceline.db` is opened with SQLite's `secure_delete`
 on: a deleted or changed row's old bytes are overwritten with zeros, and the nightly checkpoint
 empties the `-wal`, which can hold older copies of changed pages until then. So what a purge, Remove
@@ -1618,14 +1993,14 @@ are before step 1 (`/admin` lists the trash of the last 7 days; clubs purged sin
 ## Configuration
 
 Environment variables; an empty value counts as unset. A wrong value stops the start with a message
-naming the variable. The start log prints the modes (mail, admin, registration), never a
+naming the variable. The start log prints the modes (mail, admin, registration, Discord, Google), never a
 password.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DATA_DIR` | `/data` | data folder |
 | `PORT` | 8080 | listening port |
-| `PUBLIC_URL` | `https://<PACELINE_HOST>` | base of mailed links, the host in the notice record, and the host (`plhost`) of "Plan on ZwiftGopher"; unset: no such link |
+| `PUBLIC_URL` | `https://<PACELINE_HOST>` | base of mailed links and of the Discord and Google redirects `<PUBLIC_URL>/discord/back`, `<PUBLIC_URL>/google/back`, the host in the notice record, and the host (`plhost`) of "Plan on ZwiftGopher"; unset: no such link, and Discord and Google are off |
 | `PACELINE_HOST` | – | host name; only the default for `PUBLIC_URL` (the Traefik router uses it too) |
 | `SMTP_HOST` | – | the mail server. Mail is on only with `SMTP_HOST`, `MAIL_FROM` and `PUBLIC_URL` all set; otherwise no mail, no registration |
 | `SMTP_PORT` | 587; 465 with `tls` | |
@@ -1641,7 +2016,9 @@ password.
 | `ADMIN_USER`, `ADMIN_PASS` | the `UPLOAD_USER` / `UPLOAD_PASS` pair | operator login, set together; a password starting with `change-me` stops the start. Make the password long and random: the login throttle lets correct credentials through, so it cannot stop guessing |
 | `TRUSTED_PROXY_HOPS` | 1 | proxies in front of the server: the client address is the `X-Forwarded-For` entry this far from the end. If real client addresses do not arrive, per-address limits act globally (see Limits); the wrong-code limit never counts private addresses, so behind a proxy that hides the client it is off |
 | `CODE_SECRET` | – | key of the rider-code hashes, at least 32 characters (`openssl rand -base64 48`); unset: private clubs are off. Keep it out of `DATA_DIR` and backups. Changing it ends every club's code. Never logged |
-| `MAX_CIRCLES` | 50 | most active clubs; registration and the first click on a club link refuse beyond it |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | – | Sign in with Discord (Discord and Google, under Pages): the Discord application's client id and secret, set together (one alone stops the start); its redirect is `<PUBLIC_URL>/discord/back`. Unset: Discord is off. Never logged |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | – | Sign in with Google (Discord and Google, under Pages): the Google OAuth client's id and secret (DEPLOY-SWARM.md has the Google Cloud setup), set together (one alone stops the start); its redirect is `<PUBLIC_URL>/google/back`. Unset: Google is off. Never logged |
+| `MAX_CIRCLES` | 50 | most active clubs; registration and the first use of a registration link refuse beyond it |
 | `LOG_MAX_FILE_MB` | 20 | largest recording upload |
 | `LOG_MAX_TOTAL_MB` | 2000 | all recordings together |
 | `LOG_MAX_CIRCLE_MB` | 300 | recordings per club |
@@ -1690,8 +2067,9 @@ The service port is 8080. Only expose it over HTTPS (Traefik terminates TLS). Ch
 config with `docker compose config`.
 
 **Access logs.** Traefik's logs can contain links. Keep the access log off for this router, or drop
-its request path and query fields (Zwift IDs sit in both, and club links and confirmation tokens
-sit in the paths `/m/<token>` and `/t/<token>`) and keep request headers out of it: private club
+its request path and query fields (Zwift IDs sit in both; club links, sign-in links and
+confirmation tokens sit in the paths `/m/<token>`, `/s/<token>` and `/t/<token>`, invite links in `/i/<token>`, and the code
+and state of Discord and Google in the query of `/discord/back` and `/google/back`) and keep request headers out of it: private club
 codes travel in the `X-Paceline-Codes` header and the club cookie in `Cookie`. The server itself
 never logs tokens, addresses or codes.
 
@@ -1754,8 +2132,11 @@ the mod's tests, which include `tests/planserver.test.mjs`.
 The captain pages run on one script (`/static/app.js`, `server/client.mjs`); the team page's rows,
 Make live and Store also work without it. `server/tests/smoke-captain.mjs` checks the pages and the script in headless Chrome over
 CDP (Node 22's `WebSocket`, no puppeteer); it also checks that the public pages load without a
-script, fit 390 px and have 44 px targets, that `/` with the club cookie opens `/manage`, and with
-two clubs in the cookie that the captain footer switches between them. Check group 11 covers the
+script, fit 390 px and have 44 px targets, that `/` signed in opens `/manage`, and with the captain
+in two clubs that the footer switches between them and Log out signs out. Check group 13 signs Chrome
+in by mail, once by the mail's link and once by its code (each read from the mail the server sent):
+the pages on the way fit 390 and 1280 px with 44 px targets, each lands on the club hub; then End in
+Club settings removes the second device's row, and that device's cookie opens nothing any more. Check group 11 covers the
 races: a team page with two races (the later race without a fold), the race's ⋯ and a plan's ⋯ at 390 px,
 Esc and a click outside, the guarded reload held while a ⋯ is open, "Save date and time…" asking in
 its place and moving the race (with the script, and without it through the server's question page),

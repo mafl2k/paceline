@@ -1,9 +1,12 @@
 // Check 5, gaps in the line: real gaps from the riders' positions, the warnings as shown (det.gap)
 // and as the current engine gives them (replay), judged against what followed; closing gaps, a
-// drop counter per rider and the critical drops in the last 500 m (muted by design).
+// drop counter per rider and the critical drops in the last 500 m (muted in the old core replayed here, its
+// finish mode; the mod's score finish since 27 Nov 2026 still warns critical gaps there until the sprint).
 import * as G from '../../../pages/src/engine/gaps.mjs';
 import {FINISH_M} from '../../../pages/src/engine/rotation.mjs';
 import {median, num} from '../util.mjs';
+import {rowSensors} from '../replay.mjs';
+import {initialSensors, stampPull} from '../../../pages/src/engine/sensors.mjs';
 
 export const REAL_MIN_MS = 5000;       // smoothed gap at or above the warning threshold this long: a real gap
 export const REAL_MERGE_MS = 10000;    // real gaps of one rider closer than this are one
@@ -94,7 +97,14 @@ export function episodes(S) {
 }
 
 
-// The replay's warnings per rider: [{id, on, off, full, g, m, hill, critical}] (early stage on → off).
+// A rider's warning as the windows would show it (gapView's filter): none while the gap state is quiet (the
+// sprint), only critical gaps while onlyCritical (the last 2 km). Both come from the engine's endGaps (turns.mjs);
+// an engine without them leaves both false, and every early row counts as before. The rows themselves (open,
+// early) stay as without the options, so the real gaps (seriesOf, episodes) are measured on them unchanged.
+const shownRow = (gaps, r) => !!r?.early && !gaps.quiet && (!gaps.onlyCritical || !!r.critical);
+
+
+// The replay's warnings per rider: [{id, on, off, full, g, m, hill, critical}] (early stage on → off), as shown.
 function replayWarnings(frames) {
     const open = {};
     const out = [];
@@ -103,8 +113,12 @@ function replayWarnings(frames) {
             continue;
         }
         const rs = fr.gaps.riders || {};
+        const shown = id => shownRow(fr.gaps, rs[id]);
         for (const [id, r] of Object.entries(rs)) {
-            if (r.early && !open[id]) {
+            if (!shown(id)) {
+                continue;
+            }
+            if (!open[id]) {
                 open[id] = {id, on: fr.ts, full: r.open ? fr.ts : null, g: r.g, m: r.m, hill: fr.hill, critical: r.critical};
             }
             if (r.open && open[id] && !open[id].full) {
@@ -112,7 +126,7 @@ function replayWarnings(frames) {
             }
         }
         for (const [id, w] of Object.entries(open)) {
-            if (w && !rs[id]?.early) {
+            if (w && !shown(id)) {
                 w.off = fr.ts;
                 out.push(w);
                 open[id] = null;
@@ -257,7 +271,8 @@ function closing(S, frames, ok, until) {
 }
 
 
-// The last FINISH_M before the line: the gap engine run as if it were not muted there. The drop
+// The last FINISH_M before the line: the gap engine run as if it were not muted there (the old core replayed here
+// mutes it; the mod since 27 Nov 2026 shows critical gaps there, so a recorded one is in `shown` too). The drop
 // counter ("before") counts the full warnings the report keeps before the zone (kept: the replay
 // warnings after the gap rules, the same list as the drop counter table), plus those earlier in
 // the zone itself.
@@ -269,6 +284,7 @@ function finishZone(ride, frames, L, {kept}) {
     const zone = i => Number.isFinite(meRows[i]?.eventDistance) && meRows[i].eventDistance >= finish.endM - FINISH_M &&
         meRows[i].eventDistance < finish.endM;
     let st = G.initialGaps();
+    let sensors = initialSensors();    // its own, from the frames' rows, as gapStep kept its own histories before
     const keptFulls = (id, ts) => kept.filter(w => w.id === id && w.full != null && w.full < ts).length;
     const fulls = {};       // full warnings per rider in the zone so far
     let wasOpen = {};
@@ -280,8 +296,12 @@ function finishZone(ride, frames, L, {kept}) {
             continue;
         }
         const z = zone(i);
+        // The frame's rows, then its engine step's puller (no engine steps here: stamped at once).
+        sensors = stampPull(rowSensors(sensors, {now: fr.ts, rows: fr.rows, positions: fr.positions,
+                                                 selfId: ride.selfId == null ? null : String(ride.selfId)}),
+                            fr.rot?.front?.puller ?? null, fr.ts);
         st = G.gapStep(st, {now: fr.ts, selfId: ride.selfId, positions: fr.positions, active: fr.active || (z && fr.live),
-                            hill: fr.hill, needed: fr.needed, riders: fr.rows});
+                            hill: fr.hill, needed: fr.needed, sensors});
         const before = {...fulls};
         for (const [id, r] of Object.entries(st.riders)) {
             if (r.open && !wasOpen[id] && z) {
@@ -384,6 +404,6 @@ export function gapsCheck(ride, frames, {from, to}) {
     out.verdict = `${eps.length} echte Lücken; Replay: ${R.detected}/${eps.length} gewarnt, ${R.afterRaw8.medianS ?? '–'} s nach 8 m roh, ` +
         `${R.n} Warnungen (${R.important} wichtig, ${R.unimportant} unwichtig)` +
         (W ? `; angezeigt: ${W.detected}/${eps.length}, ${W.afterRaw8.medianS ?? '–'} s nach 8 m, ${W.n} Warnungen` : '; angezeigt: nicht aufgezeichnet') +
-        (crit.length ? `; letzte 500 m: ${crit.map(x => x.who).join(', ')} kritisch abgerissen (stumm)` : '');
+        (crit.length ? `; letzte 500 m: ${crit.map(x => x.who).join(', ')} kritisch abgerissen (im alten Kern stumm)` : '');
     return out;
 }

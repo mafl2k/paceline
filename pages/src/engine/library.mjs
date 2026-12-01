@@ -5,9 +5,14 @@
 // replaced (spec §7.5); a server entry also keeps label, circleId, circleName, slug, eventKey,
 // etag, startAt and role. An entry without `source` (0.2, with or without `team`) is an ended
 // file plan: never active with the plan server on, still usable with it off (fileEnded).
+// A server entry ends at its event's gate close (planserver.mjs endsAtEventOver), and at the latest
+// 12 h after its event's start (serverEnded), with the plan server on or off: a window never starts
+// a later race with an old server plan.
 export const MAX_PLANS = 10;
 // A file plan never outlives its load by more than this (it also ends at the first gate close).
 export const FILE_MAX_MS = 18 * 3600000;
+// A server plan never outlives its event's start by more than this (it also ends at its gate close).
+export const SERVER_MAX_MS = 12 * 3600000;
 const SERVER_FIELDS = ['label', 'circleId', 'circleName', 'slug', 'eventKey', 'etag', 'startAt', 'role'];
 
 
@@ -102,12 +107,39 @@ export function fileActive(lib, {now, serverOn}) {
 }
 
 
+// The start (ms) of a server entry's event: from its eventKey (inEventOf's `<eventId>:<start>`),
+// else its startAt, else when it was loaded.
+export function eventStartOf(entry) {
+    const m = typeof entry?.eventKey === 'string' ? /^\d+:(\d+)$/.exec(entry.eventKey) : null;
+    if (m) {
+        return Number(m[1]);
+    }
+    const at = typeof entry?.startAt === 'string' ? Date.parse(entry.startAt) : NaN;
+    return Number.isFinite(at) ? at : entry?.loadedAt;
+}
+
+
+// A server plan is over 12 h after its event's start, with the plan server on or off. The event
+// start is Zwift server time, the rider's clock (now, loadedAt) is local: a PC clock 12 h or more
+// ahead would end every plan on arrival. So count from the later of the event start and the local
+// time the plan was taken (loadedAt, when it is known).
+export function serverEnded(entry, {now}) {
+    if (entry?.source !== 'server') {
+        return false;
+    }
+    const start = eventStartOf(entry);
+    const from = Number.isFinite(entry.loadedAt) ? Math.max(start, entry.loadedAt) : start;
+    return now - from >= SERVER_MAX_MS;
+}
+
+
 // The entry the windows ride: the active one, unless it is a file plan that has ended (a 0.2
-// plan, e.g. the server's "Update Paceline" notice, is one with the plan server on). The library
-// keeps it active until the next server check drops it; until then the windows have no plan.
+// plan, e.g. the server's "Update Paceline" notice, is one with the plan server on) or a server
+// plan that has ended. The library keeps it active until the next server check or expiry check
+// drops it; until then the windows have no plan.
 export function planEntry(lib, {now, serverOn}) {
     const e = activeEntry(lib);
-    return e && !fileEnded(e, {now, serverOn}) ? e : null;
+    return e && !fileEnded(e, {now, serverOn}) && !serverEnded(e, {now}) ? e : null;
 }
 
 

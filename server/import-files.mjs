@@ -8,6 +8,7 @@ import {CID_RE, SIG_RE, ZWIFT_RE, isSlug, nameKey} from './ids.mjs';
 import {localDate} from './time.mjs';
 import {normalizeLoaded, damage, cleanSeen, REGISTRATION} from './store.mjs';
 import {LOG_NAME_RE, ARCHIVE_MAX, archiveRow, recordingRow} from './logs.mjs';
+import {accountsStep} from './migrate-accounts.mjs';
 
 const iso = ms => new Date(ms).toISOString();
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -343,8 +344,9 @@ function readLayout(dataDir, {now, tz, warn}) {
 // The one-time import of the 0.3 file layout (spec "Import of the 0.3 file layout"), right after
 // openDb at start. null when there is no circles/. Otherwise everything is read and checked first
 // (a file that holds data it cannot read stops the start, naming it, with nothing written or
-// moved), then written in one transaction, then the old files move to imported-<date>/ (circles/
-// last). A failed move stops the start too; with circles/ still there, every later start then stops
+// moved), then written in one transaction (which ends with the accounts conversion of the imported
+// clubs, migrate-accounts.mjs, logging to `log` and `warn`), then the old files move to
+// imported-<date>/ (circles/ last). A failed move stops the start too; with circles/ still there, every later start then stops
 // until the move is finished by hand. `now` is epoch ms, `tz` the zone of the folder's date.
 export function importFiles(db, dataDir, {now, tz, log = console.log, warn = console.warn}) {
     if (!taken(path.join(dataDir, 'circles'))) {
@@ -411,6 +413,9 @@ export function importFiles(db, dataDir, {now, tz, log = console.log, warn = con
         }
         q.meta.run('imported_at', new Date(now).toISOString());
         q.meta.run('imported_to', folder);
+        // the imported clubs are in the shape before captain accounts: their addresses become
+        // people, as schema 6 does for stored rows (migrate-accounts.mjs)
+        accountsStep(sql, {now, log, warn});
     });
 
     const logsDir = path.join(dataDir, 'logs');

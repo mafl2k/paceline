@@ -14,6 +14,8 @@ import {recoveryPlanS, stintEaseOff} from '../tools/ride-report/checks/countdown
 import {chaosPhases, liveChaosAt, replayChaosAt, pausedAt} from '../tools/ride-report/checks/puller.mjs';
 import {simulateView, judgeView, viewsCheck, MODELS} from '../tools/ride-report/checks/views.mjs';
 import {trafficCheck} from '../tools/ride-report/checks/traffic.mjs';
+import {gapsCheck} from '../tools/ride-report/checks/gaps.mjs';
+import {readPlan as readPlanFile} from '../tools/ride-report/load.mjs';
 import {makeRide} from '../tools/ride-report/ride.mjs';
 import {replay} from '../tools/ride-report/replay.mjs';
 import {run, parseArgs, readRecording} from '../tools/ride-report/report.mjs';
@@ -400,6 +402,27 @@ test('5 gaps: the real gap, the one in full draft, warnings shown and replayed',
                       G.withoutDraftFilter.falseAlarms], [2, 2, 2, 0]);
     assert.ok(Array.isArray(G.finishZone));
     assert.equal(G.caveat, null);
+});
+
+
+test('5 gaps: the replay counts the warnings the windows would show: none while the gaps are quiet (sprint), only critical ones under onlyCritical', () => {
+    // The replay's gap state as an engine with endGaps leaves it (turns.mjs st.endGaps through gapStep's quiet and
+    // onlyCritical): the rows stay as they are, gapView shows nothing while quiet and only critical gaps while onlyCritical.
+    const ride = makeRide(parseRecording(M.makeRecording()), {extraPlans: [{sig: 'P2TEST', ...readPlanFile(P2[0].text)}]});
+    const {frames} = replay(ride);
+    const w = {from: S(0), to: ride.finish.at ?? ride.ticks.at(-1).ts};
+    const as = more => gapsCheck(ride, frames.map(fr => (fr.skipped ? fr : {...fr, gaps: {...fr.gaps, ...more}})), w);
+    const base = gapsCheck(ride, frames, w);
+    assert.deepEqual([base.real.n, base.replay.n, base.replay.detected], [1, 1, 1]);
+    assert.ok(frames.every(fr => fr.skipped || (!fr.gaps.quiet && !fr.gaps.onlyCritical)), 'the old core has no endGaps: as before');
+    const quiet = as({quiet: true});
+    assert.deepEqual([quiet.real.n, quiet.replay.n, quiet.replay.detected, quiet.replay.missed], [1, 0, 0, 1]);
+    assert.deepEqual(quiet.perRider, [{who: '#4', real: 1, replayEarly: 0, replayFull: 0, shown: 1}]);
+    // onlyCritical: the gap counts when it is critical, not when it has riders to spare.
+    const withCritical = critical => gapsCheck(ride, frames.map(fr => (fr.skipped ? fr : {...fr, gaps: {...fr.gaps, onlyCritical: true,
+        riders: Object.fromEntries(Object.entries(fr.gaps.riders || {}).map(([id, r]) => [id, {...r, critical}]))}})), w);
+    assert.deepEqual([withCritical(true).replay.n, withCritical(true).real.n], [1, 1]);
+    assert.deepEqual([withCritical(false).replay.n, withCritical(false).real.n], [0, 1]);
 });
 
 

@@ -106,8 +106,9 @@ export function barTarget(rider, weight, unit) {
 // the bar zone of meanW). band: {lo, hi, w} in watts, the band of my last 10 s and my de-spiked power
 // now (its shadow), or null.
 // kind 'none': nothing to show (no view). 'rest': timeS = seconds to my pull; `next` in the last
-// WARN_S of it, when the window shows a steady amber NEXT instead of the seconds (the countdown is
-// only good to about 10 s, the handover is called by voice; user, 12 Nov 2026). 'pull': watts =
+// WARN_S of it, when the Action window shows a steady amber READY instead of the seconds (the
+// countdown is only good to about 10 s, the handover is called by voice; user, 12 Nov 2026); the Rest
+// window keeps the seconds (restLine, user 27 Nov 2026). 'pull': watts =
 // my target (the plan's watts, from pull_power or the text export; null without both), timeS =
 // seconds left (or over, when `over`),
 // marker = barMarker of meanW (null without target or power) against barW (barTarget: pull_wkg × my
@@ -155,21 +156,60 @@ export function actionModel(view, meanW, zone, {barW = null, chaos = false, band
 }
 
 
+// Me outside the reference group (road groups spec 2026-11-27, Goal 5: dropped, or ahead in a small breakaway): the
+// windows show only my gap to it, no countdown, no pull. me: turns.mjs st.groups.me ({m, s}, m always positive, s
+// null without a time); ahead: st.groups.ahead (I am ahead of it). A gap that is not known (null: outside with my own
+// place missing) or not a sane number gives the alarm without a number (m null), never a
+// stale or negative one.
+export function groupGapModel(me, {ahead = false} = {}) {
+    const ok = v => Number.isFinite(v) && v >= 0;
+    const m = me && ok(me.m) ? me.m : null;
+    return {kind: 'groupGap', m, s: m !== null && ok(me.s) ? me.s : null, ahead: !!ahead};
+}
+
+
+// The alarm's text: "GAP +1177 m · 2:21" behind, "GAP −100 m · 0:12" ahead, the metres only without a time,
+// "GAP –" without a gap.
+export function groupGapText(g) {
+    if (g?.m === null || g?.m === undefined) {
+        return fmt('groupGapNone', {dash: S.noRotation});
+    }
+    const key = (g.ahead ? 'groupGapAhead' : 'groupGap') + (g.s === null || g.s === undefined ? 'M' : '');
+    return fmt(key, {m: g.m, t: clock(g.s)});
+}
+
+
 // The gap while the Action window shows the recovery fields (spec 2026-11-20 chaos counter section 4:
 // gap warnings stay on; coordinator ruling 20 Nov 2026: an Action-only rider must not lose them). g:
 // gapView's warning. The band follows the rest line's urgency rule (review ruling, 20 Nov 2026):
 // only my own gap (also in its early stage) and a critical full gap of someone else; a spare gap of
 // someone else, which the rest line keeps dim, shows no band. In the bar's place with the pull's band
-// colours (critical red, closing green, else amber). text: the strings key, the rest line's words
-// where the pull's would point the wrong way: "▲ GAP" for my own gap, "Gap ahead" when I am cut off
-// behind someone else's; else the pull's band text by kind. null: nothing to show.
+// colours (critical red, closing green, else amber). My own early gap is a weak grey hint (user,
+// 27 Nov 2026: you need not react to it), as on the rest line: early: true, and then never critical
+// or closing, so the band is grey, not red, green or amber. text: the strings key, the rest line's
+// words where the pull's would point the wrong way: "▲ GAP" for my own gap, "Gap ahead" when I am
+// cut off behind someone else's; else the pull's band text by kind. null: nothing to show.
 export function restGapBand(g) {
     if (!g || !(g.mine || (g.critical && g.level === 'full'))) {
         return null;
     }
     const text = g.mine ? 'gapMe' : g.behind ? 'gapInfoAhead' :
         g.kind === 'group' ? 'gapGroup' : g.kind === 'one' ? 'gapOne' : 'gapSplit';
-    return {text, critical: !!g.critical, closing: !!g.closing};
+    const early = g.level === 'early';
+    return {text, critical: !early && !!g.critical, closing: !early && !!g.closing, early};
+}
+
+
+// The colour flags the gap band is painted with (review, 27 Nov 2026: the renderer used to recompute
+// them from g, so what restGapBand decided was never what showed). band: what restGapBand gave (the
+// recovery fields in chaos); null for the pull, where the band is only ever a full gap: critical and
+// closing come from g.
+export function gapBandFlags(g, band = null) {
+    if (band) {
+        return {early: !!band.early, critical: !!band.critical, closing: !!band.closing};
+    }
+    const early = g.level === 'early';
+    return {early, critical: !early && !!g.critical, closing: !early && !!g.closing};
 }
 
 
@@ -244,9 +284,10 @@ export function pullOnlyModel(m, {watts = null} = {}) {
 
 // What the windows showed in one step, for the recorder, so a ride can be checked against the
 // plan by what riders saw. Compact, with rider ids (names are in the session's plan).
-//   act    action window: {k: 'rest'|'next', t, place, s?, o?, c?} ('next': READY shown; s: 1 and o: the
+//   act    action window: {k: 'rest'|'next', t, place, s?, o?, c?} ('next': the last WARN_S, READY in the Action window; s: 1 and o: the
 //          puller's overrun while the clock stands; c: {k, d} a correction shown under the clock,
 //          clock.mjs: its kind and seconds) | {k: 'pull', t, over, w, pos}
+//          | {k: 'groupGap', m, s, ahead} (outside the reference group: the alarm with my gap to it, groupGapModel)
 //          | {k: dash} with dash from dashKind ('none' = dim dash, 'unknown' = amber ?, 'climb', 'descent',
 //          'chaos' = dim ≠ while I rest and the order does not hold, 20 Nov 2026)
 //   meanW  the bar marker's power (my 10 s average, from 5 s into my pull), rounded; null without a
@@ -268,6 +309,8 @@ export function shownModel({m, dash, meanW = null, wheel = null, next = null}) {
     } else if (m.kind === 'pull') {
         act = {k: 'pull', t: m.timeS, over: !!m.over, w: m.watts ?? null,
                pos: m.marker ? Math.round(m.marker.pos * 100) / 100 : null};
+    } else if (m.kind === 'groupGap') {
+        act = {k: 'groupGap', m: m.m, s: m.s, ahead: !!m.ahead};    // outside the reference group: the alarm
     } else {
         act = {k: dash};
     }
@@ -419,6 +462,20 @@ export function clockField(m) {
 }
 
 
+// The countdown line of a rest model (the Rest window's, and the Action window's while it has the
+// countdown): {num, unit, ready}. The clock runs on through the last seconds before my pull, so the
+// rider still sees where the puller stands when he calls "10 seconds" (user, 27 Nov 2026); READY
+// after "1s", in place of "0s" (the puller overruns, the start rider in the pen). "26s": num "26",
+// unit "s".
+export function restLine(m) {
+    const ready = Number.isFinite(m.timeS) ? m.timeS < 1 : !!m.next;
+    const text = ready ? S.ready : restClock(m.timeS);
+    const secs = !ready && text.endsWith(S.secUnit);
+    return {num: (m.standing ? '\u2265' : '') + (secs ? text.slice(0, -S.secUnit.length) : text),
+            unit: secs ? S.secUnit : '', ready};
+}
+
+
 // Whether the Rest window shows its countdown (or READY), for its sign of life (presence.mjs
 // restClockShown; audit fixes, 20 Nov 2026, W2): not while it vanishes, nor for a dash or blank.
 export function restClockOf({vanish, model}) {
@@ -427,26 +484,27 @@ export function restClockOf({vanish, model}) {
 
 
 // What the Rest window shows, for its sign of life (presence.mjs restShows; final review, 21 Nov
-// 2026, I-1): 'clock' (its countdown or READY), 'pull' (vanished for my pull), 'ready' (vanished in
-// READY while an Action window is open), 'dash' (model 'none': climb, descent, chaos, the quiet
-// start), null otherwise.
+// 2026, I-1): 'clock' (its countdown or READY), 'pull' (vanished for my pull), 'gap' (vanished while I am outside
+// the reference group, groupGapModel), 'dash' (model 'none': climb, descent, chaos, the quiet start), null otherwise. ('ready', vanished in READY, is gone since
+// the Rest window shows READY until my pull, user 27 Nov 2026.)
 export function restShowsOf({vanish, model}) {
     const k = model?.kind;
     if (vanish) {
-        return k === 'pull' ? 'pull' : k === 'rest' ? 'ready' : null;
+        return k === 'pull' ? 'pull' : k === 'groupGap' ? 'gap' : null;
     }
     return k === 'rest' ? 'clock' : k === 'none' ? 'dash' : null;
 }
 
 
 // The same for the Action window's own model: 'pull', 'ready' (the last WARN_S, or the clock at 0),
-// 'clock', 'dash' or null.
+// 'clock', 'dash', 'gap' (the alarm outside the reference group: on the rejoin the countdown goes back to a Rest
+// window still vanished for it, as at the end of my pull; Task 4 review, 27 Nov 2026) or null.
 export function actionPhase(model) {
     const k = model?.kind;
     if (k === 'rest') {
         return model.next || model.timeS === 0 ? 'ready' : 'clock';
     }
-    return k === 'pull' ? 'pull' : k === 'none' ? 'dash' : null;
+    return k === 'pull' ? 'pull' : k === 'none' ? 'dash' : k === 'groupGap' ? 'gap' : null;
 }
 
 
@@ -458,7 +516,7 @@ export function phaseStep(prev, {phase, now}) {
 
 
 // The hand-back of the countdown (final review, 21 Nov 2026, I-1; probes t1, t2): at the end of my
-// pull, of a dash and of READY both windows change in the same moment, but the Action window often
+// pull and of a dash both windows change in the same moment, but the Action window often
 // renders first and read the Rest window's last sign of life (vanished, or the dash: no countdown),
 // so it showed the countdown for 129-181 ms (at every pull end, and the first countdown), with
 // "Fields while resting" on the countdown and then the fields. A Rest window that shows what the
@@ -486,18 +544,16 @@ export function restTakes({restOpen, restShown, handBack = false, model}) {
 
 
 // Whether a window vanishes completely, background included. Outside a TTT event (the quiet state,
-// paceline.mjs muted()) all three do (user, 22 Nov 2026). Otherwise only the Rest window: during my
-// pull, and from READY on (the last WARN_S before my pull, and the start rider in the pen) while an
-// Action window is open, which takes over (user, 13 Nov 2026); without one it shows READY itself.
-export function vanishes({mode, quiet, model = null, actionOpen = false}) {
+// paceline.mjs muted()) all three do (user, 22 Nov 2026). Otherwise only the Rest window, during my
+// pull: it shows READY itself until my pull begins, with or without an Action window (user, 27 Nov
+// 2026; until then it vanished from READY on while an Action window was open).
+// The Rest window also goes while I am outside the reference group (kind 'groupGap', road groups spec 2026-11-27,
+// Goal 5: no countdown there; the Action window shows the alarm).
+export function vanishes({mode, quiet, model = null}) {
     if (quiet) {
         return true;
     }
-    if (mode !== 'rest' || !model) {
-        return false;
-    }
-    const ready = model.kind === 'rest' && (model.next || model.timeS === 0);
-    return model.kind === 'pull' || (ready && !!actionOpen);
+    return mode === 'rest' && (model?.kind === 'pull' || model?.kind === 'groupGap');
 }
 
 
@@ -505,6 +561,14 @@ export function vanishes({mode, quiet, model = null, actionOpen = false}) {
 // window has vanished (probe s7-demo: the badge stayed over the otherwise empty window).
 export function demoBadge({demo, vanish}) {
     return !!demo && !vanish;
+}
+
+
+// What the Info window's bottom line says (user, 26 Nov 2026): the Demo button's demo, else a
+// live recording, else a custom plan server ("Custom server: …"), else the server's notice,
+// else the recorder's READY text. Inputs are booleans; one line, so its slot never moves.
+export function bottomKind({demo, live, custom, notice}) {
+    return demo ? 'demo' : live ? 'rec' : custom ? 'custom' : notice ? 'notice' : 'ready';
 }
 
 

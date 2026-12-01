@@ -10,9 +10,9 @@ windows in pictures and has the install steps.
   [Load a plan from a file instead](#load-a-plan-from-a-file-instead), [Plan server](#plan-server)
 - [During the ride](#during-the-ride): [Paceline Action](#paceline-action),
   [Fields while resting](#fields-while-resting), [Paceline Rest](#paceline-rest),
-  [A gap in the line](#a-gap-in-the-line), [Wheel cue](#wheel-cue),
+  [A gap in the line](#a-gap-in-the-line), [Groups](#groups), [Wheel cue](#wheel-cue),
   [Rollers and real climbs](#rollers-and-real-climbs),
-  [When the order breaks](#when-the-order-breaks), [Paceline Info](#paceline-info),
+  [When the order breaks](#when-the-order-breaks), [The finish](#the-finish), [Paceline Info](#paceline-info),
   [How Paceline decides who pulls](#how-paceline-decides-who-pulls), [Demo](#demo),
   [Background and appearance](#background-and-appearance), [Recorder](#recorder)
 - [Your ride data](#your-ride-data):
@@ -101,6 +101,10 @@ Under **Get plans from the plan server** the settings window says what goes to t
   arrived. When the server has no plan for you in this race, the settings say "No plan for you in
   this race yet." The old server plan then goes away, unless the ride lock holds it (see "The ride
   lock").
+- A server plan ends when its race is over (for a TTT, 30 seconds after the finish), and at the
+  latest 12 hours after its start, so the windows never start the next race with an old plan. With
+  the plan server off only the 12-hour limit applies: the end at the finish needs the server check
+  running.
 - When the captain uploads a changed plan, Paceline switches to it within a minute, also during
   the race (the rider pulling keeps his clock).
 - If the server cannot be reached, Paceline keeps the plan it has. The settings window shows the
@@ -194,10 +198,11 @@ server your Zwift ID, the clubs you ticked, the codes of private clubs you added
 start time and id, your plan code and the Paceline version. A club you ticked sees when you last
 checked. Recordings go up only when you tick the upload box (see "Recordings upload").
 
-Releases use the plan server `https://ttt.mafl.net`. Betas (`0.3.x-beta.N`) use the beta plan server
-(`https://ttt-beta.mafl.net`), which has its own clubs and plans. The address is under **Advanced**,
-**Server**. Leave it as it is, unless your club uses another server. An address you type there is
-kept; otherwise each build uses its own server.
+Every Paceline build, release or beta, uses the plan server `https://ttt.mafl.net`. The beta plan
+server (`https://ttt-beta.mafl.net`, with its own clubs and plans) is used only when you type it
+under **Advanced**, **Server**; an address you type there is kept across updates. With another
+server than the usual one the Info window's bottom line says "Custom server: ttt-beta.mafl.net"
+(amber) until the recording starts, and the settings say it under the status line.
 
 What the server keeps, who sees it, for how long and where it is processed is on the privacy page of
 the server you use: its address plus `/privacy` (for example `https://ttt.example.org/privacy`).
@@ -236,16 +241,21 @@ or wider and they grow.
   pulls are called (`26s`), and above 100 seconds in minutes (`5:47`). It adds up the planned pulls
   of the riders before you, the rider at the front included, plus 10 seconds for each (5 seconds for
   a pull over 40 seconds). In our races a turn took 2 to 11 seconds longer than planned. Only the
-  rider directly before you counts with his planned pull alone. So near the end the clock reaches 0
-  a little early rather than late, and READY covers the rest until he swings off. At a normal change
+  rider directly before you counts with his planned pull alone, so near the end the clock reaches 0
+  a little early rather than late, and READY covers the rest until he swings off. Once a rider has
+  pulled two turns of about the same length in this race (within 20 seconds of each other), the clock
+  counts his last real turn instead of his plan (the rider before you too): from when he came to the
+  front to when the next rider did, the change included. A rider whose turns swing between short and long keeps his plan,
+  and a turn led on a climb does not count. At a normal change
   the clock runs down without a jump when the next rider takes over. The countdown is only good to
   about 10 seconds, as riders pull longer or shorter than planned. The handover itself is called out
   by voice.
-- When the rider at the front has pulled his plan plus that extra time, the countdown runs on for 3
-  more seconds, the time Paceline needs to see the change. Then it waits until the next rider is at
+- When the rider at the front has pulled his plan plus that extra time (or his own last turn), the
+  countdown runs on for 3 more seconds, the time Paceline needs to see the change. Then it waits until the next rider is at
   the front, so it does not run out while someone pulls longer. While it waits it says so. The
   number is dimmed with a `≥` in front, as in `≥27s`, which means your pull is at least that far
-  away. Under it, small, is how long the rider in front is over his plan (`+14`). When the change
+  away. Under it, small, is how long the rider in front is over his plan, or over his own last turn
+  when the clock counts that (`+14`). When the change
   comes, the clock runs on as usual.
 - When the race does not go as planned (a rider swings off early, drops out of the line or comes
   back), the clock corrects itself without jumping where it can. A difference of a few seconds it
@@ -254,7 +264,8 @@ or wider and they grow.
   pull comes sooner, `ELI back +1:10` dimmed when it comes later, or just the amount (`−25s`) when
   no rider explains it. A change to later waits 3 seconds first, so a short shuffle at the front
   never moves the clock. In the last 15 seconds the clock is always exact. If READY was on and the
-  pull moves away again, it says `READY off +36s`.
+  pull moves away again, it says `READY off +36s` (in the Rest window, which keeps its seconds, just
+  `+36s`).
 - Right of the clock is your place in the line right now, counted in plan order from the rider who
   is pulling (`#1`). `#2` means you are next.
 - **READY:** in the last 10 seconds before your pull the window shows your target, your power now
@@ -303,11 +314,16 @@ or wider and they grow.
 - An empty window means Paceline has nothing to show. No plan is loaded, Paceline does not know your
   rider yet (Zwift has not run in this Sauce session), you are not a rider in the plan (only in the
   planner's roster, or not listed), or it is finish mode. In finish mode the rotation is off for the
-  sprint, from 500 m before the finish line and past the line until you stand still or Sauce shows
-  another race.
-- An amber `?` means Paceline cannot tell. No teammate is near you (dropped, or their data has
-  stopped), there is no current Zwift data for your own rider (Zwift stopped, you only spectate, or
-  no data for 15 seconds), or nobody is being tracked at the front. Before the start the window
+  sprint, from the line (earlier only when the order breaks up in the last kilometre, see "The
+  finish") until you stand still or Sauce shows another race.
+- `GAP +1177 m · 2:21` in red, and nothing else, means you are not in the group the team's time is
+  taken on: no countdown, no fields, no pull until you are back (see "Groups").
+- An amber `?` means Paceline cannot tell. No teammate is near you (dropped in the last 30 seconds,
+  or their data has stopped), there is no current Zwift data for your own rider (Zwift stopped, you
+  only spectate, or no data for 15 seconds), or nobody is being tracked at the front. Once you have
+  been dropped for 30 seconds, you ride in a group of your own and get the `GAP` alarm above
+  instead. Not so when you are the rider the team's time is taken on: your group is then the one
+  that counts, so there is no alarm and the `?` stays. Before the start the window
   stays empty instead, because Paceline tracks nothing while you stand still in the start pen. After
   a stop during the ride the windows stay empty for 40 seconds after rolling on, because the order
   at the front is chaos then.
@@ -376,14 +392,17 @@ The Rest window shows the countdown only, never the fields.
 ### Paceline Rest
 
 - **Paceline Rest** is an optional third window with only the countdown to your pull and your place.
-  During your pull it disappears completely, background included. From `READY` on, the last 10
-  seconds before your pull, it also disappears while an Action window is open, which takes over
-  then. Without one it shows `READY` itself. The Paceline windows notice each other: each one leaves
-  a sign of life every 2 seconds, and one not heard for 6 seconds counts as closed. In place of the
+  Its countdown runs on through the last 10 seconds, in amber, so you still see where the puller
+  stands when he calls "10 seconds"; after `1s` it says `READY` until your pull begins. Then it
+  disappears completely, background included, until your pull is over, and also while you are not in
+  the group the team's time is taken on (see "Groups"). In place of the
   countdown the Rest window shows a dim `▲` or `▼` while the order on a real climb or descent is
-  broken, and nothing after the hill until one rider clearly leads, when the countdown is back (see
+  broken. Once the team rides its order again on the hill, the countdown is back there. When the
+  hill ends first, it shows nothing until one rider clearly leads, when the countdown is back (see
   "Rollers and real climbs").
-- While a Rest window shows the countdown, the Action window leaves it to it. While you rest the
+- While a Rest window shows the countdown, the Action window leaves it to it. The Paceline windows
+  notice each other: each one leaves a sign of life every 2 seconds, and one not heard for 6 seconds
+  counts as closed. While you rest the
   Action window stays empty, not even the dash, or shows the fields you picked (see "Fields while
   resting" above). It wakes up with READY in the last 10 seconds before your pull (target, power
   now, the bar), and when your pull starts the time takes over. So if the big countdown in the
@@ -398,23 +417,44 @@ The Rest window shows the countdown only, never the fields.
 ### A gap in the line
 
 Paceline watches the distance from each team rider to the rider ahead of him. When it is 10 m or
-more for 5 seconds (15 m on a real climb or descent), someone has lost the wheel. The warning ends
-when the gap has been under 6 m for 3 seconds. The distance is measured where the line breaks, from
-the rider ahead of the gap to the first one behind it. It is shown in metres and in seconds at your
-speed (`16 m · 1.3 s`). In the three recorded races of 12 Nov 2026 this caught every rider who
-dropped and stayed quiet otherwise (4 to 6 warnings a race).
+more for 5 seconds (15 m on a real climb or descent), someone has lost the wheel. If the rider
+behind has also lost the draft (it gives him 60 W or less), 2 seconds are enough: Paceline then
+warns about 1 second after the gap reaches 10 m, not 6 seconds. The warning ends when the gap has
+been under 6 m for 3 seconds. The distance is measured where the line breaks, from the rider ahead
+of the gap to the first one behind it. It is shown in metres and in seconds at your speed
+(`16 m · 1.3 s`). In the three recorded races of 12 Nov 2026 the 5-second rule alone caught every
+rider who dropped and stayed quiet otherwise (4 to 6 warnings a race).
 
-- Early stage: the draft starts to fade from about 6 m. In those races a rider got about 31 % of
-  his power from the draft up to 5 m, 22 % at 8 m, 14 % at 10 m, and none from 15 m. From 8 m for
-  5 seconds (12 m on a real climb or descent) your power bar gets an amber edge during your pull,
-  and the label under your power now says how far back it is (`▼ 9 m`). Ease off a little before
-  the draft is gone. While you rest, only your own early gap shows (`▲ GAP 9 m · 0.7 s`): close
-  up. A threshold of 6 m would have warned 20 to 70 times a race, as the line normally rides up to
-  5 m apart. From 8 m it is 4 to 16 times, 2 to 6 seconds before the full warning at the real
-  drops. The early stage also comes sooner when the gap grows past 8 m quickly (10 m for 2 seconds
-  is enough), or when the rider behind is clearly slower than the one ahead and easing off (from
-  7 m). In four recorded races that was typically 2 to 6 seconds sooner, with 0 to 4 more warnings
-  a race.
+- Early stage: the draft starts to fade from about 6 m. In those races a rider got about 31 % of his
+  power from the draft up to 5 m, 22 % at 8 m, 14 % at 10 m, and none from 15 m. From 8 m for 5
+  seconds (12 m on a real climb or descent) your power bar gets a grey edge during your pull, and
+  the label under your power now says how far back it is, also in grey (`▼ 9 m`). The early stage is
+  a weak hint that you need not react to; ease off a little before the draft is gone if you like.
+  While you rest, only your own early gap shows, dim and not coloured, like the standing clock's
+  `+12` (`▲ GAP 9 m · 0.7 s`): you may close up, you need not. It goes after a clock correction, a wheel change cue and
+  the standing clock, like the gap of someone else that is acceptable. If the Action window shows
+  the recovery fields in chaos, the band there is grey too. The early stage never turns amber, red
+  or green: those are for the full warning, so the change from grey to amber is what marks a real
+  drop. If a gap the team needs closed (a critical full gap of another rider, not closing) is open
+  at the same time, that one is shown instead of your grey hint. A threshold of 6 m would have
+  warned 20 to 70 times a race, as the line normally rides up to 5 m apart. From 8 m for 5 seconds
+  it was 4 to 16 times in those races, 2 to 6 seconds before the full warning of the 5-second rule
+  at the real drops. The early stage also comes sooner when the gap grows past 8 m quickly (10 m for
+  2 seconds is enough), or when the rider behind is clearly slower than the one ahead and easing off
+  (from 7 m). In four recorded races that was typically 2 to 6 seconds sooner, with 0 to 4 more
+  warnings a race. It also comes at once from 7 m (11 m on a real climb or descent) when the rider
+  behind is at least 1 km/h slower than the one ahead and has lost the draft (60 W or less over his
+  last few samples). In eight recorded races that was typically about 2 seconds before the gap
+  reached 10 m. This extra early stage does not come while the rider behind leaves room for the
+  puller who has just pulled off: someone who pulled in the last 40 seconds is less than 40 m ahead
+  of him and more than 0.5 km/h slower, drifting back into the gap the rider behind leaves for him.
+  It also does not come for the rider who has just pulled off (in the last 40 seconds) while the
+  rider right behind him, at most 10 m back, is at least 0.5 km/h faster and rolls past him: he is
+  falling back into the line, not losing it. There are four ways into the early stage:
+  the plain one (8 m for 5 seconds), the quick growth (10 m for 2 seconds), "clearly slower than the
+  one ahead and easing off" (the watch, from 7 m) and the draft way (slower with the draft gone,
+  from 7 m). That second exception holds for the last two, the watch and the draft way; the plain
+  one and the quick growth still show it. The full warning has no such exceptions.
 - During your pull a band takes the power bar's place: `▼ GROUP 16 m · 1.3 s` when the
   whole line behind you is gone, `▼ CORA 16 m · 1.3 s` for one rider, `▼ 3 RIDERS …` when the
   line breaks further back. Ease off until it is gone.
@@ -423,20 +463,57 @@ dropped and stayed quiet otherwise (4 to 6 warnings a race).
   if it gives one. So with fewer than 4 still together at the front, nobody behind the gap may be
   lost. The group behind the puller is always red. The band is amber when their drop is acceptable
   (a 5th, 6th or 7th rider with 4 still together at the front).
-- While you rest the line under the clock says it: `▲ GAP 16 m · 1.2 s` in amber when you
+- While you rest the line under the clock says the full warning: `▲ GAP 16 m · 1.2 s` in amber when you
   are the one who lost the wheel (close it), someone else's gap in amber when the team needs
   them (`Cora −16 m · 1.3 s`, `Gap ahead 16 m · 1.3 s`), dim when their drop is acceptable. Your own
   gap and a needed rider go before the standing clock's `+12` while they are amber.
 - Green, in the same place instead of amber or red, means the gap is still there but getting
-  smaller: the rider behind is closing it himself. In the early stage only the `▼ 9 m` label turns
-  green, and the bar keeps its normal look. Once the gap is 1 m wider than its smallest, it turns
-  amber or red again. A green gap is not urgent. While you rest, the standing clock and a wheel
-  change cue go before it. While your own gap is green, the full warning of a needed rider who is
-  not closing is shown instead, but not one of a rider whose drop is acceptable.
+  smaller: the rider behind is closing it himself. This is for the full warning only. Once a full
+  gap is 1 m wider than its smallest, it turns amber or red again. A green gap is not urgent. While
+  you rest, the standing clock and a wheel change cue go before it. While your own gap is green,
+  the full warning of a needed rider who is not closing is shown instead, but not one of a rider
+  whose drop is acceptable. The early stage never turns green: while it closes, the bar loses its
+  grey edge and keeps its normal look, and the `▼ 9 m` label stays dim.
 - A rider whose drop is acceptable and who falls 50 m or more behind is let go: the warning ends and comes back
   only after he has closed up. A needed rider stays in the warning. No warnings at the start
-  (the first 60 seconds), while standing still, or in finish mode (from 500 m before the finish
-  line, and past it until you stand still or Sauce shows another race).
+  (the first 60 seconds), while standing still, or in finish mode (see "The finish").
+- In the last 2 km only a gap the team cannot afford warns: one with fewer riders in front of it
+  than the team needs for its time (4, or the plan's minimum finishers). In the sprint no gap
+  warns. The sprint is finish mode, or the group riding at 1.5 times its plan watts or more for 3
+  seconds within the last 2 km; it lasts until you stand still or Sauce shows another race.
+
+### Groups
+
+Paceline sorts the team into groups by where the riders really are on the road. Riders within 30 m
+of the one ahead ride in one group. A gap of more than 30 m splits the group once it has lasted 30
+seconds; it closes at once when it is under 30 m again. A short gap is the gap warning's job (see "A
+gap in the line"), not a new group. Before the roll-off, in the first 60 seconds after the start
+(while Paceline detects nothing at the front, see the start under "Paceline Action") and while
+standing still the whole team is one group.
+
+- The group that counts is the one holding the rider the team's time is taken on: the 4th rider in
+  WTRL and ZRL, or the plan's minimum finishers if it gives one, counted from the front of the road
+  (riders already over the line first). The rotation, the countdown and your pull belong to this
+  group. When the front group breaks and its rear riders hold that rider, their group is the one
+  that counts, and its rotation starts over.
+- The Info window's rotation table shows the groups in road order, a thin line above every group
+  but the first. The group that counts turns as usual; every other group is dimmed, in plan order,
+  and its first row shows its gap to the group that counts: `+1177 m · 2:21` behind it, `−100 m ·
+  0:12` ahead of it. The time is Sauce's time gap between the two riders, or the metres at the
+  rider's speed when Sauce has none. Riders over the line say `finished`. A rider whose data stops
+  keeps his last place on the road; riders never seen stay last, dimmed, below a dashed line.
+- When you are not in the group that counts (dropped, or ahead of it in a small breakaway), the
+  windows show only your gap to it. Paceline Action shows nothing but `GAP +1177 m · 2:21` in red
+  (`GAP −100 m · 0:12`, not red, when you are ahead of it). The Rest window disappears. The Info
+  window's Front line shows the same gap, Next and Wheel a dim `–`. There is no countdown, no pull
+  of yours, no wheel cue and no gap warning then. On a real climb or descent a short split does not
+  throw you out: while you are no more than 50 m from the group that counts, you stay in it or out
+  of it as you were (back in it, you are in at once). More than 50 m away, the groups as they are
+  decide, on the climb too: once that gap has lasted 30 seconds you get the alarm.
+- Everything comes back at once when you are within 30 m of the group again. Your turn then comes
+  as for any rider who rejoins.
+- Once the team's time is set (that rider is over the line), the rotation is off, as in finish
+  mode (see "The finish").
 
 ### Wheel cue
 
@@ -457,20 +534,41 @@ comes:
 
 ### Rollers and real climbs
 
-A hill is a climb from 4 % and a descent from -3 %, until the road is back below 2 % or above -2 %.
-In a TTT event Paceline knows the hills before you get there. In the start pen it loads the route's
-elevation profile from Sauce and lists every climb and descent of the profile by race distance. It
-lists the lead-in once and then lap after lap up to the finish, so a climb on the second lap is
-known too. The places follow Zwift's own lead-in and lap length. A segment that runs over a climb (a
-KOM, for example) belongs to the climb, and the climb counts over the whole segment. A flat part of
-up to 1 km inside a climb, or between the top and the descent, does not end the climb. Your place on
-that list is your race distance.
+Paceline sees a hill from how the team rides it. Every second it looks at three signs:
+- The grade under your wheels: 3 % or more for a climb, -3 % or less for a descent.
+- The group's speed: at most 0.8 of its usual speed on the flat for a climb, at least 1.2 of it for
+  a descent.
+- The group's draft: at most 20 W for a climb, where everyone rides apart, at least 250 W for a
+  descent, where everyone tucks in.
 
-A roller (at most 400 m long and 15 m up or down, like all hills of the 12 Nov 2026 TTT) changes
-nothing: the rotation and the countdown go on as on the flat. On a real climb or descent the
-rotation goes on as well, as long as the team keeps its order. Once one of these happens, the
-order counts as broken and the windows show a triangle (`▲`, or `▼` for a descent) instead of the
-countdown:
+A climb counts once at least two of its three signs have agreed for about 12 seconds, a descent the
+same way. A second with only one sign keeps the hill going, so a short bump on a descent does not
+end it. The hill ends once none of its signs has shown for a while and the evidence has run down
+(up to 22 seconds without any sign). The group is the riders of your group behind the front
+rider. When nobody but you is behind the front rider, because you ride alone or only one teammate
+is left and he pulls, your own speed stands in for the group's, but your own draft does not count
+as the group's draft.
+
+The usual speed on the flat is learned during the race: the group's speed over the last 300
+seconds without a hill, once there are 60 of them. Until then grade and draft decide. It starts
+afresh when the team rolls off, so a warm-up before the race does not count.
+
+In a TTT event Paceline also sees the hills coming. In the start pen it loads the route's elevation
+profile from Sauce and lists every climb and descent of the profile by race distance. It lists the
+lead-in once and then lap after lap up to the finish, so a climb on the second lap is known too. The
+places follow Zwift's own lead-in and lap length. A segment that runs over a climb (a KOM, for
+example) belongs to the climb, and a flat part of up to 1 km inside a climb, or between the top and
+the descent, does not end it. Your place on that list is your race distance. With a climb of that
+list (not a roller) 200 m or less ahead, half the time is enough for a climb: two signs for about 6
+seconds. The same goes for a descent ahead. The profile only helps to see a hill coming; the team's
+riding decides. Without a route profile, because Sauce has none for the route or it could not be
+loaded yet, everything works the same, only without that head start.
+
+A hill is a roller until it has lasted 45 seconds or gone 15 m up or down from where it started. A
+roller changes nothing: the rotation and the countdown go on as on the flat. From then on it is a
+real climb or descent. On it the rotation goes on as well, as long as the team keeps its order.
+Once one of these happens, the order counts as broken and the windows show a triangle (`▲`, or
+`▼` for a descent) instead of the countdown:
 - A rider who is neither the puller nor the plan's next rider has been in front for 3 seconds. The
   last puller coming back to the front before the new one is clear does not count. That is a
   return, and it shows no triangle.
@@ -479,29 +577,31 @@ countdown:
 The puller's power does not count: on a climb teams ride level W/kg, so a puller well under his
 planned pull power is normal climbing.
 
-The triangle shows while the climb, and the descent after it, lasts. After the hill the windows go
-quiet, with a dim `–` in the Info window's table and no symbol in the Action and Rest windows.
-Meanwhile Paceline still follows who leads (anyone in front for 3 seconds), but counts no turns.
-As soon as one rider has clearly led (the clear puller below), the countdown comes back from him,
-before the order is confirmed: the Action and Rest windows show it as usual, the Info window shows
-his Front line and the table's first row dim until the order is confirmed (unless a rider who is neither
-the clear puller nor his plan's next leads for 3 seconds, see below). The order is back only
-once the climb, and the descent after it, is over and there is a clear puller. A clear puller is a
-rider in front for at least half his planned pull and at least 20 seconds. Before the last 20
-minutes of the race, the plan's next rider after him must then also take over (3 seconds in
-front). The countdown goes on from that rider, with his pull time counted from when he came to the
-front. In the last 20 minutes the clear puller alone ends the pause. An end can turn out wrong,
-when the rider before the puller takes the front back within the next two changes. After a wrong
-end, the next end waits for the plan's next rider again. After a right end, the clear puller alone
-ends it again.
-The countdown goes away again, back to the quiet line, when a rider who is neither the clear puller
-nor his plan's next leads for 3 seconds. It can also show briefly between a climb and its
-descent.
+The triangle ends as soon as the order is back: there is a clear puller, a rider in front for at
+least half his planned pull and at least 20 seconds. Before the last 20 minutes of the race, the
+plan's next rider after him must then also take over (3 seconds in front). The countdown goes on
+from that rider, with his pull time counted from when he came to the front. In the last 20 minutes
+the clear puller alone ends the pause. An end can turn out wrong, when the rider before the puller
+takes the front back within the next two changes. After a wrong end, the next end waits for the
+plan's next rider again. After a right end, the clear puller alone ends it again.
 
-Without the route data, because Sauce has no profile for the route or it could not be loaded yet,
-Paceline goes by the grade under your wheels. A hill then counts once the grade has held for 5
-seconds, and every hill counts as a real climb or descent, since without the profile there is no
-telling a roller.
+On the hill itself, a real climb or descent, this works too, as long as the team changes at most
+about 1.5 times as often as the plan says (counted over the last 3 minutes; the clear puller's time
+counts from when the triangle came up). So on a climb ridden in order the countdown comes back on
+the hill and runs there. Who takes over goes by the plain times as long as the hill lasts: 3 seconds
+in front for the plan's next rider, 20 for anyone else (see "When the order breaks"). On a hectic
+climb, with more changes than that, the triangle stays until the changes calm down or the hill is
+over. After it has ended on a hill, the triangle comes back on that hill only when the changes get
+hectic again (more than 1.5 times the plan) and the order breaks again.
+
+When the order was not back by the end of the hill, the windows go quiet after it, with a dim `–` in
+the Info window's table and no symbol in the Action and Rest windows. Meanwhile Paceline still
+follows who leads (anyone in front for 3 seconds), but counts no turns. As soon as one rider has
+clearly led, the countdown comes back from him, before the order is confirmed: the Action and Rest
+windows show it as usual, the Info window shows his Front line and the table's first row dim until
+the order is confirmed (with his plan's next taking over, as above). The countdown goes away again,
+back to the quiet line, when a rider who is neither the clear puller nor his plan's next leads for 3
+seconds. It can also show briefly between a climb and its descent.
 
 The Info window shows `Front: –` in these cases, or "Climb – rotation paused", "Descent – rotation
 paused", after the hill a dim "Regrouping – rotation paused" (until one rider clearly leads, then his
@@ -514,32 +614,56 @@ When the order breaks, Paceline does not go quiet. Every change at the front is 
 countdown goes on from the new puller. A change that was not the planned one moves the clock once,
 and that is all.
 
-- Who takes over: the plan's next rider in the line takes over after 3 seconds in front. Anyone else
-  needs 20 seconds, so a rider who rolls up beside the puller or shows up in front for a moment
-  during a change does not count. The new puller's time counts from when he came to the front. In
-  the first minute after the start nobody takes over. A rider in front then needs his 3 or 20
-  seconds after that minute, but his time still counts from when he came to the front.
+- Who takes over: a rider in front takes over once the road shows a real change, at the earliest
+  after 3 seconds in front. He rides in the wind, the last puller has dropped back behind him (at
+  least 3 m), and the last puller rode in the wind on his pull or sits in the draft now. This holds
+  for anyone, so a change off the plan shows within seconds too. A rider who rolls up beside the
+  puller and stays in his draft does not take over on that alone. When the road never shows the
+  change, the plan's next rider in the line takes over after 8 seconds in front and anyone else
+  after 20 seconds. When the last puller has left the group, the new rider only has to ride in the wind.
+  Without enough draft or position data, and on a real climb or descent (also when the countdown
+  runs there), the plain times count: 3 seconds for the plan's next rider, 20 for anyone else. The new puller's time counts from
+  when he came to the front. In the first minute after the start nobody takes over. A rider in front
+  then needs his time after that minute, but his pull time still counts from when he came to the
+  front.
 - The puller comes back: the front often eases off for riders behind, and someone rolls by. When the
   last puller takes the front back (3 seconds in front) before the new rider has been a clear puller
   (in front for half his planned pull, at least 20 seconds), the change is taken back. His turn goes
   on, with his pull time from his own start. The same holds for your own pull: your clock keeps
   running when someone rolls by for a moment. The way back goes one way only. If the new rider takes
-  the front again after that, it is a normal change (3 or 20 seconds, his pull time from when he
-  came to the front again). With only two riders left, every change is a normal change. Your own
+  the front again after that, it is a normal change (as above, his pull time from when he came to
+  the front again). With only two riders left, every change is a normal change. Your own
   pull start is taken back the same way, when a start turns out wrong or you ease off early and the
   last puller rolls by. Your clock then starts again when you come to the front.
-- Riders sitting out: when the plan says Cora pulls next, but Dana takes the front and holds it for
-  20 seconds, Cora is passed over and sits out. The countdown and the plan's next skip her until she
+- Riders sitting out: when the plan says Cora pulls next, but Dana takes the front and takes over,
+  Cora is passed over and sits out. The countdown and the plan's next skip her until she
   pulls again. You are never taken out yourself, as you know whether you pull. In the table she
   keeps her place, dimmed. When she comes back in her planned place, right after the rider before
-  her in the plan, she is the plan's next and takes over after 3 seconds, on a climb too. When the
+  her in the plan, she is the plan's next again, on a climb too, and takes over as the plan's next
+  rider does. When the
   change that passed her over is taken back, she is back in the line.
 - Riders hanging behind a gap: a rider cut off behind a full gap warning (see "A gap in the line")
   is out of the line at once, the same as a rider sitting out. He is back in as soon as the gap
-  before him is under 10 m and he is with your group again. He counts as a dropped rider (the bottom
-  of the table) only after 30 seconds away from your group.
+  before him is under 10 m and he is with your group again. He rides in a group of his own (see
+  "Groups") only after 30 seconds more than 30 m away from it.
 - Stops and new plans: standing still (a stop) clears the riders sitting out. A new plan keeps the
   puller and his pull time when he is in it, and the riders sitting out who are.
+
+### The finish
+
+In finish mode the rotation is off for the sprint: no countdown, no wheel cue, and the Info window
+says "Finish – rotation off".
+
+- While the team rides its order, finish mode starts at the line. The countdown and the wheel cue
+  run to the end.
+- It starts earlier only when the order breaks up in the last kilometre: the front changes much
+  faster than the plan says (more than 1.5 times as often), a change goes against the plan's order,
+  or riders leave the group. The closer the line, the less of that is needed: about 10 points at
+  1 km, 5 at 500 m. A fast change rate adds one point for every second it lasts, a change against
+  the plan or a rider leaving adds four, and a calm second takes one off. A single rider dropping
+  1 km out is not enough, the same at 400 m is.
+- Once on, finish mode stays on, past the line, until you stand still or Sauce shows another race.
+- For the gap warnings in the last 2 km and in the sprint, see "A gap in the line".
 
 ### Paceline Info
 
@@ -567,24 +691,26 @@ the pull time comes first, then the target without its unit, which **Pull target
 - **Front:** who is pulling, their number and kit colour, and at the right the time left of their
   pull in seconds, as pulls are called (`12s`). Over their time it runs on below zero in amber
   (`−4s`). During your own pull it says **You**. A dim `–` means no rotation right now (before the
-  start, alone, no data).
+  start, alone, no data). When you are not in the group the team's time is taken on, it shows your
+  gap to it, `GAP +1177 m · 2:21`, in amber (plain when you are ahead of it), as Paceline Action
+  does, and Next and Wheel show a dim `–` (see "Groups").
 - **Next** (captain mode): tick **Captain mode** in the Info window's settings (at the top, under
   "This window"). A line under Front then shows who pulls next with their full pull line
   (`#4 ■ Dana  60s@4.4`), ready to call out. When it is dimmed, it is the plan's guess. Before the
   start it shows plan #1, who starts. While the climb triangle (`▲`/`▼`) shows, while the windows
   wait after a climb, when riding alone or without data, it shows the plan's next after the last
-  puller. It turns live again as soon as a puller is at the front. In finish mode (from 500 m before
-  the line until you stop) it shows `–`.
+  puller. It turns live again as soon as a puller is at the front. In finish mode (see "The
+  finish") it shows `–`.
 - The whole rotation, shown before the start for everyone: one row per rider (`#3 ■ Name 60s@4.4`),
   from the rider pulling (before the start from plan #1), with you highlighted. Once the rotation
   runs it goes away. In **Captain mode** you can keep it: tick
   **and keep the whole rotation listed during the ride** below it. It then stays and turns with
   every change, always in plan order. A rider sitting out or hanging behind a gap (see "When the
   order breaks") keeps his place, dimmed. The first of them hanging shows the gap in metres
-  (`14 m`) instead of his pull. Only dropped
-  riders, not linked to the group within 30 m for 30 seconds, move to the bottom. There they are
-  dimmed, in plan order below a dashed line, and they come back into the rotation once they are with
-  the group again. The first two rows take the place of the Front and Next lines, in a larger text
+  (`14 m`) instead of his pull. A rider who is not linked to the group within 30 m for 30 seconds
+  rides in a group of his own, shown in its place on the road with its gap (see "Groups"); riders
+  never seen are dimmed, in plan order below a dashed line. They come back into the rotation once
+  they are with the group again. The first two rows take the place of the Front and Next lines, in a larger text
   and set apart from the rest by a small gap. The first row is the rider pulling: bold, with the
   time left, with `▲`/`▼` while the order on a real climb or descent is broken, or with a dim `–`
   after the hill until one rider clearly leads (then his time left, dim, until the order is
@@ -595,7 +721,8 @@ Make the Info window a little taller for the Next line, and taller still for the
 
 ### How Paceline decides who pulls
 
-The front rider is the frontmost rider of your team group (teammates within 30 m of each other). He
+The front rider is the frontmost rider of the group the team's time is taken on (teammates within 30 m
+of each other, see "Groups"). He
 becomes the puller once he has been in front long enough (see "Who takes over" under "When the order
 breaks"). His pull time counts from when he got to the front and keeps running while someone else is
 briefly in front. A turn ends only when the next puller takes over. When the last puller takes the
@@ -610,13 +737,14 @@ early (see "The puller comes back"). Once you are a clear puller, waiting for ri
 restarts your clock.
 
 The time to your pull adds up the planned pulls of the riders in the line before you, plus the extra
-time for each change (see "Paceline Action"). It skips dropped riders and riders sitting out or
+time for each change, or a rider's own last turn once his turns are steady (see "Paceline Action"). It skips dropped riders and riders sitting out or
 hanging behind a gap. Paceline does not know the plan was followed. After a crash, a dropped rider
 or a messy changeover the display can be wrong for a while. Ride the plan and talk on voice. Use the
 display as a help, not as the referee.
 
 Tip: open both Paceline windows before the start. A window opened mid-race shows its own pull
-timing until the next handover.
+timing until the next handover, and it learns the riders' own turns from then on, so for the first
+rounds its clock can differ a little from a window that saw the whole race.
 
 ### Demo
 
@@ -778,26 +906,152 @@ The plan server keeps your club's TTT plans and gives each rider's Paceline the 
 A rider gets a plan only when it lists him, only from inside his race and only from 30 minutes
 before the start. The team page shows you which riders have it. The recordings your riders upload
 go to the server too, filed under your club. You work in a browser, on a phone or a computer, at
-`https://ttt.mafl.net` (for betas see "Plan server").
+`https://ttt.mafl.net` (for the beta server see "Plan server").
 
 ### Register your club
 
 1. Open the plan server and press **Register a club**. Give the club's name (2 to 60 characters, in
-   Latin letters or digits), your e-mail address and the club's time zone, and tick "I will tell my
-   riders that their Zwift IDs and names are in the plans". The page answers "Check your inbox".
-2. The mail brings the club link. Open it within 24 hours, or the club is deleted again. The page
-   has one button, **Open** with the club's name: press it.
-3. From then on it is the club's link for good. Bookmark it or keep the mail: it opens the club on
-   any device. Share it only with your plan makers.
+   Latin letters or digits), **Your name** (1 to 60 characters; the other people of your club see
+   it), your e-mail address and the club's time zone, and tick "I will tell my riders that their
+   Zwift IDs and names are in the plans". The page answers "Check your inbox".
+2. The mail brings a link. Open it within 24 hours, or the club is deleted again. The page has one
+   button, **Open** with the club's name: press it. It starts the club, makes your Paceline account
+   and signs in this browser.
+3. The link works once. Every other phone or computer signs in with a mail to your address (below).
 
-Lost the link? Press **Lost link** on the start page, enter the club's address and press **Mail a
-new link**. Each club with this address gets a new link by mail. It works for 24 hours, and your
-old link works until you open the new one. Opening a new link ends the older ones, also on other
-phones. **Mail a new link** under **Sign-in** in the club settings does the same.
+Your account is yours, not the club's: one name, one address, your devices. An address that already
+has an account cannot register a second one: the page answers the same, and the mail tells you to
+sign in instead.
+
+### New club
+
+Signed in already, you start another club with **New club**: on the start page under **Your
+clubs** (or under "You are in no club yet."), and in **Your account** under your clubs. Give the
+club's name, its time zone and tick the box about your riders; **Start the club** starts it at once,
+with you in the Club role, and opens it. No mail is needed. You can have started at most 3 clubs that
+are still active or waiting for their confirmation ("You have started 3 clubs; that is the most.");
+clubs you joined by invite don't count there, but you are in at most 20 clubs. One connection starts
+at most 3 clubs a day, Register and New club together.
+
+When the server offers them, **Register with Google** and **Register with Discord** on the start
+page need no mail: Google or Discord tells the server your address, which it must have verified,
+the form shows it, and **Register** starts the club and your account at once with this browser
+signed in and that Google or Discord account added to your account. A mail to that address says
+the club is set up; signing in by mail works for it as well. An address that already has an
+account can't register this way: sign in and start the club with **New club**.
+
+### Sign in
+
+Each browser signs in on its own and stays signed in for 30 days; every visit starts the 30 days
+again. One browser is signed in as one person. On a new phone or computer, press **Sign in** on the
+start page, enter your own address and press **Send a sign-in mail**. The mail "Sign in to Paceline"
+has a link and a 6-digit code, both good for 15 minutes and once. Open the link on the device you
+want to sign in and press **Sign in this device**, or type the code on the page where you asked: so
+you can ask on the computer and read the mail on your phone. One mail signs you in to your account
+and every club you are in. A mail you did not ask for changes nothing: ignore it.
+
+In one club you land on its hub. In several, the start page lists **Your clubs**, each with your role
+there (Club, or Team with its teams), and **Open** takes you to one; the footer of every page offers
+your other clubs to switch to.
+
+When the server offers them, **Sign in with Google** and **Sign in with Discord** work without a
+mail, once you have added that account to yours (**Add Google** or **Add Discord** in **Your
+account**): each signs in only the account it was added to, never one that merely has the same
+address. Each such sign-in of a new device sends a mail to your address ("Chrome on Mac signed in to
+your Paceline account with Google"), so you can end a sign-in you don't know. The mail stays the way
+in when Google or Discord is down or the account there is lost.
+
+An old club link, or a browser that was signed in with one, now shows the club with **Send a
+sign-in mail to c…@example.org**, the club's captain: press it and sign in from the mail. On a
+browser that is signed in to the club already, the old link just opens it. **Log out** ends this
+browser's sign-in, also on the server.
+
+### Club and Team
+
+Everyone in a club has one of two roles there:
+
+- **Club** does everything, in every team: the club's name, time zone and **Targets in**, **People**
+  (invites, roles, **Remove**), the rider code, adding and deleting teams, **Remove a rider**, the
+  recordings, **Get help from the operator**, the whole activity, **Delete club**, and the plans
+  that came in for no team.
+- **Team** works only in its own teams, for example Team for Rollers: their team page and **Team
+  settings** (name, race day and time, **New ZwiftGopher link**), their plans (upload, store, **Make
+  live**, delete, rename, the race's ⋯) and the plans that came in for them. The hub, the team list
+  and the Store form show only those teams, and there is no **Add a team** and no **Delete team**.
+  In **Club settings** a Team person finds who is in the club with their roles, and the activity of
+  their teams; their own address and devices are in **Your account**, as for everyone.
+
+Anything else answers "Not allowed in your role" and changes nothing, also from a page left open
+after a team was taken away. When the last team of a Team person is deleted, the hub says "No team
+is shared with you yet" until a Club person shares another one. The activity names who did what,
+for example "Lena: Make live 'Rollers v2'", with the person's name as it is now.
+
+### People and invites
+
+A second captain joins by invite. **People** in **Club settings** lists everyone in the club with
+their role, "(you)" beside your own name. A Club person also sees each address and can:
+
+- **Invite**: choose **Club** or **Team**, for Team tick its teams, and give an address or leave it
+  empty. With an address the server mails the invite ("Paceline: join Kettenfett RC") and the page
+  says "Invite mailed to m…@example.org"; without one the page shows the link once, to pass on over
+  Discord or any way you like: copy it then, no later page shows it again. The link works once, for
+  7 days, whoever opens it: a forwarded invite works too, and the activity names who joined.
+- See the **Open invites** (role, address or "link", the day each one ends) and **Withdraw** one.
+  The invites someone made end when they leave the club or lose the Club role.
+- **Change role** of anyone else, Club or Team with its teams, and **Remove** someone (it asks
+  first). Both count from that person's next click: a page they left open changes nothing.
+
+Opening the invite shows "Join Kettenfett RC as Team for Rollers?". Signed in, press **Join**: you
+land on the club's hub, and the club's activity reads "Mia: Joined as Team (Rollers)". Not signed in,
+sign in from that page by mail, with Google or with Discord, and you come back to the same question. Already Team
+in the club, an invite as Club asks "Join Kettenfett RC as Club?" and Join makes you Club; any other
+invite to a club you are in says "You are already in Kettenfett RC.".
+
+New to Paceline? Under **New to Paceline?** on the same page give **Your name** and your address and
+press **Create account**: the mail "Paceline: create your account to join Kettenfett RC" has a link
+and a 6-digit code, as a sign-in mail (15 minutes, once). Either makes your account, signs this
+browser in and brings you back to the question; then press **Join**. When the server offers it,
+**Create account with Google** or **Create account with Discord** does the same without a mail, with
+the address Google or Discord has verified. An address that already has an account gets a mail
+saying so instead: sign in and open the invite again (with Google the page says "This address has a
+Paceline account: sign in by mail and add Google in your account", and with Discord the same). Making the account uses up nothing: only **Join** uses the invite. In the club
+already: "You are already in Kettenfett RC." A used, withdrawn or expired link: "This invite is no
+longer valid. Ask the club for a new one."
+
+A Team person sees **People** with names and roles only, no addresses and no forms: ask a Club
+person to invite someone or to change a role. A club always keeps a Club person: the last one can
+neither be given the Team role nor be removed ("Give the Club role to someone first, or delete the
+club"), so give someone else the Club role first. A club has at most 20 people and 10 open invites
+and mails at most 10 invites a day; a person is in at most 20 clubs.
+
+### Your account
+
+**Your account**, at the foot of every captain page and on the start page when you are signed in,
+is about you, not a club, so it is the same from every club you are in:
+
+- **Your name**, which the other people of your clubs see: change it and press **Save name**.
+- Your address, masked (c…@example.org), with **Change e-mail**: a new address first confirms from
+  your current one, then from the new one, and the old address hears of the change. A browser left
+  signed in alone can neither take your address nor delete your account.
+- **Ways to sign in**: the mail always; when the server offers them, **Add Google** and **Add
+  Discord** (to Google or Discord and back: the account that comes back is added to yours, unless it
+  belongs to another Paceline account), or "Google: added on Sun 29 Nov" and "Discord: added on Sun
+  29 Nov" with **Remove**. Your address gets a mail each time ("Google was added to your account").
+  After **Remove** that account signs in to nothing until you add it again.
+- **Signed-in devices**, such as "Chrome on Mac" and "Safari on iPhone", each with when it signed in
+  and was last used, **End** on every one but this one, **End all other devices**, and **Log out
+  everywhere**, which signs out every device, this one too. **End** signs a device out at once: use
+  it for a lost phone or a device you don't know.
+- **Your clubs**, each with your role there and **Leave**. The last Club person of a club cannot
+  leave it: "Give the Club role to someone first, or delete the club".
+- The activity of your account (sign-ins, ended devices, Google and Discord, name and address changes).
+- **Delete account** mails a link to your address; the account goes only when you confirm there
+  within 24 hours: you leave every club, and your devices and ways in go with it. It is refused,
+  as Leave is, while you are the last Club person of a club, also when that changed after the mail.
 
 ### Your club
 
-After the club link you land on the club hub. It shows the next race and, only when there is
+After signing in you land on the club hub. It shows the next race and, only when there is
 something:
 
 - **To do before the race**: each thing to fix, by team and start time, with the button that fixes
@@ -812,9 +1066,10 @@ start time, riders in another event than the event link), amber for something to
 riders on an older plan code), grey before the plan opens, green when every rider has the plan.
 
 **Club settings**, a button on the hub, holds the club's name and time zone, **Targets in** (W/kg or
-watts, for the rider tables), **Who gets your plans** (below), **Sign-in** (your address,
-**Change e-mail** and **Mail a new link**), then **Records**: the recordings, the activity and
-**Remove a rider**, and last **Delete club**. **Remove a rider** is for data-protection requests:
+watts, for the rider tables), **People** (above), **Who gets your plans** (below), **Get help from the operator**, then
+**Records**: the recordings, the activity and **Remove a rider**, and last **Delete club**. Your own
+address, devices, Google and Discord are in **Your account** (above). **Delete club** mails the
+confirmation to whoever pressed it. **Remove a rider** is for data-protection requests:
 enter the Zwift ID of a rider who asks the club to delete their data. It takes them out of every
 plan, every older version and every recording of the club, and cannot be undone.
 

@@ -5,10 +5,11 @@
 //   targetUnitSet    boolean              the rider picked the unit; before 0.2.17 a stored 'W' was
 //                                         just the old default, so it only counts with this set
 //   serverOn         boolean              poll the plan server
-//   serverUrl        string               plan server base URL: the typed one, else the build's
-//                                         DEFAULT_SERVER_URL (spec §10)
+//   serverUrl        string               plan server base URL: the typed one, else production
+//                                         (DEFAULT_SERVER_URL, the same for every build)
 //   serverUrlSet     boolean              the rider typed serverUrl. A stored URL counts only with
-//                                         it (true); without it (0.2) the default applies
+//                                         it (true); without it the default applies, so a beta
+//                                         build's old stored default moves to production
 //   logUpload        boolean              upload finished recordings to the plan server (opt-in)
 //   logUploadSince   number | null        when the rider ticked that box (ms); only rides started
 //                                         since then go up on their own. null while it is off.
@@ -148,8 +149,44 @@ export function logUploadSinceFix(prefs, now) {
 }
 
 
+// The host of the plan server in use when it is not the usual one (production), else null: for
+// the Info window's "Custom server" line. null too while the server is off. Production in any
+// spelling (scheme, case of the host, trailing slashes) is the usual one. Text that is no URL
+// shows as typed, cut to 40 characters.
+export function customServerHost(prefs) {
+    if (!prefs?.serverOn) {
+        return null;
+    }
+    const sameServer = url => {
+        const base = serverBase(url);
+        return base && base.replace(/^https?:\/\/([^/]+)/i, (m, host) => host.toLowerCase());
+    };
+    const base = serverBase(prefs.serverUrl);
+    if (base && sameServer(base) === sameServer(DEFAULT_SERVER_URL)) {
+        return null;
+    }
+    if (base) {
+        try {
+            return new URL(base).host;
+        } catch {
+            // fall through to the typed text
+        }
+    }
+    return String(prefs.serverUrl ?? '').trim().slice(0, 40) || null;
+}
+
+
+// What the settings window stores when it closes: only an address typed there and not saved yet
+// (dirty: an input since the last save), else null. The on/off box saves at once, so the stored
+// one counts, never the form's. Another settings window may have changed the server meanwhile:
+// a form that merely shows an older address writes nothing (review of task 2, 26 Nov 2026).
+export function closeSave(prefs, form, dirty) {
+    return dirty ? serverConfigChange(prefs, {serverUrl: String(form?.serverUrl ?? '')}) : null;
+}
+
+
 // The changes to store when the rider edits the server settings ({serverOn, serverUrl}), or null
-// when nothing changed. A URL counts as typed unless it is empty or the build's default. A changed
+// when nothing changed. A URL counts as typed unless it is empty or production. A changed
 // server or on/off starts over (no etag, no status, check right away).
 export function serverConfigChange(prefs, changes) {
     const merged = {...prefs, ...changes};

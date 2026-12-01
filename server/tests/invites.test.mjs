@@ -1,0 +1,1157 @@
+// People and invites (captain accounts Task 7): the People card in the club settings (each member with
+// name, role and, for the Club role, address; change role, Remove; Invite as Club or as Team for
+// chosen teams, mailed or as a link shown once; Open invites with Withdraw) and the invite link
+// /i/<token> (a GET asks and changes nothing; signed in, Join; not signed in, Sign in by mail or with
+// Discord, which come back to the question). An invite works once, for 7 days; a club has at most
+// 20 people and 10 open invites and mails at most 10 invites a day; a person is in at most 20
+// clubs. A club always keeps a Club person. Kettenfett RC (Rollers, Sprockets) with Lena (Club);
+// Mia (mia@example.org) is the person invited.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {startServer, fakeMailer, personJson, clubJson, changes, refuseWrites} from './helpers.mjs';
+import {CID, CID2, LENA, NOW, makeClub, storeClub, addPerson, textOf, element, flashOf, iso, secondClub} from './manage-helpers.mjs';
+import {newPerson} from '../people.mjs';
+import {newToken, randomId} from '../ids.mjs';
+import {addDevice} from '../devices.mjs';
+import {newClub} from '../club.mjs';
+import {addMember, addInvite} from '../members.mjs';
+import {DiscordError} from '../discord.mjs';
+import {allowSupport, OPERATOR_COOKIE} from '../support.mjs';
+import {makeMailer} from '../mailer.mjs';
+import {readConfig} from '../config.mjs';
+
+const PUBLIC_URL = 'https://ttt-beta.example.org';
+const ENV = {PUBLIC_URL, SMTP_HOST: 'smtp.example.org', MAIL_FROM: 'Paceline <paceline@example.org>'};
+const ADMIN = {ADMIN_USER: 'operator', ADMIN_PASS: 'made-up-admin-pass'};
+const DAY = 86400000;
+const I_RE = /https:\/\/ttt-beta\.example\.org\/i\/([A-Za-z0-9_-]{22})/;
+const SIGNIN_LINK_RE = /https:\/\/ttt-beta\.example\.org\/s\/([A-Za-z0-9_-]{22})/;
+const CODE_RE = /on the page where you asked for the link: (\d{6})/;
+const T_RE = /https:\/\/ttt-beta\.example\.org\/t\/([A-Za-z0-9_-]{22})/;
+const DEAD = 'This invite is no longer valid. Ask the club for a new one.';
+const LAST_CLUB = 'Give the Club role to someone first, or delete the club';
+const REFUSED = {kind: 'err', text: 'Not allowed in your role'};
+const ID1 = '412345678901234567';
+
+
+// A Discord without a network: `answers` maps a code to what identify gives.
+function fakeDiscord(answers = {}) {
+    return {
+        authorizeUrl: s => 'https://discord.test/a?state=' + s,
+        async identify(code) {
+            if (answers[code] === undefined) {
+                throw new DiscordError('unknown code');
+            }
+            return answers[code];
+        },
+    };
+}
+
+
+// Kettenfett RC with Lena (Club, her device in the cookie) on a server with a fake mailer, and Mia,
+// a person with an account (one device) who is in no club yet (none with `withMia` false);
+// `mailer(clock)` makes the mailer instead of fakeMailer (a real one, for its budgets). {srv
+// (get, post, follow, clock, mailer), c, lena (cookie), mia ({pid, cookie}: __Host-pl_me only)}. `post` takes the fields as an
+// object or as a list of pairs (a key more than once: teams); a /manage form gets the club field of
+// the cookie's __Host-pl_at unless it has its own.
+async function setup(t, {discord = null, env = {}, refuse = false, before = null, withMia = true, mailer: realMailer = null} = {}) {
+    const c = makeClub();
+    before?.(c);
+    const clock = {now: NOW};
+    const mailer = realMailer?.(clock) ?? fakeMailer({refuse});
+    const started = await startServer({env: {...ENV, ...env}, clock, mailer, discord});
+    t.after(() => started.stop());
+    storeClub(started.store, c);
+    const get = (p, cookie) => fetch(started.base + p, {redirect: 'manual', headers: cookie ? {cookie} : {}});
+    const post = async (p, cookie, fields = {}, {site} = {}) => {
+        const pairs = Array.isArray(fields) ? fields : Object.entries(fields);
+        const body = new URLSearchParams();
+        const at = /__Host-pl_at=([^;]+)/.exec(cookie ?? '')?.[1];
+        if (p.startsWith('/manage/') && at && !pairs.some(([k]) => k === 'club')) {
+            body.append('club', at);
+        }
+        for (const [k, v] of pairs) {
+            body.append(k, String(v));
+        }
+        const res = await fetch(started.base + p, {
+            method: 'POST', redirect: 'manual',
+            headers: {'content-type': 'application/x-www-form-urlencoded', ...(cookie ? {cookie} : {}), ...(site ? {'sec-fetch-site': site} : {})},
+            body: body.toString(),
+        });
+        return {status: res.status, body: await res.text(), headers: res.headers};
+    };
+    // a 303 with a flash, followed: {location, page (body), flash}
+    const follow = async (res, cookie) => {
+        assert.equal(res.status, 303, res.body);
+        const location = res.headers.get('location');
+        const pair = res.headers.getSetCookie().map(l => l.split(';')[0]).find(l => l.startsWith('__Host-pl_flash='));
+        assert.ok(pair, JSON.stringify(res.headers.getSetCookie()));
+        const got = await get(location, `${cookie}; ${pair}`);
+        assert.equal(got.status, 200, location);
+        const page = await got.text();
+        return {location, page, flash: flashOf(page)};
+    };
+    const srv = {...started, clock, mailer, get, post, follow};
+    const mia = withMia ? newcomer(srv, {name: 'Mia', email: 'mia@example.org'}) : null;
+    return {srv, c, lena: c.cookie, mia};
+}
+
+
+// A person with an account and one device, in no club: {pid, cookie} (__Host-pl_me only).
+function newcomer(srv, {name, email, discord = null}) {
+    const pid = randomId(10);
+    const person = newPerson({id: pid, name, email, now: NOW - 10 * DAY, confirmed: true});
+    person.discord = discord;
+    const tk = newToken();
+    addDevice(person, {label: 'Chrome on Mac', via: 'mail'}, NOW, tk);
+    srv.store.createPerson(person);
+    return {pid, cookie: `__Host-pl_me=${tk.token}`};
+}
+
+
+// Lena's invite by mail: 303 to the club settings with "Invite mailed to …"; the token of the mail.
+async function inviteByMail(srv, cookie, {role = 'team', teams = ['rollers'], email = 'mia@example.org'} = {}) {
+    const res = await srv.post('/manage/people/invite', cookie, [['role', role], ...teams.map(s => ['teams', s]), ['email', email]]);
+    const {location, flash} = await srv.follow(res, cookie);
+    assert.equal(location, '/manage/settings');
+    assert.equal(flash.kind, 'ok', flash.text);
+    const mail = srv.mailer.sent.filter(m => m.kind === 'invite').at(-1);
+    const tok = I_RE.exec(mail.text)?.[1];
+    assert.ok(tok, mail.text);
+    return tok;
+}
+
+
+// Lena's invite as a link: 200 with the link page; the token on it.
+async function inviteByLink(srv, cookie, {role = 'team', teams = ['rollers']} = {}) {
+    const res = await srv.post('/manage/people/invite', cookie, [['role', role], ...teams.map(s => ['teams', s]), ['email', '']]);
+    assert.equal(res.status, 200, res.body.slice(0, 300));
+    const tok = I_RE.exec(res.body)?.[1];
+    assert.ok(tok, res.body);
+    return tok;
+}
+
+
+const peopleCard = body => element(body, '<section class="card" aria-labelledby="people-h">');
+const activityOf = body => textOf(element(body, '<section class="card" aria-labelledby="act-h">') ?? '');
+const settingsOf = async (srv, cookie) => {
+    const res = await srv.get('/manage/settings', cookie);
+    assert.equal(res.status, 200);
+    return res.text();
+};
+const memberOf = (srv, pid, cid = CID) => srv.store.get(cid).members.find(m => m.pid === pid) ?? null;
+
+
+test('Lena invites Mia as Team for Rollers by mail: one \'invite\' mail with a /i/ link, the club logs "Invite: Team (Rollers)", the open invite is listed', async t => {
+    const {srv, lena} = await setup(t);
+    const res = await srv.post('/manage/people/invite', lena, [['role', 'team'], ['teams', 'rollers'], ['email', ' mia@example.org ']]);
+    const {location, flash, page} = await srv.follow(res, lena);
+    assert.equal(location, '/manage/settings');
+    assert.deepEqual(flash, {kind: 'ok', text: 'Invite mailed to m…@example.org'});
+    const mails = srv.mailer.sent;
+    assert.equal(mails.length, 1);
+    const [m] = mails;
+    assert.deepEqual([m.kind, m.to, m.budget, m.subject], ['invite', 'mia@example.org', 'other', 'Paceline: join Kettenfett RC']);
+    assert.ok(m.text.startsWith('Lena invites you to Kettenfett RC on Paceline as Team (Rollers).\n\n'), m.text);
+    const tok = I_RE.exec(m.text)?.[1];
+    assert.ok(tok, m.text);
+    assert.ok(m.text.includes('The link works once, for 7 days.'), m.text);
+    assert.ok(m.html.includes(`href="${PUBLIC_URL}/i/${tok}"`));
+    // only the hash of the token is kept
+    const club = srv.store.get(CID);
+    assert.equal(club.invites.length, 1);
+    const [inv] = club.invites;
+    assert.deepEqual({role: inv.role, teams: inv.teams, by: inv.by, to: inv.to, createdAt: inv.createdAt, expiresAt: inv.expiresAt},
+        {role: 'team', teams: ['rollers'], by: LENA, to: 'mia@example.org', createdAt: iso(NOW), expiresAt: iso(NOW + 7 * DAY)});
+    assert.ok(!clubJson(srv.server.db, CID).includes(tok));
+    assert.deepEqual(club.log.at(-1), {at: iso(NOW), what: 'invite', label: 'Team (Rollers)', by: LENA});
+    assert.ok(activityOf(page).includes('Lena: Invite: Team (Rollers)'), activityOf(page));
+    // Open invites: the role, the address masked, until when, Withdraw
+    const card = textOf(peopleCard(page));
+    assert.ok(card.includes('Open invites'), card);
+    assert.ok(card.includes('Team (Rollers) · m…@example.org · until Thu 26 Nov'), card);
+    assert.ok(peopleCard(page).includes(`<input type="hidden" name="invite" value="${inv.id}">`));
+    assert.ok(!page.includes(tok), 'the token is in no page');
+});
+
+
+test('an invite without an address shows its link once; the page is no-store and the link is in no later page', async t => {
+    const {srv, lena} = await setup(t);
+    const res = await srv.post('/manage/people/invite', lena, [['role', 'club'], ['email', '']]);
+    assert.equal(res.status, 200, res.body.slice(0, 300));
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    const tok = I_RE.exec(res.body)?.[1];
+    assert.ok(tok, res.body);
+    const link = `${PUBLIC_URL}/i/${tok}`;
+    assert.ok(textOf(res.body).includes(`Invite link for Kettenfett RC as Club: ${link}`), textOf(res.body));
+    // the copy button needs the script: it ships hidden
+    assert.match(res.body, new RegExp(`<button type="button" class="btn primary" data-js data-copy="${link.replace(/[.]/g, '\\.')}"[^>]* hidden>Copy the link</button>`));
+    assert.equal(srv.mailer.sent.length, 0);
+    assert.deepEqual(srv.store.get(CID).log.at(-1), {at: iso(NOW), what: 'invite', label: 'Club', by: LENA});
+    for (const p of ['/manage/settings', '/manage', '/account']) {
+        const body = await (await srv.get(p, lena)).text();
+        assert.ok(!body.includes(tok), p);
+    }
+    const card = textOf(peopleCard(await settingsOf(srv, lena)));
+    assert.ok(card.includes('Club · link · until Thu 26 Nov'), card);
+});
+
+
+test('GET /i/<token> changes nothing (no row, no cookie); signed in it asks "Join Kettenfett RC as Team for Rollers?"', async t => {
+    const {srv, lena, mia} = await setup(t);
+    const tok = await inviteByMail(srv, lena);
+    const before = changes(srv.server.db);
+    const anon = await srv.get(`/i/${tok}`);
+    const body = await anon.text();
+    assert.equal(anon.status, 200);
+    assert.deepEqual(anon.headers.getSetCookie(), []);
+    assert.ok(!/<script\b/i.test(body));
+    const text = textOf(body);
+    assert.ok(text.includes('Join Kettenfett RC as Team for Rollers?'), text);
+    // not signed in: Sign in by mail, carrying the invite
+    assert.match(body, new RegExp(`<form class="stack" method="post" action="/signin"><input type="hidden" name="invite" value="${tok}">`));
+    assert.ok(!body.includes(`action="/i/${tok}"`), 'no Join without a sign-in');
+    const signed = await srv.get(`/i/${tok}`, mia.cookie);
+    const ask = await signed.text();
+    assert.equal(signed.status, 200);
+    assert.deepEqual(signed.headers.getSetCookie(), []);
+    assert.ok(textOf(ask).includes('Join Kettenfett RC as Team for Rollers?'), textOf(ask));
+    assert.match(ask, new RegExp(`<form method="post" action="/i/${tok}"><button class="btn primary block" type="submit">Join</button></form>`));
+    assert.ok(!ask.includes('action="/signin"'));
+    assert.equal(changes(srv.server.db), before, 'no row written');
+    assert.equal(srv.store.get(CID).invites.length, 1);
+    // a Club invite asks for the Club role; two teams are named both
+    const club = await inviteByLink(srv, lena, {role: 'club'});
+    assert.ok(textOf(await (await srv.get(`/i/${club}`, mia.cookie)).text()).includes('Join Kettenfett RC as Club?'));
+    const two = await inviteByLink(srv, lena, {teams: ['rollers', 'sprockets']});
+    assert.ok(textOf(await (await srv.get(`/i/${two}`, mia.cookie)).text()).includes('Join Kettenfett RC as Team for Rollers and Sprockets?'));
+    // no live invite: 404 with why
+    for (const p of ['/i/AbCdEfGhIjKlMnOpQrStUv', '/i/short', '/i/']) {
+        const res = await srv.get(p, mia.cookie);
+        assert.equal(res.status, 404, p);
+        assert.ok(textOf(await res.text()).includes(DEAD), p);
+    }
+});
+
+
+test('POST /i/<token> by a signed-in Mia: she joins as Team (Rollers), the log reads "Mia: Joined as Team (Rollers)", __Host-pl_at is the club; the link then is "This invite is no longer valid. Ask the club for a new one."', async t => {
+    const {srv, lena, mia} = await setup(t);
+    const tok = await inviteByMail(srv, lena);
+    const before = personJson(srv.server.db, mia.pid);
+    const res = await srv.post(`/i/${tok}`, mia.cookie);
+    assert.equal(res.status, 303, res.body);
+    assert.equal(res.headers.get('location'), '/manage');
+    assert.ok(res.headers.getSetCookie().includes(`__Host-pl_at=${CID}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000`), JSON.stringify(res.headers.getSetCookie()));
+    assert.deepEqual(memberOf(srv, mia.pid), {pid: mia.pid, role: 'team', teams: ['rollers'], at: iso(NOW)});
+    assert.deepEqual(srv.store.get(CID).invites, []);
+    assert.deepEqual(srv.store.get(CID).log.at(-1), {at: iso(NOW), what: 'joined', label: 'Team (Rollers)', by: mia.pid});
+    assert.equal(personJson(srv.server.db, mia.pid), before, 'one row: the person is unchanged');
+    // her hub: Rollers only, with the flash
+    const hub = await srv.follow(res, `${mia.cookie}; __Host-pl_at=${CID}`);
+    assert.deepEqual(hub.flash, {kind: 'ok', text: 'You joined Kettenfett RC as Team (Rollers).'});
+    assert.ok(hub.page.includes('href="/manage/team/rollers"') && !hub.page.includes('/manage/team/sprockets'));
+    assert.ok(activityOf(await settingsOf(srv, lena)).includes('Mia: Joined as Team (Rollers)'));
+    // used: dead
+    for (const r of [await srv.get(`/i/${tok}`, mia.cookie), await srv.post(`/i/${tok}`, mia.cookie)]) {
+        assert.equal(r.status, 404);
+        assert.ok(textOf(typeof r.body === 'string' ? r.body : await r.text()).includes(DEAD));
+    }
+    // cross-site: refused
+    const other = await inviteByLink(srv, lena);
+    const kai = newcomer(srv, {name: 'Kai', email: 'kai@example.org'});
+    assert.equal((await srv.post(`/i/${other}`, kai.cookie, {}, {site: 'cross-site'})).status, 403);
+    assert.equal(memberOf(srv, kai.pid), null);
+    // not signed in: the page with the ways to sign in, nothing changes
+    const anon = await srv.post(`/i/${other}`, null);
+    assert.equal(anon.status, 403);
+    assert.ok(anon.body.includes('action="/signin"'));
+    assert.equal(srv.store.get(CID).invites.length, 1);
+});
+
+
+test('expired after 7 days; withdrawn; already a member: "You are already in Kettenfett RC."', async t => {
+    const {srv, lena, mia} = await setup(t);
+    const tok = await inviteByMail(srv, lena);
+    // live to its last millisecond (members.mjs: expiresAt is the last moment it works)
+    srv.clock.now = NOW + 7 * DAY;
+    assert.equal((await srv.get(`/i/${tok}`, mia.cookie)).status, 200);
+    srv.clock.now = NOW + 7 * DAY + 1;
+    for (const r of [await srv.get(`/i/${tok}`, mia.cookie), await srv.post(`/i/${tok}`, mia.cookie)]) {
+        assert.equal(r.status, 404);
+        assert.ok(textOf(typeof r.body === 'string' ? r.body : await r.text()).includes(DEAD));
+    }
+    assert.equal(memberOf(srv, mia.pid), null);
+    // withdrawn (a day later: the expired one stays out of everything)
+    const later = NOW + 8 * DAY;
+    srv.clock.now = later;
+    const second = await inviteByLink(srv, lena, {role: 'club'});
+    const id = srv.store.get(CID).invites.find(i => i.role === 'club').id;
+    const res = await srv.post('/manage/people/withdraw', lena, {invite: id});
+    const {flash, page} = await srv.follow(res, lena);
+    assert.deepEqual(flash, {kind: 'ok', text: 'Invite withdrawn: Club'});
+    assert.deepEqual(srv.store.get(CID).log.at(-1), {at: iso(later), what: 'invite-withdrawn', label: 'Club', by: LENA});
+    assert.ok(activityOf(page).includes('Lena: Invite withdrawn: Club'));
+    assert.equal((await srv.get(`/i/${second}`, mia.cookie)).status, 404);
+    assert.equal((await srv.post(`/i/${second}`, mia.cookie)).status, 404);
+    // withdrawn again (a page left open): nothing to do, 409
+    const again = await srv.post('/manage/people/withdraw', lena, {invite: id});
+    assert.equal(again.status, 409);
+    assert.equal(flashOf(again.body).text, 'This invite is no longer open. Nothing was changed.');
+    // already a member: the page says so, a Join changes nothing and the invite stays
+    const third = await inviteByLink(srv, lena);
+    const own = await srv.get(`/i/${third}`, lena);
+    assert.equal(own.status, 200);
+    const ownText = textOf(await own.text());
+    assert.ok(ownText.includes('You are already in Kettenfett RC.'), ownText);
+    assert.ok(!ownText.includes('Join Kettenfett RC'));
+    const joined = await srv.post(`/i/${third}`, lena);
+    assert.equal(joined.status, 409);
+    assert.ok(textOf(joined.body).includes('You are already in Kettenfett RC.'));
+    assert.equal(srv.store.get(CID).invites.filter(i => Date.parse(i.expiresAt) >= later).length, 1, 'the third stays');
+    assert.deepEqual(srv.store.get(CID).members.map(m => m.pid), [LENA]);
+});
+
+
+test('Fix 1: a Club invite opened by a Team member of the club makes her Club (one write: role, invite used, "Mia: Role changed: Mia is now Club"); a Team invite to a Team member and a Club invite to a Club member stay "You are already in Kettenfett RC."', async t => {
+    const {srv, lena, mia} = await setup(t);
+    // Mia joins as Team (Rollers)
+    const first = await inviteByMail(srv, lena);
+    assert.equal((await srv.post(`/i/${first}`, mia.cookie)).status, 303);
+    const miaAt = `${mia.cookie}; __Host-pl_at=${CID}`;
+
+    // a Team invite to the Team member: refused, the invite stays, she stays Team
+    const team = await inviteByLink(srv, lena, {teams: ['sprockets']});
+    const teamPage = await srv.get(`/i/${team}`, mia.cookie);
+    assert.equal(teamPage.status, 200);
+    assert.ok(textOf(await teamPage.text()).includes('You are already in Kettenfett RC.'));
+    const teamJoin = await srv.post(`/i/${team}`, mia.cookie);
+    assert.equal(teamJoin.status, 409);
+    assert.ok(textOf(teamJoin.body).includes('You are already in Kettenfett RC.'));
+    assert.deepEqual(memberOf(srv, mia.pid), {pid: mia.pid, role: 'team', teams: ['rollers'], at: iso(NOW)});
+    assert.equal(srv.store.get(CID).invites.length, 1, 'the Team invite stays');
+
+    // a captain's Club invite: the Team member is asked "Join Kettenfett RC as Club?" and becomes Club
+    const club = await inviteByLink(srv, lena, {role: 'club', teams: []});
+    const ask = await srv.get(`/i/${club}`, mia.cookie);
+    assert.equal(ask.status, 200);
+    const askText = textOf(await ask.text());
+    assert.ok(askText.includes('Join Kettenfett RC as Club?') && !askText.includes('You are already in'), askText);
+    const before = clubJson(srv.server.db, CID);
+    const miaRow = personJson(srv.server.db, mia.pid);
+    const res = await srv.post(`/i/${club}`, mia.cookie);
+    assert.equal(res.status, 303, res.body);
+    assert.equal(res.headers.get('location'), '/manage');
+    assert.deepEqual(memberOf(srv, mia.pid), {pid: mia.pid, role: 'club', teams: [], at: iso(NOW)});
+    assert.deepEqual(srv.store.get(CID).invites.map(i => i.role), ['team'], 'the Club invite is used, the Team one stays');
+    assert.deepEqual(srv.store.get(CID).log.at(-1), {at: iso(NOW), what: 'role', label: 'Club', by: mia.pid, whom: mia.pid});
+    assert.notEqual(clubJson(srv.server.db, CID), before);
+    assert.equal(personJson(srv.server.db, mia.pid), miaRow, 'one row: the person is unchanged');
+    const hub = await srv.follow(res, miaAt);
+    assert.deepEqual(hub.flash, {kind: 'ok', text: 'You are Club in Kettenfett RC now.'});
+    assert.ok(activityOf(await settingsOf(srv, lena)).includes('Mia: Role changed: Mia is now Club'));
+    // used: dead
+    assert.equal((await srv.post(`/i/${club}`, mia.cookie)).status, 404);
+
+    // a Club invite to a Club member: refused, the invite stays
+    const again = await inviteByLink(srv, lena, {role: 'club', teams: []});
+    const refused = await srv.post(`/i/${again}`, mia.cookie);
+    assert.equal(refused.status, 409);
+    assert.ok(textOf(refused.body).includes('You are already in Kettenfett RC.'));
+    assert.equal(srv.store.get(CID).invites.length, 2);
+    assert.deepEqual(memberOf(srv, mia.pid).role, 'club');
+});
+
+
+test('not signed in: Sign in by mail from the invite page lands back on the question (link and code); by Discord the same', async t => {
+    const discord = fakeDiscord({c1: {id: ID1, email: null, verified: false}});
+    const {srv, lena, mia} = await setup(t, {discord});
+    srv.store.changePerson(mia.pid, p => {
+        p.discord = {id: ID1, at: iso(NOW - DAY)};
+    });
+    const tok = await inviteByMail(srv, lena);
+    const page = await srv.get(`/i/${tok}`);
+    const body = await page.text();
+    // I4: the Discord button posts to /discord/start, which goes on to discord.com
+    assert.match(page.headers.get('content-security-policy'), /form-action 'self' https:\/\/discord\.com;/);
+    assert.match(body, new RegExp(`<form method="post" action="/discord/start"><input type="hidden" name="purpose" value="signin"><input type="hidden" name="invite" value="${tok}">`));
+    const settle = () => new Promise(r => setImmediate(r));
+    const ask = async (invite = tok) => {
+        const res = await srv.post('/signin', null, {email: 'mia@example.org', invite});
+        assert.equal(res.status, 200);
+        const pair = res.headers.getSetCookie().find(l => l.startsWith('__Host-pl_ask=')).split(';')[0];
+        await settle();
+        const m = srv.mailer.sent.at(-1);
+        assert.deepEqual([m.kind, m.to], ['sign-in', 'mia@example.org']);
+        return {pair, code: CODE_RE.exec(m.text)[1], link: SIGNIN_LINK_RE.exec(m.text)[1]};
+    };
+    const back = async res => {
+        assert.equal(res.status, 303, res.body);
+        assert.equal(res.headers.get('location'), `/i/${tok}`);
+        const me = res.headers.getSetCookie().find(l => l.startsWith('__Host-pl_me=')).split(';')[0];
+        const q = await srv.get(`/i/${tok}`, me);
+        const text = textOf(await q.text());
+        assert.ok(text.includes('Join Kettenfett RC as Team for Rollers?') && text.includes('Join'), text);
+    };
+    // by the code
+    const one = await ask();
+    await back(await srv.post('/signin/code', one.pair, {code: one.code}));
+    // by the link
+    const two = await ask();
+    await back(await srv.post(`/s/${two.link}`, null));
+    // with Discord
+    const start = await srv.post('/discord/start', null, {purpose: 'signin', invite: tok});
+    assert.equal(start.status, 303);
+    const state = /state=([A-Za-z0-9_-]{22})$/.exec(start.headers.get('location'))[1];
+    const returned = await srv.get(`/discord/back?code=c1&state=${state}`, `__Host-pl_dc=${state}`);
+    await back({status: returned.status, body: await returned.text(), headers: returned.headers});
+    // an invite field that is no token: the sign-in goes to /manage as before
+    const odd = await ask('../manage/delete');
+    const res = await srv.post('/signin/code', odd.pair, {code: odd.code});
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), '/manage');
+    // nothing joined by signing in
+    assert.equal(memberOf(srv, mia.pid), null);
+    assert.equal(srv.store.get(CID).invites.length, 1);
+});
+
+
+test('Review Focus 2: a Join the club refuses (20 members) leaves the invite usable and the person unchanged', async t => {
+    const {srv, lena, mia} = await setup(t);
+    const tok = await inviteByLink(srv, lena);
+    for (let i = 0; i < 19; i++) {
+        addPerson(srv, {name: `Rider ${i}`, email: `rider${i}@example.org`, teams: ['sprockets']});
+    }
+    assert.equal(srv.store.get(CID).members.length, 20);
+    const club = clubJson(srv.server.db, CID);
+    const person = personJson(srv.server.db, mia.pid);
+    const full = await srv.post(`/i/${tok}`, mia.cookie);
+    assert.equal(full.status, 409);
+    assert.ok(textOf(full.body).includes('A club has at most 20 people.'), textOf(full.body));
+    assert.deepEqual(full.headers.getSetCookie(), []);
+    assert.equal(clubJson(srv.server.db, CID), club);
+    assert.equal(personJson(srv.server.db, mia.pid), person);
+    // a write SQLite refuses: an error, and nothing changes in memory either
+    const last = srv.store.get(CID).members.at(-1).pid;
+    srv.store.change(CID, c => {
+        c.members = c.members.filter(m => m.pid !== last);
+    });
+    const back = refuseWrites(srv.server.db, 'clubs');
+    const error = console.error;
+    console.error = () => {};
+    try {
+        const failed = await srv.post(`/i/${tok}`, mia.cookie);
+        assert.equal(failed.status, 500);
+    } finally {
+        console.error = error;
+        back();
+    }
+    assert.equal(memberOf(srv, mia.pid), null);
+    assert.equal(srv.store.get(CID).invites.length, 1);
+    // in 20 clubs: refused, the invite stays
+    for (let i = 0; i < 20; i++) {
+        const other = newClub({id: randomId(10), name: `Club ${i}`, tz: 'Europe/Berlin', now: NOW, startedBy: LENA});
+        other.status = 'active';
+        other.confirmedAt = iso(NOW);
+        addMember(other, mia.pid, {role: 'club'}, NOW);
+        srv.store.changeTogether({club: other}, () => {});
+    }
+    const many = await srv.post(`/i/${tok}`, mia.cookie);
+    assert.equal(many.status, 409);
+    assert.ok(textOf(many.body).includes('You are in 20 clubs, the most there can be.'), textOf(many.body));
+    assert.equal(srv.store.get(CID).invites.length, 1);
+    // room again: the same invite works
+    const lastClub = srv.store.clubsOf(mia.pid)[0].cid;
+    srv.store.change(lastClub, c => {
+        c.members = [];
+    });
+    assert.equal((await srv.post(`/i/${tok}`, mia.cookie)).status, 303);
+    assert.equal(memberOf(srv, mia.pid).role, 'team');
+});
+
+
+test('11 open invites: the 11th is refused; the 11th invite mailed in a day (withdrawing between) is refused and not kept', async t => {
+    const {srv, lena} = await setup(t);
+    for (let i = 0; i < 10; i++) {
+        await inviteByLink(srv, lena);
+    }
+    const eleventh = await srv.post('/manage/people/invite', lena, [['role', 'team'], ['teams', 'rollers'], ['email', '']]);
+    assert.equal(eleventh.status, 400);
+    assert.deepEqual(flashOf(eleventh.body), {kind: 'err', text: 'A club has at most 10 open invites.'});
+    assert.equal(srv.store.get(CID).invites.length, 10);
+    // an expired one makes room
+    srv.clock.now = NOW + 7 * DAY + 1;
+    await inviteByLink(srv, lena);
+    srv.store.change(CID, c => {
+        c.invites = [];
+    });
+    // mailed: 10 a day per club, counted when the mail is queued
+    const withdrawAll = () => srv.store.change(CID, c => {
+        c.invites = [];
+    });
+    for (let i = 0; i < 10; i++) {
+        await inviteByMail(srv, lena, {email: `rider${i}@example.org`});
+        withdrawAll();
+    }
+    const logged = srv.store.get(CID).log.length;
+    const over = await srv.post('/manage/people/invite', lena, [['role', 'club'], ['email', 'kai@example.org']]);
+    assert.equal(over.status, 429);
+    assert.deepEqual(flashOf(over.body), {kind: 'err', text: 'Kettenfett RC has mailed 10 invites today, the most for a day. Make an invite with a link instead, or try again tomorrow.'});
+    assert.equal(srv.mailer.sent.filter(m => m.kind === 'invite').length, 10);
+    assert.deepEqual(srv.store.get(CID).invites, []);
+    assert.equal(srv.store.get(CID).log.length, logged);
+    // a link still works, and the next day the mail again
+    await inviteByLink(srv, lena);
+    srv.clock.now += DAY;
+    await inviteByMail(srv, lena, {email: 'kai@example.org'});
+});
+
+
+// Two older activity lines nobody's name is on: one from before accounts (no `by`), one of the
+// operator's (`by: null`). A refused mail's take-back must leave them as they were.
+const OLD_LINES = ({club: c}) => {
+    c.log.push({at: iso(NOW - DAY), what: 'team-add', team: 'gears', label: 'Gears'});
+    c.log.push({at: iso(NOW - DAY), what: 'operator-opened', by: null});
+};
+const storedLog = srv => JSON.parse(clubJson(srv.server.db, CID)).log;
+
+
+test('a refused invite mail (mailer refuses) leaves no open invite and no "Invite:" log line; the flash says the mail failed', async t => {
+    const {srv, lena} = await setup(t, {refuse: true, before: OLD_LINES});
+    const logBefore = storedLog(srv);
+    assert.ok(logBefore.some(e => e.what === 'team-add' && e.label === 'Gears' && !('by' in e)));
+    assert.ok(logBefore.some(e => e.what === 'operator-opened' && e.by === null));
+    const res = await srv.post('/manage/people/invite', lena, [['role', 'team'], ['teams', 'rollers'], ['email', 'mia@example.org']]);
+    const {flash, page} = await srv.follow(res, lena);
+    assert.deepEqual(flash, {kind: 'err', text: 'The invite mail could not be sent, so no invite was made. Try again later, or make an invite with a link.'});
+    assert.deepEqual(srv.store.get(CID).invites, []);
+    // the stored log is the one from before, entry by entry: no line got Lena's name
+    assert.deepEqual(storedLog(srv), logBefore);
+    assert.deepEqual(srv.store.get(CID).log, logBefore);
+    assert.ok(!activityOf(page).includes('Lena: Operator'), activityOf(page));
+    assert.ok(!activityOf(page).includes('Invite:'));
+    assert.ok(textOf(peopleCard(page)).includes('No open invites.'));
+    // a refused mail counts nothing: ten more go out once the mailer takes them
+    srv.mailer.refuse = false;
+    for (let i = 0; i < 10; i++) {
+        await inviteByMail(srv, lena, {email: `rider${i}@example.org`});
+        srv.store.change(CID, c => {
+            c.invites = [];
+        });
+    }
+});
+
+
+test('a refused Delete club mail stores no confirm token and leaves every older log line as it was', async t => {
+    const {srv, lena} = await setup(t, {refuse: true, before: OLD_LINES});
+    const logBefore = storedLog(srv);
+    const tokensBefore = JSON.parse(clubJson(srv.server.db, CID)).tokens;
+    const res = await srv.post('/manage/delete', lena);
+    const {flash} = await srv.follow(res, lena);
+    assert.equal(flash.kind, 'err');
+    assert.deepEqual(storedLog(srv), logBefore);
+    assert.deepEqual(srv.store.get(CID).log, logBefore);
+    assert.deepEqual(JSON.parse(clubJson(srv.server.db, CID)).tokens, tokensBefore);
+});
+
+
+test('an address that is no address, a Team invite without a team, a role that is none: refused, nothing kept', async t => {
+    const {srv, lena} = await setup(t);
+    const before = clubJson(srv.server.db, CID);
+    for (const [fields, text] of [
+        [[['role', 'team'], ['teams', 'rollers'], ['email', 'not an address']], 'Enter a valid e-mail address, or leave it empty for a link.'],
+        [[['role', 'team'], ['email', '']], 'Pick at least one team for the Team role.'],
+        [[['role', 'team'], ['teams', 'cogs'], ['email', '']], 'Pick at least one team for the Team role.'],
+        [[['role', 'boss'], ['email', '']], 'Choose the Club or the Team role.'],
+    ]) {
+        const res = await srv.post('/manage/people/invite', lena, fields);
+        assert.equal(res.status, 400, JSON.stringify(fields));
+        assert.deepEqual(flashOf(res.body), {kind: 'err', text}, JSON.stringify(fields));
+    }
+    assert.equal(clubJson(srv.server.db, CID), before);
+    assert.equal(srv.mailer.sent.length, 0);
+});
+
+
+test('role change and Remove: Mia becomes Club, then Team again; Remove takes her out at the next request (Review Focus 1: her open page\'s POST gets 403)', async t => {
+    const {srv, lena} = await setup(t);
+    const mia = addPerson(srv, {name: 'Mia', email: 'mia2@example.org', teams: ['rollers']});
+    const club = await srv.follow(await srv.post('/manage/people/role', lena, {person: mia.pid, role: 'club'}), lena);
+    assert.deepEqual(club.flash, {kind: 'ok', text: 'Mia is now Club.'});
+    assert.deepEqual(memberOf(srv, mia.pid), {pid: mia.pid, role: 'club', teams: [], at: iso(NOW)});
+    assert.deepEqual(srv.store.get(CID).log.at(-1), {at: iso(NOW), what: 'role', whom: mia.pid, label: 'Club', by: LENA});
+    assert.ok(activityOf(club.page).includes('Lena: Role changed: Mia is now Club'), activityOf(club.page));
+    const team = await srv.follow(await srv.post('/manage/people/role', lena, [['person', mia.pid], ['role', 'team'], ['teams', 'sprockets'], ['teams', 'rollers']]), lena);
+    assert.deepEqual(team.flash, {kind: 'ok', text: 'Mia is now Team (Rollers, Sprockets).'});
+    assert.deepEqual(memberOf(srv, mia.pid).teams, ['rollers', 'sprockets']);
+    assert.ok(activityOf(team.page).includes('Lena: Role changed: Mia is now Team (Rollers, Sprockets)'));
+    // Team without a team: refused
+    const none = await srv.post('/manage/people/role', lena, {person: mia.pid, role: 'team'});
+    assert.equal(none.status, 400);
+    assert.equal(flashOf(none.body).text, 'Pick at least one team for the Team role.');
+
+    // Mia's page, drawn before she is removed
+    const open = await srv.get('/manage/team/rollers/settings', mia.cookie);
+    assert.equal(open.status, 200);
+    // Remove asks first without confirm=1, and changes nothing
+    const asked = await srv.post('/manage/people/remove', lena, {person: mia.pid});
+    assert.equal(asked.status, 200);
+    assert.ok(textOf(asked.body).includes('Remove Mia from Kettenfett RC?'), textOf(asked.body));
+    assert.notEqual(memberOf(srv, mia.pid), null);
+    const removed = await srv.follow(await srv.post('/manage/people/remove', lena, {person: mia.pid, confirm: '1'}), lena);
+    assert.deepEqual(removed.flash, {kind: 'ok', text: 'Mia is no longer in Kettenfett RC.'});
+    assert.equal(memberOf(srv, mia.pid), null);
+    assert.deepEqual(srv.store.get(CID).log.at(-1), {at: iso(NOW), what: 'removed', whom: mia.pid, by: LENA});
+    assert.ok(activityOf(removed.page).includes('Lena: Removed: Mia'));
+    // in no club now: used and idle from now (the sweep's clock), in the same write
+    const p = srv.store.person(mia.pid);
+    assert.deepEqual([p.usedAt, p.idleFrom], [iso(NOW), iso(NOW)]);
+    assert.equal(JSON.parse(personJson(srv.server.db, mia.pid)).idleFrom, iso(NOW));
+    // her open page: 403, nothing changes; her GET lands on the start page, never a 500
+    const before = clubJson(srv.server.db, CID);
+    const late = await srv.post('/manage/team', mia.cookie, {action: 'rename', team: 'rollers', name: 'Mia Express'});
+    assert.equal(late.status, 403);
+    assert.equal(clubJson(srv.server.db, CID), before);
+    const hub = await srv.get('/manage', mia.cookie);
+    assert.equal(hub.status, 303);
+    assert.equal(hub.headers.get('location'), '/');
+    // removed again (a page left open): 409, nothing changes
+    const again = await srv.post('/manage/people/remove', lena, {person: mia.pid, confirm: '1'});
+    assert.equal(again.status, 409);
+    assert.equal(flashOf(again.body).text, 'This person is no longer in the club. Nothing was changed.');
+    assert.equal(clubJson(srv.server.db, CID), before);
+});
+
+
+test('Remove of a person in another club too: usedAt now, idleFrom stays', async t => {
+    const {srv, lena} = await setup(t);
+    const kai = addPerson(srv, {name: 'Kai', email: 'kai@example.org', teams: ['rollers']});
+    const spokes = secondClub();
+    storeClub(srv.store, spokes);
+    srv.store.change(CID2, c => {
+        addMember(c, kai.pid, {role: 'club'}, NOW);
+    });
+    srv.clock.now = NOW + DAY;
+    await srv.follow(await srv.post('/manage/people/remove', lena, {person: kai.pid, confirm: '1'}), lena);
+    const p = srv.store.person(kai.pid);
+    assert.deepEqual([p.usedAt, p.idleFrom], [iso(NOW + DAY), null]);
+    assert.deepEqual(srv.store.clubsOf(kai.pid).map(x => x.cid), [CID2]);
+});
+
+
+test('Review Focus 5: Lena and Mia both Club; Lena demotes Mia, then Mia\'s page (drawn while both were Club) demoting Lena is refused; the last Club person cannot demote or remove herself: "Give the Club role to someone first, or delete the club"', async t => {
+    const {srv, lena} = await setup(t);
+    const mia = addPerson(srv, {name: 'Mia', email: 'mia2@example.org', role: 'club'});
+    // both pages drawn while both are Club: each has the other's forms
+    const lenaPage = peopleCard(await settingsOf(srv, lena));
+    const miaPage = peopleCard(await settingsOf(srv, mia.cookie));
+    assert.ok(lenaPage.includes(`name="person" value="${mia.pid}"`));
+    assert.ok(miaPage.includes(`name="person" value="${LENA}"`));
+    await srv.follow(await srv.post('/manage/people/role', lena, [['person', mia.pid], ['role', 'team'], ['teams', 'rollers']]), lena);
+    const before = clubJson(srv.server.db, CID);
+    for (const [p, fields] of [
+        ['/manage/people/role', [['person', LENA], ['role', 'team'], ['teams', 'rollers']]],
+        ['/manage/people/remove', [['person', LENA], ['confirm', '1']]],
+    ]) {
+        const res = await srv.post(p, mia.cookie, fields);
+        assert.equal(res.status, 403, p);
+        assert.deepEqual(flashOf(res.body), REFUSED, p);
+    }
+    assert.equal(clubJson(srv.server.db, CID), before);
+    assert.equal(memberOf(srv, LENA).role, 'club');
+    // Lena, the last Club person, from her page drawn while Mia was Club: refused in the write
+    for (const [p, fields] of [
+        ['/manage/people/role', [['person', LENA], ['role', 'team'], ['teams', 'rollers']]],
+        ['/manage/people/remove', [['person', LENA], ['confirm', '1']]],
+    ]) {
+        const res = await srv.post(p, lena, fields);
+        assert.equal(res.status, 409, p);
+        assert.deepEqual(flashOf(res.body), {kind: 'err', text: LAST_CLUB}, p);
+    }
+    assert.equal(clubJson(srv.server.db, CID), before);
+    // and her page now has no role form or Remove on her own row (the last Club person's)
+    const now = peopleCard(await settingsOf(srv, lena));
+    assert.ok(!now.includes(`name="person" value="${LENA}"`));
+    assert.ok(now.includes(`name="person" value="${mia.pid}"`));
+});
+
+
+// Lena presses Delete club while Mia is Club too: the confirmation link mailed to her (its token).
+async function lenaDeleteLink(srv, lena) {
+    assert.equal((await srv.post('/manage/delete', lena)).status, 303);
+    const mail = srv.mailer.sent.filter(m => m.kind === 'confirm-delete' && m.to === 'captain@example.org').at(-1);
+    return T_RE.exec(mail.text)[1];
+}
+
+// The delete link `tok` is dead: GET and POST /t/ answer 404 "This link is not valid." and the club
+// stays active.
+async function deadLink(srv, tok) {
+    const get = await srv.get(`/t/${tok}`);
+    assert.equal(get.status, 404);
+    assert.ok(textOf(await get.text()).includes('This link is not valid.'));
+    const res = await srv.post(`/t/${tok}`, null);
+    assert.equal(res.status, 404, res.body.slice(0, 200));
+    assert.ok(textOf(res.body).includes('This link is not valid.'));
+    assert.equal(srv.store.get(CID)?.status, 'active');
+}
+
+const deleteLinksOf = (srv, pid) => srv.store.get(CID).tokens.filter(x => x?.kind === 'confirm' && x.action === 'delete' && x.by === pid);
+
+
+test('I1: Lena\'s delete link dies when Mia demotes her to Team, and stays dead after Mia gives her the Club role back; the club stays', async t => {
+    const {srv, lena} = await setup(t);
+    const mia = addPerson(srv, {name: 'Mia', email: 'mia2@example.org', role: 'club'});
+    const tok = await lenaDeleteLink(srv, lena);
+    // Mia's own demotion (Lena demotes her back later) leaves Lena's link alone
+    assert.equal(deleteLinksOf(srv, LENA).length, 1);
+    await srv.follow(await srv.post('/manage/people/role', mia.cookie, [['person', LENA], ['role', 'team'], ['teams', 'rollers']]), mia.cookie);
+    assert.deepEqual(deleteLinksOf(srv, LENA), [], 'dropped in the same write as the role');
+    await deadLink(srv, tok);
+    await srv.follow(await srv.post('/manage/people/role', mia.cookie, {person: LENA, role: 'club'}), mia.cookie);
+    assert.equal(srv.store.get(CID).members.find(m => m.pid === LENA).role, 'club');
+    await deadLink(srv, tok);
+    // a link of Lena's new press works (asks with its button); a role change of Mia's leaves it
+    const fresh = await lenaDeleteLink(srv, lena);
+    await srv.follow(await srv.post('/manage/people/role', lena, [['person', mia.pid], ['role', 'team'], ['teams', 'rollers']]), lena);
+    assert.equal((await srv.get(`/t/${fresh}`)).status, 200);
+    // and her own step down to Team takes it too
+    await srv.follow(await srv.post('/manage/people/role', lena, {person: mia.pid, role: 'club'}), lena);
+    await srv.follow(await srv.post('/manage/people/role', lena, [['person', LENA], ['role', 'team'], ['teams', 'sprockets']]), lena);
+    await deadLink(srv, fresh);
+});
+
+
+test('I1: Lena\'s delete link dies when Mia removes her, and stays dead after Lena joins again as Club by invite', async t => {
+    const {srv, lena} = await setup(t);
+    const mia = addPerson(srv, {name: 'Mia', email: 'mia2@example.org', role: 'club'});
+    const tok = await lenaDeleteLink(srv, lena);
+    await srv.follow(await srv.post('/manage/people/remove', mia.cookie, {person: LENA, confirm: '1'}), mia.cookie);
+    assert.deepEqual(deleteLinksOf(srv, LENA), []);
+    await deadLink(srv, tok);
+    // Mia invites Lena again as Club; Lena joins
+    const again = await inviteByLink(srv, mia.cookie, {role: 'club'});
+    const joined = await srv.post(`/i/${again}`, lena);
+    assert.equal(joined.status, 303, joined.body);
+    assert.equal(srv.store.get(CID).members.find(m => m.pid === LENA).role, 'club');
+    await deadLink(srv, tok);
+    assert.deepEqual(srv.store.get(CID).members.map(m => m.pid), [mia.pid, LENA]);
+});
+
+
+// F2: open invites end with their maker's Club role. Lena and Max are both Club; Lena makes two
+// invite links (Club, Team), Max one, the operator one (by: null). `act(srv, lena, max)` takes Lena's
+// Club role or her place in the club. Then Lena's two links are dead (also for herself: no way back
+// in as Club with her own link), Max's and the operator's still work, and the club logs one
+// "Invite withdrawn: <role>" per invite of hers, named after `by(max)`.
+async function invitesEndWithMaker(t, act, by) {
+    const {srv, lena, mia} = await setup(t);
+    const max = addPerson(srv, {name: 'Max', email: 'max@example.org', role: 'club'});
+    const own = [await inviteByLink(srv, lena, {role: 'club'}), await inviteByLink(srv, lena, {role: 'team'})];
+    const maxs = await inviteByLink(srv, max.cookie, {role: 'club'});
+    const op = newToken();
+    srv.store.change(CID, c => {
+        addInvite(c, {role: 'club', teams: [], by: null, to: null}, NOW, op);
+    });
+    const at = NOW + 60000;
+    srv.clock.now = at;
+    await act(srv, lena, max);
+    const stored = JSON.parse(clubJson(srv.server.db, CID));
+    assert.deepEqual(stored.invites.map(inv => inv.by), [max.pid, null], 'her invites went in the same write');
+    const withdrawn = stored.log.filter(e => e.what === 'invite-withdrawn');
+    assert.deepEqual(withdrawn, [
+        {at: iso(at), what: 'invite-withdrawn', label: 'Club', by: by(max)},
+        {at: iso(at), what: 'invite-withdrawn', label: 'Team (Rollers)', by: by(max)},
+    ]);
+    for (const tok of own) {
+        for (const r of [await srv.get(`/i/${tok}`, lena), await srv.post(`/i/${tok}`, lena), await srv.get(`/i/${tok}`, mia.cookie)]) {
+            assert.equal(r.status, 404);
+            assert.ok(textOf(typeof r.body === 'string' ? r.body : await r.text()).includes(DEAD));
+        }
+    }
+    assert.equal((await srv.get(`/i/${maxs}`, mia.cookie)).status, 200, 'Max\'s invite still works');
+    assert.equal((await srv.get(`/i/${op.token}`, mia.cookie)).status, 200, 'the operator\'s invite still works');
+    assert.ok(srv.store.get(CID).members.some(m => m.pid === max.pid && m.role === 'club'));
+    return {srv, lena, max};
+}
+
+
+test('F2: Max demotes Lena to Team: her open invites end in the same write ("Max: Invite withdrawn: Club"); she cannot come back as Club with her own link', async t => {
+    const {srv, max} = await invitesEndWithMaker(t, async (srv, lena, max) => {
+        await srv.follow(await srv.post('/manage/people/role', max.cookie, [['person', LENA], ['role', 'team'], ['teams', 'rollers']]), max.cookie);
+    }, max => max.pid);
+    assert.equal(memberOf(srv, LENA).role, 'team');
+    const act = activityOf(await settingsOf(srv, max.cookie));
+    assert.ok(act.includes('Max: Invite withdrawn: Club') && act.includes('Max: Role changed: Lena is now Team (Rollers)'), act);
+});
+
+
+test('F2: a role change that keeps Lena Club, or demotes someone else, leaves her invites', async t => {
+    const {srv, lena} = await setup(t);
+    const max = addPerson(srv, {name: 'Max', email: 'max@example.org', role: 'club'});
+    const tok = await inviteByLink(srv, lena, {role: 'club'});
+    await srv.follow(await srv.post('/manage/people/role', max.cookie, [['person', max.pid], ['role', 'club']]), max.cookie);
+    await srv.follow(await srv.post('/manage/people/role', lena, [['person', max.pid], ['role', 'team'], ['teams', 'rollers']]), lena);
+    assert.deepEqual(srv.store.get(CID).invites.map(inv => inv.by), [LENA]);
+    assert.equal((await srv.get(`/i/${tok}`, lena)).status, 200);
+});
+
+
+test('F2: Max removes Lena: her open invites end in the same write; she cannot rejoin with her own link', async t => {
+    const {srv} = await invitesEndWithMaker(t, async (srv, lena, max) => {
+        await srv.follow(await srv.post('/manage/people/remove', max.cookie, {person: LENA, confirm: '1'}), max.cookie);
+    }, max => max.pid);
+    assert.equal(memberOf(srv, LENA), null);
+});
+
+
+test('F2: Lena leaves: her open invites end in the same write ("Lena: Invite withdrawn: …")', async t => {
+    const {srv} = await invitesEndWithMaker(t, async (srv, lena) => {
+        const res = await srv.post('/account/leave', lena, {club: CID});
+        assert.equal(res.status, 303, res.body);
+    }, () => LENA);
+    assert.equal(memberOf(srv, LENA), null);
+});
+
+
+test('F2: Lena deletes her account: her open invites end in the same write', async t => {
+    const {srv} = await invitesEndWithMaker(t, async (srv, lena) => {
+        assert.equal((await srv.post('/account/delete', lena)).status, 303);
+        const m = srv.mailer.sent.filter(x => x.kind === 'confirm-delete-account' && x.to === 'captain@example.org').at(-1);
+        const tok = T_RE.exec(m.text)[1];
+        const done = await srv.post(`/t/${tok}`, lena);
+        assert.equal(done.status, 200, done.body);
+    }, () => LENA);
+    assert.equal(srv.store.person(LENA), null);
+});
+
+
+test('M8: a removed person who no longer exists reads "someone" in the activity; the one who removed is named', async t => {
+    const {srv, lena} = await setup(t);
+    const mia = addPerson(srv, {name: 'Mia', email: 'mia2@example.org', teams: ['rollers']});
+    await srv.follow(await srv.post('/manage/people/remove', lena, {person: mia.pid, confirm: '1'}), lena);
+    srv.store.changeTogether({pid: mia.pid, dropPerson: true}, () => {});
+    assert.equal(srv.store.person(mia.pid), null);
+    const act = activityOf(await settingsOf(srv, lena));
+    assert.ok(act.includes('Lena: Removed: someone'), act);
+});
+
+
+test('People card: Lena sees addresses and forms; Mia (Team) sees names and roles, no address, no form; the operator view sees it read only', async t => {
+    const {srv, lena} = await setup(t, {env: ADMIN, before: c => allowSupport(c.club, '', NOW)});
+    const mia = addPerson(srv, {name: 'Mia', email: 'mia2@example.org', teams: ['rollers']});
+    await inviteByMail(srv, lena, {email: 'kai@example.org'});
+    const own = peopleCard(await settingsOf(srv, lena));
+    const text = textOf(own);
+    assert.ok(text.includes('People'), text);
+    assert.ok(text.includes('Lena (you) captain@example.org · Club'), text);
+    assert.ok(text.includes('Mia mia2@example.org · Team (Rollers)'), text);
+    // forms: a role form and Remove on Mia's row (Lena is the last Club person: none on hers), Invite, Withdraw
+    assert.equal((own.match(/action="\/manage\/people\/role"/g) ?? []).length, 1);
+    assert.equal((own.match(/action="\/manage\/people\/remove"/g) ?? []).length, 1);
+    assert.match(own, /<form class="stack" method="post" action="\/manage\/people\/invite">/);
+    assert.ok(own.includes('<input type="radio" name="role" value="club">') && own.includes('<input type="radio" name="role" value="team" checked>'));
+    assert.ok(own.includes('<input type="checkbox" name="teams" value="rollers">') && own.includes('<input type="checkbox" name="teams" value="sprockets">'));
+    assert.ok(own.includes('<input type="email" name="email"'));
+    assert.match(own, /action="\/manage\/people\/withdraw"/);
+    // Mia: names and roles, no address, no form, no invites
+    const hers = peopleCard(await settingsOf(srv, mia.cookie));
+    const herText = textOf(hers);
+    assert.ok(herText.includes('Lena Club') && herText.includes('Mia (you) Team (Rollers)'), herText);
+    assert.ok(!hers.includes('@'), herText);
+    assert.ok(!hers.includes('<form'), hers);
+    assert.ok(!herText.includes('Open invites'));
+    // the operator view: read only, with the addresses
+    const op = srv.server.admin.operators.open(CID, srv.store.get(CID).support.at, NOW);
+    const opRes = await srv.get('/manage/settings', `${OPERATOR_COOKIE}=${op}`);
+    assert.equal(opRes.status, 200);
+    const opCard = peopleCard(await opRes.text());
+    const opText = textOf(opCard);
+    assert.ok(opText.includes('captain@example.org') && opText.includes('mia2@example.org'), opText);
+    assert.ok(opText.includes('Team (Rollers) · k…@example.org'), opText);
+    assert.ok(!opCard.includes('<form'), opCard);
+    assert.ok(opText.includes('Not in the operator view.'), opText);
+    assert.ok(!opText.includes('(you)'));
+});
+
+
+// ---- Create account from an invite (Task 8) ----
+
+const CREATE_SENT = 'A mail is on its way to that address. Open its link, or type its code below.';
+const NAME_BAD = 'Your name: 1 to 60 characters.';
+const ACCOUNT_NEW = 'Someone asked to create a Paceline account with this address to join Kettenfett RC.';
+const JOIN_EXISTS = 'You already have a Paceline account: sign in with this address and open the invite again.';
+
+// POST /i/<token>/account with `fields` from a browser without cookies: the answer and its ask
+// cookie (as a Cookie pair), once the mail work after the answer has run.
+async function createAccount(srv, tok, fields) {
+    const res = await srv.post(`/i/${tok}/account`, null, fields);
+    const pair = res.headers.getSetCookie().find(l => l.startsWith('__Host-pl_ask='))?.split(';')[0] ?? null;
+    await new Promise(r => setImmediate(r));
+    return {...res, pair};
+}
+
+// The __Host-pl_me pair an answer sets.
+const meSet = res => res.headers.getSetCookie().find(l => l.startsWith('__Host-pl_me='))?.split(';')[0] ?? null;
+
+
+test('Create account by mail: the neutral answer and code field; the \'account-new\' mail; its code makes Mia\'s account and lands on the question; Join then works', async t => {
+    const {srv, lena} = await setup(t, {withMia: false});
+    const tok = await inviteByMail(srv, lena);
+    // the invite page offers Create account: "Your name" and the address
+    const page = await (await srv.get(`/i/${tok}`)).text();
+    assert.ok(!/<script\b/i.test(page));
+    assert.match(page, new RegExp(`<form class="stack" method="post" action="/i/${tok}/account">`));
+    const form = element(page, `<form class="stack" method="post" action="/i/${tok}/account">`);
+    assert.match(form, /<input type="text" name="name" value="" maxlength="60" required autocomplete="name">/);
+    assert.match(form, /<input type="email" name="email" value="" maxlength="254" required autocomplete="email">/);
+    assert.ok(textOf(form).includes('Create account'), textOf(form));
+    const people = srv.store.people().length;
+
+    const sent = await createAccount(srv, tok, {name: 'Mia', email: ' Mia@example.org '});
+    assert.equal(sent.status, 200, sent.body);
+    assert.ok(sent.pair, 'the ask cookie');
+    assert.ok(!/<script\b/i.test(sent.body));
+    assert.ok(textOf(sent.body).includes(CREATE_SENT), textOf(sent.body));
+    assert.match(sent.body, /<form class="stack" method="post" action="\/signin\/code">/);
+    const mail = srv.mailer.sent.at(-1);
+    assert.deepEqual([mail.kind, mail.to, mail.budget], ['account-new', 'Mia@example.org', 'new']);
+    assert.equal(mail.subject, 'Paceline: create your account to join Kettenfett RC');
+    assert.ok(mail.text.startsWith(ACCOUNT_NEW), mail.text);
+    const code = CODE_RE.exec(mail.text)?.[1];
+    assert.ok(code && SIGNIN_LINK_RE.test(mail.text), mail.text);
+    assert.equal(srv.store.personByAddress('mia@example.org'), null, 'no account before the mailbox proves the address');
+    assert.equal(srv.store.people().length, people);
+
+    // the code: Mia's account (confirmed, the address as typed), this browser signed in, back on the question
+    const used = await srv.post('/signin/code', sent.pair, {code});
+    assert.equal(used.status, 303, used.body);
+    assert.equal(used.headers.get('location'), `/i/${tok}`);
+    const me = meSet(used);
+    assert.ok(me);
+    const mia = srv.store.personByAddress('mia@example.org');
+    assert.ok(mia, 'the account');
+    assert.deepEqual({name: mia.name, email: mia.email, confirmedAt: mia.confirmedAt, discord: mia.discord},
+        {name: 'Mia', email: 'Mia@example.org', confirmedAt: iso(NOW), discord: null});
+    assert.deepEqual(mia.tokens.filter(x => x.kind === 'device').map(d => d.via), ['mail']);
+    assert.equal(JSON.parse(personJson(srv.server.db, mia.id)).email, 'Mia@example.org', 'stored as typed, not lower-cased');
+    assert.deepEqual(srv.store.clubsOf(mia.id), [], 'not in the club yet');
+    assert.equal(srv.store.get(CID).invites.length, 1, 'the invite is not used by making the account');
+    const ask = await srv.get(`/i/${tok}`, me);
+    assert.ok(textOf(await ask.text()).includes('Join Kettenfett RC as Team for Rollers?'));
+    // Join, its own step
+    const joined = await srv.post(`/i/${tok}`, me);
+    assert.equal(joined.status, 303, joined.body);
+    assert.equal(joined.headers.get('location'), '/manage');
+    assert.deepEqual(memberOf(srv, mia.id), {pid: mia.id, role: 'team', teams: ['rollers'], at: iso(NOW)});
+    assert.deepEqual(srv.store.get(CID).invites, []);
+
+    // by the link: Kai's account the same way, from another invite
+    const other = await inviteByLink(srv, lena, {role: 'club'});
+    const kaiSent = await createAccount(srv, other, {name: 'Kai', email: 'kai@example.org'});
+    assert.equal(kaiSent.status, 200);
+    const kaiMail = srv.mailer.sent.at(-1);
+    assert.deepEqual([kaiMail.kind, kaiMail.to], ['account-new', 'kai@example.org']);
+    const link = SIGNIN_LINK_RE.exec(kaiMail.text)[1];
+    const opened = await srv.get(`/s/${link}`);
+    assert.equal(opened.status, 200, 'the link page: a button, nothing made');
+    assert.equal(srv.store.personByAddress('kai@example.org'), null);
+    const byLink = await srv.post(`/s/${link}`, null);
+    assert.equal(byLink.status, 303);
+    assert.equal(byLink.headers.get('location'), `/i/${other}`);
+    const kai = srv.store.personByAddress('kai@example.org');
+    assert.deepEqual([kai?.name, kai?.confirmedAt], ['Kai', iso(NOW)]);
+    assert.ok(textOf(await (await srv.get(`/i/${other}`, meSet(byLink))).text()).includes('Join Kettenfett RC as Club?'));
+    // the link works once
+    assert.equal((await srv.post(`/s/${link}`, null)).status, 404);
+    assert.equal(srv.store.people().filter(p => p.email === 'kai@example.org').length, 1);
+    // an address that got an account between the mail and its use: that account signs in, no second one
+    const third = await inviteByLink(srv, lena);
+    const late = await createAccount(srv, third, {name: 'Ida', email: 'ida@example.org'});
+    const lateCode = CODE_RE.exec(srv.mailer.sent.at(-1).text)[1];
+    const ida = newcomer(srv, {name: 'Ida Early', email: 'ida@example.org'});
+    const lateUsed = await srv.post('/signin/code', late.pair, {code: lateCode});
+    assert.equal(lateUsed.status, 303);
+    assert.equal(lateUsed.headers.get('location'), `/i/${third}`);
+    assert.equal(srv.store.people().filter(p => p.email.toLowerCase() === 'ida@example.org').length, 1);
+    assert.equal(srv.store.person(ida.pid).name, 'Ida Early', 'that person, as it was');
+    assert.equal(srv.store.person(ida.pid).tokens.filter(x => x.kind === 'device').length, 2, 'signed in as Ida');
+});
+
+
+test('Create account with an address that has an account: the same answer, the \'join-exists\' mail, no request', async t => {
+    const {srv, lena, mia} = await setup(t);
+    const tok = await inviteByMail(srv, lena);
+    const before = personJson(srv.server.db, mia.pid);
+    const requests = srv.server.web.signins.size();
+    const known = await createAccount(srv, tok, {name: 'Someone', email: 'MIA@example.org'});
+    assert.equal(known.status, 200);
+    const mail = srv.mailer.sent.at(-1);
+    assert.deepEqual([mail.kind, mail.to, mail.budget], ['join-exists', 'mia@example.org', 'signin']);
+    assert.ok(mail.text.startsWith(JOIN_EXISTS), mail.text);
+    assert.ok(mail.text.includes(`${PUBLIC_URL}/signin\n`), mail.text);
+    assert.ok(!CODE_RE.test(mail.text) && !SIGNIN_LINK_RE.test(mail.text) && !I_RE.test(mail.text), 'no code, no sign-in link, no invite link');
+    assert.equal(srv.server.web.signins.size(), requests, 'no request');
+    assert.equal(personJson(srv.server.db, mia.pid), before, 'the account is unchanged, its name too');
+    // the same answer as for an address without an account
+    const fresh = await createAccount(srv, tok, {name: 'Kai', email: 'kai@example.org'});
+    assert.equal(fresh.status, 200);
+    assert.equal(known.body, fresh.body);
+    assert.equal(srv.mailer.sent.at(-1).kind, 'account-new');
+    // a code typed on the first page finds nothing
+    const wrong = await srv.post('/signin/code', known.pair, {code: '123456'});
+    assert.equal(wrong.status, 400);
+    assert.equal(meSet(wrong), null);
+});
+
+
+test('"Your name" is required', async t => {
+    const {srv, lena} = await setup(t, {withMia: false});
+    const tok = await inviteByMail(srv, lena);
+    const mails = srv.mailer.sent.length;
+    for (const name of ['', '   ', 'x'.repeat(61)]) {
+        const res = await createAccount(srv, tok, {name, email: 'mia@example.org'});
+        assert.equal(res.status, 400, JSON.stringify(name));
+        assert.ok(textOf(res.body).includes(NAME_BAD), textOf(res.body));
+        assert.ok(textOf(res.body).includes('Join Kettenfett RC as Team for Rollers?'), 'the invite page');
+        assert.ok(res.body.includes('value="mia@example.org"'), 'the address as typed');
+        assert.equal(res.pair, null, 'no ask');
+    }
+    // an address that is none: told on the page as well
+    const bad = await createAccount(srv, tok, {name: 'Mia', email: 'not an address'});
+    assert.equal(bad.status, 400);
+    assert.ok(textOf(bad.body).includes('Enter an e-mail address'), textOf(bad.body));
+    await new Promise(r => setImmediate(r));
+    assert.equal(srv.mailer.sent.length, mails, 'nothing mailed');
+    // cross-site, and a dead invite
+    assert.equal((await srv.post(`/i/${tok}/account`, null, {name: 'Mia', email: 'mia@example.org'}, {site: 'cross-site'})).status, 403);
+    const dead = await srv.post('/i/AbCdEfGhIjKlMnOpQrStUv/account', null, {name: 'Mia', email: 'mia@example.org'});
+    assert.equal(dead.status, 404);
+    assert.ok(textOf(dead.body).includes(DEAD));
+    assert.equal((await srv.get(`/i/${tok}/account`)).status, 405);
+    // the sign-in limits of the client: the 6th ask in an hour gets the same answer and no mail
+    for (let i = 0; i < 5; i++) {
+        assert.equal((await createAccount(srv, tok, {name: 'Mia', email: `mia${i}@example.org`})).status, 200);
+    }
+    const sent = srv.mailer.sent.length;
+    const over = await createAccount(srv, tok, {name: 'Mia', email: 'mia9@example.org'});
+    assert.equal(over.status, 200);
+    assert.ok(textOf(over.body).includes(CREATE_SENT));
+    assert.equal(srv.mailer.sent.length, sent);
+    assert.equal(srv.store.personByAddress('mia9@example.org'), null);
+});
+
+
+test('Fix 1: Create account mails come from the \'new\' budget: made-up addresses use up no sign-in mail (real mail budgets)', async t => {
+    const log = [];
+    let real;
+    const {srv, lena} = await setup(t, {withMia: false, mailer: clock => {
+        // a server that sends 3 sign-in mails a day in all (MAIL_MAX_PER_DAY); 'new' has its own 50
+        real = makeMailer({cfg: readConfig({DATA_DIR: '/nonexistent', ...ENV, MAIL_MAX_PER_DAY: '3'}), now: () => clock.now, transport: async () => ({code: 250})});
+        return {...real, send(m) {
+            const ok = real.send(m);
+            log.push([m.kind, m.budget, ok]);
+            return ok;
+        }};
+    }});
+    t.after(() => real.close());
+    const tok = await inviteByLink(srv, lena);
+    const settle = () => new Promise(r => setImmediate(r));
+    // three made-up addresses, as many as the server's sign-in mails of a day: each mailed from 'new'
+    for (let i = 0; i < 3; i++) {
+        assert.equal((await createAccount(srv, tok, {name: 'Kai', email: `kai${i}@example.org`})).status, 200);
+    }
+    assert.deepEqual(log, [['account-new', 'new', true], ['account-new', 'new', true], ['account-new', 'new', true]]);
+    // the captain's own sign-in mail still goes out
+    assert.equal((await srv.post('/signin', null, {email: 'captain@example.org'})).status, 200);
+    await settle();
+    assert.deepEqual(log.at(-1), ['sign-in', 'signin', true], 'the sign-in mails are untouched');
+    // the sign-in mails of the day used up: Create account still mails
+    for (let i = 0; i < 2; i++) {
+        assert.ok(real.send({kind: 'sign-in', to: `fill${i}@example.org`, subject: 's', text: 't', budget: 'signin'}));
+    }
+    assert.equal(real.send({kind: 'sign-in', to: 'fill9@example.org', subject: 's', text: 't', budget: 'signin'}), false, 'signin is full');
+    await createAccount(srv, tok, {name: 'Kai', email: 'kai3@example.org'});
+    assert.deepEqual(log.at(-1), ['account-new', 'new', true]);
+    // 'new' used up (50 a day): Create account mails nothing and opens no request
+    for (let i = 0; real.send({kind: 'confirm-club', to: `club${i}@example.org`, subject: 's', text: 't', budget: 'new'}); i++) {
+        assert.ok(i < 50);
+    }
+    srv.clock.now = NOW + 3600 * 1000 + 1;
+    const requests = srv.server.web.signins.size();
+    const refused = await createAccount(srv, tok, {name: 'Kai', email: 'kai4@example.org'});
+    assert.equal(refused.status, 200, 'the same answer');
+    assert.deepEqual(log.at(-1), ['account-new', 'new', false]);
+    assert.equal(srv.server.web.signins.size(), requests, 'no request without its mail');
+});
+
+
+test('Fix 2: Create account recovery: the code page carries the invite; Send another mail and a wrong or dead code lead back to the invite page, which asks again', async t => {
+    const {srv, lena} = await setup(t, {withMia: false});
+    const tok = await inviteByLink(srv, lena);
+    const sent = await createAccount(srv, tok, {name: 'Mia', email: 'mia@example.org'});
+    const code = CODE_RE.exec(srv.mailer.sent.at(-1).text)[1];
+    const onCodePage = body => {
+        assert.match(body, new RegExp(`<form class="stack" method="post" action="/signin/code"><input type="hidden" name="invite" value="${tok}">`));
+        assert.ok(body.includes(`<a class="uplink" href="/i/${tok}">`) && textOf(body).includes('Send another mail'), body);
+        assert.ok(!body.includes('href="/signin"'), 'not the Sign in page, which mails no address without an account');
+    };
+    onCodePage(sent.body);
+    // Send another mail: the invite page, whose form asks again and mails again
+    const page = await (await srv.get(`/i/${tok}`)).text();
+    assert.ok(page.includes(`action="/i/${tok}/account"`));
+    await createAccount(srv, tok, {name: 'Mia', email: 'mia@example.org'});
+    assert.equal(srv.mailer.sent.filter(m => m.kind === 'account-new').length, 2);
+    // a wrong code: the code page again, with the way back
+    const bad = code === '000000' ? '111111' : '000000';
+    for (let i = 1; i < 5; i++) {
+        const wrong = await srv.post('/signin/code', sent.pair, {code: bad, invite: tok});
+        assert.equal(wrong.status, 400);
+        assert.ok(textOf(wrong.body).includes('That code is wrong or has expired.'));
+        onCodePage(wrong.body);
+    }
+    // the 5th: the invite page with "Too many wrong codes. Ask for a new mail." and its Create account form
+    const dead = await srv.post('/signin/code', sent.pair, {code: bad, invite: tok});
+    assert.equal(dead.status, 400);
+    const deadText = textOf(dead.body);
+    assert.ok(deadText.includes('Too many wrong codes. Ask for a new mail.') && deadText.includes('Join Kettenfett RC as Team for Rollers?'), deadText);
+    assert.ok(dead.body.includes(`action="/i/${tok}/account"`));
+    assert.equal(srv.store.personByAddress('mia@example.org'), null);
+    // a code page without an invite (a plain sign-in) keeps the Sign in page
+    const plain = await srv.post('/signin/code', 'x=1', {code: bad});
+    assert.ok(plain.body.includes('href="/signin"') && !plain.body.includes('name="invite"'));
+});
+
+
+test('Fix 2: Create account: the mail\'s link once expired or used leads back to the invite page, which asks again', async t => {
+    const {srv, lena} = await setup(t, {withMia: false});
+    const tok = await inviteByLink(srv, lena);
+    const LINK_DEAD = 'This sign-in link has expired or was used. Ask for a new mail.';
+    const onInvitePage = async (res, what) => {
+        const body = typeof res.body === 'string' ? res.body : await res.text();
+        assert.equal(res.status, 404, what);
+        const text = textOf(body);
+        assert.ok(text.includes(LINK_DEAD) && text.includes('Join Kettenfett RC as Team for Rollers?'), `${what}: ${text}`);
+        assert.ok(body.includes(`action="/i/${tok}/account"`), what);
+    };
+    await createAccount(srv, tok, {name: 'Mia', email: 'mia@example.org'});
+    const link = SIGNIN_LINK_RE.exec(srv.mailer.sent.at(-1).text)[1];
+    srv.clock.now = NOW + 15 * 60 * 1000;
+    await onInvitePage(await srv.get(`/s/${link}`), 'GET, expired');
+    srv.server.web.sweep(srv.clock.now);
+    await onInvitePage(await srv.get(`/s/${link}`), 'GET, expired and swept');
+    await onInvitePage(await srv.post(`/s/${link}`, null), 'POST, expired');
+    assert.equal(srv.store.personByAddress('mia@example.org'), null);
+    // used: a second click
+    await createAccount(srv, tok, {name: 'Mia', email: 'mia@example.org'});
+    const second = SIGNIN_LINK_RE.exec(srv.mailer.sent.at(-1).text)[1];
+    assert.equal((await srv.post(`/s/${second}`, null)).status, 303);
+    await onInvitePage(await srv.post(`/s/${second}`, null), 'POST, used');
+    // a plain sign-in link that died: the Sign in page, as before
+    await srv.post('/signin', null, {email: 'mia@example.org'});
+    await new Promise(r => setImmediate(r));
+    const plain = SIGNIN_LINK_RE.exec(srv.mailer.sent.at(-1).text)[1];
+    assert.equal(srv.mailer.sent.at(-1).kind, 'sign-in');
+    srv.clock.now += 15 * 60 * 1000;
+    const res = await srv.post(`/s/${plain}`, null);
+    assert.equal(res.status, 404);
+    assert.ok(res.body.includes('action="/signin"') && !res.body.includes('action="/i/'), res.body);
+});

@@ -187,11 +187,11 @@ function overHtml(club, view, {path, now, planner}) {
 // while [data-hold-reload] is on the page and reloads again once a swap to a version or to nothing
 // took it away), and the page says so (holdNote); a version picked, nothing, or a clean Store
 // result keeps both. Without the script its note says what still works (M11).
-export function cockpitPage(club, slug, {now, seen = {}, others = [], flash = null, refresh = true, planner = null,
+export function cockpitPage(club, slug, {now, seen = {}, others = [], operator = null, teams = null, flash = null, refresh = true, planner = null,
     sel = {kind: 'none'}, choices = null, preview = null}) {
     const view = cockpitView(club, slug, {now, seen, sel});
     const plannerLink = plannerHref(planner, teamShare(club, slug, now));
-    const rows = teamRows(club, {now, seen}, view);
+    const rows = teamRows(club, {now, seen, teams}, view);
     const path = cockpitPath(slug);
     const here = `${path}${selQuery(sel)}`;
     const updated = localHHMM(now, club.tz);
@@ -229,7 +229,7 @@ ${acts ? `
     // the page keeps data-refresh but has no meta refresh (without the script nothing could hold it).
     // has-sel only for a selection in the URL (a phone's sheet); the card nothing picked draws is no sheet
     const cls = ['teampage', 'cockpit', sel.kind !== 'none' ? 'has-sel' : ''].filter(Boolean).join(' ');
-    return captainPage(club, {now, seen, others, here: `/manage/team/${slug}`, herePage: true, rows, bar: switchBar(club, view, rows, now), main,
+    return captainPage(club, {now, seen, others, operator, teams, here: `/manage/team/${slug}`, herePage: true, rows, bar: switchBar(club, view, rows, now), main,
         cls, refresh: reload ? here : null, refreshS: race ? 30 : WAITING_REFRESH_S, noscript: !slots.hold, updated, needsScript: 'cp-needs-js'});
 }
 

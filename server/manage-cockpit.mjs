@@ -12,6 +12,7 @@ import {selectionOf} from './cockpit-view.mjs';
 import {cockpitPage, cockpitFragment, cockpitPath} from './cockpit-page.mjs';
 import {ClubError, entryOf, storeEntry} from './club.mjs';
 import {assignChoices} from './preselect.mjs';
+import {allowed} from './members.mjs';
 import {assignPreview} from './store-form.mjs';
 
 // Retry-After of an answer over the club's parse budget (ctx.web.sheetParses).
@@ -84,11 +85,23 @@ export function previewOf(ctx, cid, club, entry, choices) {
 }
 
 
+// The Store form's choices as the person's role sees them: its team choices only the teams of a
+// Team person (ctx.who.teams; the Club role and the operator view: every team). null stays null.
+function roleChoices(ctx, choices) {
+    const teams = ctx.who?.teams ?? null;
+    return choices === null || teams === null ? choices : {...choices, teams: choices.teams.filter(x => teams.includes(x.slug))};
+}
+
+
 // The Store form of `entry` as the request's query `params` asks (anything with get(k)): {choices,
-// preview, status}. assignChoices' choices and the dry run, counted against the club's parse budget
-// (Ruling 7); over it, status 429 and no preview.
+// preview, status}. assignChoices' choices (its team choices the role's, roleChoices) and the dry
+// run, counted against the club's parse budget (Ruling 7); over it, status 429 and no preview. A
+// `team` the role may not store into (a crafted query of a Team person) is not asked for: the form
+// is drawn for the entry's own team, so no other team's plans, races or preview are drawn.
 export function entryDraw(ctx, cid, club, entry, params) {
-    const choices = assignChoices(club, entry, params, ctx.now);
+    const asked = params.get('team');
+    const query = asked === null || allowed(ctx.who, 'plan', asked) ? params : {get: k => (k === 'team' ? null : params.get(k))};
+    const choices = roleChoices(ctx, assignChoices(club, entry, query, ctx.now));
     if (!ctx.web.sheetParses.allow(cid, ctx.now)) {
         return {choices, preview: null, status: 429};
     }
@@ -121,7 +134,7 @@ export function renderCockpit(ctx, cid, slug, {v = null, e = null, r = null, fla
             flash = budgetFlash();
         }
     }
-    return cockpitPage(club, slug, {...frameOf(ctx, cid), flash, refresh, planner: plannerOf(ctx, club, slug), sel, choices: form.choices, preview: form.preview});
+    return cockpitPage(club, slug, {...frameOf(ctx, cid), flash, refresh, planner: plannerOf(ctx, club, slug), sel, choices: roleChoices(ctx, form.choices), preview: form.preview});
 }
 
 

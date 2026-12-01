@@ -137,6 +137,24 @@ export function hillAt(hills, pos) {
 }
 
 
+// The profile's hill for the live terrain's foresight (terrainlive.mjs `ahead`): {kind, inM} of the
+// first real hill (no roller) that is not behind me yet, kind 'climb' | 'descent', inM the metres to
+// its start, 0 when I am on it already (hillAt's margin either side). null without a position or a
+// next real hill. The live terrain uses it only for 0 <= inM <= PRE_M.
+export function hillAhead(hills, pos) {
+    if (!Number.isFinite(pos)) {
+        return null;
+    }
+    let next = null;
+    for (const h of hills || []) {
+        if (!h.roller && pos <= h.to + HILL_MARGIN_M && (!next || h.from < next.from)) {
+            next = h;
+        }
+    }
+    return next ? {kind: next.kind, inM: pos >= next.from - HILL_MARGIN_M ? 0 : next.from - pos} : null;
+}
+
+
 // Flat parts up to this long inside a climb, or between a climb and its descent, do not end it
 // (user, 23 Nov 2026).
 export const CLIMB_JOIN_M = 1000;

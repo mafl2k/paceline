@@ -1,16 +1,24 @@
-// A club's tokens (spec §4): only the sha256 of a token is stored, the plain token leaves once (by
-// mail, or shown once by the admin). Pure: the functions change the club object they get (the
-// clone inside store.change) and take the time as `now` (ms). Times are stored as ISO strings.
-//   link     one active (expiresAt null) and up to 3 pending, a pending one expires in 24 h
-//   confirm  an address change or deletion, confirmed by the current address, 24 h
-//   email    the new address confirms itself, 24 h
+// The tokens of a club or a person (spec §4, captain accounts): only the sha256 of a token is
+// stored, the plain token leaves once (by mail, or a device's in the __Host-pl_me cookie). Pure: the
+// functions change the object they get (the clone inside a store change) and take the time as `now`
+// (ms). Times are stored as ISO strings. `tokens` of a club:
+//   link     one active (expiresAt null) and up to 3 pending, a pending one expires in 24 h; since
+//            the hard cut a link signs in nobody: a pending one starts its club, the others only
+//            name their club for a sign-in mail to its first Club person (web.mjs)
+//   confirm  a deletion (action 'delete'), confirmed by the address of the person who pressed
+//            Delete (`by`, their pid), 24 h
+// and of a person (people.mjs):
+//   device   a signed-in browser, 30 days renewing (devices.mjs)
+//   confirm  an address change (action 'email'), confirmed by the current address, 24 h; or
+//            the account's delete (action 'delete-account', /account), confirmed by the address, 24 h
+//   email    the new address confirms itself, 24 h (byOperator: the operator's change, /admin)
 // The add* functions take an optional pre-drawn {token, hash} (newToken()), so a route can mail the
 // token first and store it only when the mail was queued.
 import {newToken} from './ids.mjs';
 
 export const TOKEN_MS = 24 * 3600 * 1000;
 export const MAX_PENDING_LINKS = 3;
-const CONFIRM_ACTIONS = ['email', 'delete'];
+const CONFIRM_ACTIONS = ['email', 'delete', 'delete-account'];
 
 const iso = ms => new Date(ms).toISOString();
 
@@ -77,17 +85,21 @@ export function openLink(club, hash, now) {
 }
 
 
-// `email` is the new address for an address change; a deletion keeps none.
-export function addConfirm(club, {action, email}, now, t = newToken()) {
+// `email` is the new address for an address change; a deletion keeps none. `by` (a pid) is who
+// asked: a club's delete link works only while that person still has the Club role (web.mjs).
+// Stored only when given.
+export function addConfirm(club, {action, email, by = null}, now, t = newToken()) {
     if (!CONFIRM_ACTIONS.includes(action)) {
         throw new TypeError(`bad confirm action ${action}`);
     }
-    return add(club, now, t, {kind: 'confirm', action, email: action === 'email' ? email : null});
+    return add(club, now, t, {kind: 'confirm', action, email: action === 'email' ? email : null, ...(by !== null ? {by} : {})});
 }
 
 
-export function addEmailToken(club, email, now, t = newToken()) {
-    return add(club, now, t, {kind: 'email', email});
+// `byOperator`: the operator's address change (/admin): confirming it ends every device of the person
+// and removes its Discord and Google (web.mjs confirmAction). Stored only when set, so a captain's change looks as it did.
+export function addEmailToken(club, email, now, t = newToken(), {byOperator = false} = {}) {
+    return add(club, now, t, {kind: 'email', email, ...(byOperator ? {byOperator: true} : {})});
 }
 
 

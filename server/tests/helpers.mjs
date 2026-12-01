@@ -9,7 +9,7 @@ import {nameKey} from '../ids.mjs';
 import {isDate} from '../time.mjs';
 import {convertClub} from '../club.mjs';
 import {raceOf, racesOf, tidyRaces} from '../races.mjs';
-import {cookieClubs} from '../web.mjs';
+import {principal} from '../web.mjs';
 import {openDb} from '../db.mjs';
 import {openStore} from '../store.mjs';
 
@@ -63,7 +63,8 @@ export function sheet({
 }
 
 
-// An active club in the shape of spec §4. A sheet without `plan` is its own plan. The teams and
+// An active club in the shape of spec §4 (with no Discord link, as the store reads it). A sheet
+// without `plan` is its own plan. The teams and
 // sheets may be given in the 0.3 shape (team.live, team.raceStarts, the event fields on the sheets):
 // the club is converted to races (club.mjs convertClub, at its createdAt) before it is returned.
 export function club({
@@ -76,7 +77,7 @@ export function club({
     }
     const c = {
         id, name, status: 'active', email: 'captain@example.org', tz, createdAt, confirmedAt: createdAt,
-        tokens: [], teams, sheets: stored, log: [], inbox: [],
+        tokens: [], teams, sheets: stored, log: [], inbox: [], discord: null, members: [], invites: [], startedBy: null,
     };
     convertClub(c, Date.parse(c.createdAt));
     return c;
@@ -161,6 +162,8 @@ export function rows(db, sql, ...params) {
 
 // A club's stored JSON text, or null when it has no row.
 export const clubJson = (db, cid) => db.sql.prepare('SELECT json FROM clubs WHERE cid = ?').get(cid)?.json ?? null;
+// A person's stored JSON text (its people row), or null.
+export const personJson = (db, pid) => db.sql.prepare('SELECT json FROM people WHERE pid = ?').get(pid)?.json ?? null;
 
 // Rows written on this connection so far: a delta of 0 means nothing was written.
 export const changes = db => db.sql.prepare('SELECT total_changes() AS n').get().n;
@@ -220,8 +223,10 @@ export function fakeMailer({refuse = false} = {}) {
 // A server on a fresh DATA_DIR and a free port. `clock` is a mutable {now} (as in the store tests);
 // without it the server runs on Date.now. `prepare(dataDir)` runs before the server is created.
 // `mailer` replaces the mail queue (fakeMailer()); a test that sets SMTP_HOST, MAIL_FROM and
-// PUBLIC_URL without one gets a real queue. The start log line is kept out of the test output.
-export async function startServer({env = {}, clock, prepare, mailer = null} = {}) {
+// PUBLIC_URL without one gets a real queue. `discord` and `google` replace the calls to Discord
+// and Google (a fake with authorizeUrl and identify; null: off); left out, the config decides. The
+// start log line is kept out of the test output.
+export async function startServer({env = {}, clock, prepare, mailer = null, discord, google} = {}) {
     const {createServer} = await import('../server.mjs');
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paceline-server-'));
     prepare?.(dataDir);
@@ -229,7 +234,7 @@ export async function startServer({env = {}, clock, prepare, mailer = null} = {}
     console.log = () => {};
     let server;
     try {
-        server = createServer({env: {DATA_DIR: dataDir, ...env}, now: clock ? () => clock.now : Date.now, mailer});
+        server = createServer({env: {DATA_DIR: dataDir, ...env}, now: clock ? () => clock.now : Date.now, mailer, discord, google});
     } finally {
         console.log = log;
     }
@@ -245,12 +250,13 @@ export async function startServer({env = {}, clock, prepare, mailer = null} = {}
 
 
 // The fields of a form a captain page posts to /manage: `fields` plus the hidden club=<id> that
-// every such form carries (withClub in ui.mjs), the club this browser has open (the cookie's
-// active club). Left as they are for another path, without a club the cookie opens, or when
-// `fields` has its own `club` (undefined: sent without one).
-export function pageFields(store, cookie, p, fields) {
+// every such form carries (withClub in ui.mjs), the club this browser works in (principal's
+// circle). Left as they are for another path, without a club the cookie opens, or when
+// `fields` has its own `club` (undefined: sent without one). `now` is the server's clock (a device
+// cookie opens a club only until it expires); without it the wall clock.
+export function pageFields(store, cookie, p, fields, now = Date.now()) {
     const own = Object.hasOwn(fields, 'club');
-    const cid = !own && cookie && /^\/manage(\/|\?|$)/.test(p) ? cookieClubs({headers: {cookie}}, {store})[0]?.circle : undefined;
+    const cid = !own && cookie && /^\/manage(\/|\?|$)/.test(p) ? (principal({headers: {cookie}}, {store, now})?.circle ?? undefined) : undefined;
     const out = cid === undefined ? {...fields} : {club: cid, ...fields};
     for (const [k, v] of Object.entries(out)) {
         if (v === undefined) {

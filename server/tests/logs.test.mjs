@@ -1547,6 +1547,37 @@ test('withoutRiders: the turn clocks\' det (det.turn, det.old) loses his ID; fro
     assert.equal(withoutRiders(clean, gone), clean);
 });
 
+test('withoutRiders: the change signals\' waiting candidate (det.turn.wait.id) loses his ID, the signals stay; others stay', () => {
+    const gone = new Set([HUGO]);
+    const n = Number(HUGO);
+    const obs = {wFrac: 0.5, dv: 3};
+    const turn = id => ({change: null, disp: null, hanging: [], out: [], wait: {id, on: [true, false, null, true], obs}});
+    for (const id of [HUGO, n]) {
+        const tick = withoutRiders({ts: 1, det: {planSig: 'AAAAAA', turn: turn(id)}}, gone);
+        assert.deepEqual(tick.det.turn.wait, {id: null, on: [true, false, null, true], obs}, `as ${typeof id}`);
+        assert.equal(tick.det.planSig, 'AAAAAA');
+    }
+    // another rider waiting, or no candidate: the very same value
+    const other = {det: {turn: turn('1003')}};
+    assert.equal(withoutRiders(other, gone), other);
+    const none = {det: {turn: {change: null, disp: null, hanging: [], out: []}}};
+    assert.equal(withoutRiders(none, gone), none);
+    // a plan code under `sig` stays a plan code (CODE_KEYS), whatever its digits
+    assert.deepEqual(withoutRiders({sig: HUGO, det: {turn: turn(HUGO)}}, gone), {sig: HUGO, det: {turn: turn(null)}});
+});
+
+test('withoutRiders: the in-line score (det.turn.line) loses his ID in out and id; others stay', () => {
+    const gone = new Set([HUGO]);
+    const n = Number(HUGO);
+    for (const id of [HUGO, n]) {
+        const tick = withoutRiders({ts: 1, det: {turn: {hanging: [id, '1003'], line: {out: [id, '1003'], id}}}}, gone);
+        assert.deepEqual(tick.det.turn, {hanging: ['1003'], line: {out: ['1003'], id: null}}, `as ${typeof id}`);
+    }
+    // another rider cut off: the very same value
+    const other = {det: {turn: {hanging: ['1003'], line: {out: ['1003'], id: '1003'}}}};
+    assert.equal(withoutRiders(other, gone), other);
+});
+
 
 test('remove rider: his own uploads go (deleted teams\' too), team-mates\' recordings are rewritten without him, others stay untouched', async t => {
     const a = archiveSetup(t);

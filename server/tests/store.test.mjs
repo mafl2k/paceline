@@ -5,14 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import {openStore, cleanSeen} from '../store.mjs';
 import {openDb, TxAborted} from '../db.mjs';
-import {ClubError, MAX_CLUB_BYTES, newClub, addTeam, uploadSheet, makeLive, setRiderCode, clearRiderCode, addEntry, entryOf, deleteSheet, deleteTeam} from '../club.mjs';
+import {ClubError, MAX_CLUB_BYTES, newClub, addTeam, uploadSheet, makeLive, setRiderCode, clearRiderCode, addEntry, entryOf, deleteSheet, deleteTeam, addLog} from '../club.mjs';
 import {makeLogStore} from '../logs.mjs';
 import {plannedStart, servable} from '../select.mjs';
-import {riderCodeHash} from '../ids.mjs';
+import {riderCodeHash, tokenHash} from '../ids.mjs';
 import {club, sheet, planJson, T, CODE_SECRET, rows, clubJson, changes, refuseWrites, liveId, race, assertRaceShape} from './helpers.mjs';
 import {PRE_RACES, rawClub} from './pre-races.mjs';
 import {mixedTypes, typesOf, ONE_TYPE} from './cockpit-fixture.mjs';
 import {convertClub} from '../club.mjs';
+import {addDevice, DEVICE_MS} from '../devices.mjs';
+import {newPerson, linkWay, MAX_PERSON_BYTES, ACCOUNT_IDLE_MS} from '../people.mjs';
+import {addInvite, INVITE_MS} from '../members.mjs';
 import {tidyRaces} from '../races.mjs';
 
 
@@ -436,6 +439,48 @@ test('change: a failure keeps the old state', () => {
 });
 
 
+test('change with by stamps only the entries it added', () => {
+    const t = setup();
+    try {
+        withTeam(t);
+        const at = iso(t.now());
+        t.store.change(CID, c => {
+            c.log.push({at, what: 'club-rename', label: 'Old'});
+        });
+        const LENA = 'n3c4b7p2q9';
+        const MIA = 'w6x8y2z4k1';
+        t.store.change(CID, c => {
+            c.log.push({at, what: 'team-rename', team: 'rollers', label: 'Rollers A'});
+            c.log.push({at, what: 'invite', label: 'Team (Rollers A)', by: MIA});
+            // an entry that was there before, changed: not stamped
+            c.log[0].label = 'Older';
+        }, {by: LENA});
+        const log = t.store.get(CID).log;
+        assert.equal(log[0].by, undefined, 'an old entry gets no by');
+        assert.deepEqual(log.at(-3), {at, what: 'club-rename', label: 'Old'}, 'nor the one added before');
+        assert.deepEqual(log.at(-2), {at, what: 'team-rename', team: 'rollers', label: 'Rollers A', by: LENA});
+        assert.equal(log.at(-1).by, MIA, 'an entry with its own by keeps it');
+        assert.equal(JSON.parse(clubJson(t.db, CID)).log.at(-2).by, LENA, 'stored');
+        // without by nothing is stamped
+        t.store.change(CID, c => {
+            c.log.push({at, what: 'club-rename', label: 'New'});
+        });
+        assert.equal(Object.hasOwn(t.store.get(CID).log.at(-1), 'by'), false);
+        // a log that drops its oldest entries (MAX_LOG) stamps only the new ones
+        t.store.change(CID, c => {
+            for (let i = 0; i < 205; i++) {
+                addLog(c, {at, what: 'team-rename', team: 'rollers', label: `R${i}`});
+            }
+        }, {by: MIA});
+        const after = t.store.get(CID).log;
+        assert.equal(after.length, 200);
+        assert.ok(after.every(e => e.by === MIA), 'every entry left is one this change added');
+    } finally {
+        cleanup(t);
+    }
+});
+
+
 test('change: an archive whose transaction SQLite ended fails the change', () => {
     // the archive's own SQL hit a full disk: SQLite ended the transaction, so the change must not
     // go on as if only the archive had failed (its UPDATE would autocommit)
@@ -812,7 +857,7 @@ test('tombstones and trash', () => {
         assert.equal(t.open().gone(CID), true);
 
         t.clock.now += 8 * DAY;
-        assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 1, tombstones: 0});
+        assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 1, tombstones: 0, people: 0});
         assert.deepEqual(rows(t.db, 'SELECT cid FROM trash'), []);
         assert.equal(fs.existsSync(path.join(t.dataDir, 'logs', CID)), false);
         assert.deepEqual(t.store.trashed(), []);
@@ -822,7 +867,7 @@ test('tombstones and trash', () => {
 
         t.clock.now += 23 * DAY;
         assert.equal(t.store.gone(CID), false);
-        assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 0, tombstones: 1});
+        assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 0, tombstones: 1, people: 0});
         assert.deepEqual(rows(t.db, 'SELECT cid FROM tombstone_clubs'), []);
         assert.deepEqual(rows(t.db, 'SELECT slug FROM retired_slugs'), [{slug: 'rollers'}]);
         assert.equal(t.open().slugTaken('rollers'), true);
@@ -1253,9 +1298,9 @@ test('pending clubs go after 24 hours', () => {
         t.store.create(newClub({id: CID, name: 'Kettenfett RC', email: 'captain@example.org', tz: 'Europe/Berlin', now: t.now()}));
         t.clock.now += 23 * 3600000;
         t.store.create(newClub({id: CID2, name: 'Spokesmen CC', email: 'captain@example.org', tz: 'Europe/Berlin', now: t.now()}));
-        assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 0, tombstones: 0});
+        assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 0, tombstones: 0, people: 0});
         t.clock.now += 2 * 3600000;
-        assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 1, trash: 0, tombstones: 0});
+        assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 1, trash: 0, tombstones: 0, people: 0});
         assert.equal(t.store.getAny(CID), null);
         assert.equal(clubJson(t.db, CID), null);
         assert.equal(t.store.getAny(CID2).status, 'pending');
@@ -1305,13 +1350,13 @@ test('sweep: only clubs with something to delete are written', () => {
         const json2 = clubJson(t.db, CID2);
         let n = changes(t.db);
         // every used-up plan 7 days after its date, no "last two" any more (plan versions spec §11)
-        assert.deepEqual(t.store.sweep(), {sheets: 4, inbox: 0, pending: 0, trash: 0, tombstones: 0});
+        assert.deepEqual(t.store.sweep(), {sheets: 4, inbox: 0, pending: 0, trash: 0, tombstones: 0, people: 0});
         assert.deepEqual(Object.keys(t.store.get(CID).sheets), []);
         assert.equal(changes(t.db) - n, 1, 'one row written: the club that lost its plans');
         assert.deepEqual(Object.keys(JSON.parse(clubJson(t.db, CID)).sheets), []);
         assert.equal(clubJson(t.db, CID2), json2);
         n = changes(t.db);
-        assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 0, tombstones: 0});
+        assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 0, tombstones: 0, people: 0});
         assert.equal(changes(t.db), n);
         // the dry run only reads: a sweep with nothing to delete clones no club
         const clone = globalThis.structuredClone;
@@ -1321,7 +1366,7 @@ test('sweep: only clubs with something to delete are written', () => {
             return clone(v);
         };
         try {
-            assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 0, tombstones: 0});
+            assert.deepEqual(t.store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 0, tombstones: 0, people: 0});
         } finally {
             globalThis.structuredClone = clone;
         }
@@ -1530,8 +1575,8 @@ test('sweep: whole plans; the used versions are archived, the rest not', () => {
         let warned;
         try {
             warned = captureWarn(() => {
-                assert.deepEqual(store.sweep(), {sheets: 0, inbox: 1, pending: 0, trash: 0, tombstones: 0});
-                assert.deepEqual(store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 0, tombstones: 0});
+                assert.deepEqual(store.sweep(), {sheets: 0, inbox: 1, pending: 0, trash: 0, tombstones: 0, people: 0});
+                assert.deepEqual(store.sweep(), {sheets: 0, inbox: 0, pending: 0, trash: 0, tombstones: 0, people: 0});
             }).warned;
         } finally {
             console.error = error;
@@ -1544,7 +1589,7 @@ test('sweep: whole plans; the used versions are archived, the rest not', () => {
         assert.equal(warned.length, 1, warned.join('\n'));
         assert.deepEqual(Object.keys(store.get(CID).sheets).sort(), ['h00001', 'h00002']);
         fail = false;
-        assert.deepEqual(store.sweep(), {sheets: 2, inbox: 0, pending: 0, trash: 0, tombstones: 0});
+        assert.deepEqual(store.sweep(), {sheets: 2, inbox: 0, pending: 0, trash: 0, tombstones: 0, people: 0});
         assert.deepEqual(Object.keys(store.get(CID).sheets), []);
         const kept = archiveOf(s, 'rollers');
         assert.deepEqual(Object.keys(kept), ['h00001']);
@@ -1678,6 +1723,729 @@ test('damage: a team without races, a race.live outside its race, a version with
             c.teams.rollers.races['2026-11-26'] = {start: null, pinnedEventId: null, eventId: null, boundAt: null, live: null};
             c.teams.rollers.races['2026-11-19'].live = 'ra0002';
         }), /race "rollers" 2026-11-19: live "ra0002" is not a version of that race/);
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+// ---- people (captain accounts) ----
+
+const LENA = 'h7e3a7x3q9';
+const TOM = 'b5n2w8r4c6';
+const MIA = 'm3t6y9d2f5';
+const CID3 = 'm4q7d2s9pk';
+
+const personJson = (db, pid) => db.sql.prepare('SELECT json FROM people WHERE pid = ?').get(pid)?.json ?? null;
+
+function plantPerson(t, pid, data) {
+    t.db.sql.prepare('INSERT INTO people (pid, json) VALUES (?, ?)').run(pid, typeof data === 'string' ? data : JSON.stringify(data));
+}
+
+const lena = (t, extra = {}) => newPerson({id: LENA, name: 'Lena', email: 'captain@example.org', now: t.now(), confirmed: true, ...extra});
+const tom = (t, extra = {}) => newPerson({id: TOM, name: 'Tom', email: 'spokes@example.org', now: t.now(), confirmed: true, ...extra});
+const mia = (t, extra = {}) => newPerson({id: MIA, name: 'Mia', email: 'mia@example.org', now: t.now(), ...extra});
+const member = (t, pid, role = 'club', teams = []) => ({pid, role, teams, at: iso(t.now())});
+
+// An active club (helpers.mjs club) with these members, started by the first.
+function clubWith(t, members, extra = {}) {
+    return {...club(extra), members, invites: [], startedBy: members[0]?.pid ?? null};
+}
+
+// A club row as stored before captain accounts: no members, invites or startedBy.
+function preAccounts(c) {
+    delete c.members;
+    delete c.invites;
+    delete c.startedBy;
+    return c;
+}
+
+// A pending club as Register makes it, started by `pid` and listing it as Club.
+function pendingWith(t, cid, pid, name = 'Rollers CC') {
+    const c = newClub({id: cid, name, email: 'captain@example.org', tz: 'Europe/Berlin', now: t.now(), startedBy: pid});
+    c.members.push(member(t, pid));
+    return c;
+}
+
+const codeIs = code => e => e instanceof ClubError && e.code === code;
+
+
+test('people: created, read back after a restart, found by address in any case, Discord id, Google sub and device hash', () => {
+    const t = setup();
+    try {
+        const p = lena(t, {email: 'Captain@Example.org'});
+        linkWay(p, 'discord', {id: '4711'}, t.now());
+        linkWay(p, 'google', {sub: 'g-lena'}, t.now());
+        const {token} = addDevice(p, {label: 'Safari on iPhone', via: 'mail'}, t.now());
+        const stored = t.store.createPerson(p);
+        assert.equal(stored.id, LENA);
+        t.clock.now -= DAY;
+        t.store.createPerson(tom(t));
+        t.clock.now += DAY;
+
+        const check = store => {
+            assert.equal(store.person(LENA).name, 'Lena');
+            assert.equal(store.person(LENA).email, 'Captain@Example.org', 'the stored spelling stays');
+            for (const a of ['captain@example.org', 'CAPTAIN@EXAMPLE.ORG', 'Captain@Example.org']) {
+                assert.equal(store.personByAddress(a)?.id, LENA, a);
+            }
+            for (const a of ['captain@example.or', ' captain@example.org', 'example.org', '', null, 5]) {
+                assert.equal(store.personByAddress(a), null, String(a));
+            }
+            assert.equal(store.personByDiscord('4711').id, LENA);
+            assert.equal(store.personByDiscord('4712'), null);
+            assert.equal(store.personByGoogle('g-lena').id, LENA);
+            assert.equal(store.personByGoogle('g-tom'), null);
+            const found = store.personToken(tokenHash(token));
+            assert.equal(found.pid, LENA);
+            assert.equal(found.token.kind, 'device');
+            assert.equal(found.token.label, 'Safari on iPhone');
+            assert.equal(store.personToken('nothex'), null);
+            assert.equal(store.personToken(tokenHash('another')), null);
+            assert.equal(store.person('zzzzzzzzzz'), null);
+            assert.equal(store.person(5), null);
+            assert.deepEqual(store.people().map(x => x.id), [TOM, LENA], 'oldest createdAt first');
+        };
+        check(t.store);
+        assert.equal(JSON.parse(personJson(t.db, LENA)).email, 'Captain@Example.org');
+        check(t.open());
+        // an id in use is a programming error, as create's
+        assert.throws(() => t.store.createPerson(lena(t, {email: 'other@example.org'})), /person id h7e3a7x3q9 is in use/);
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('changeTogether: a new person and a new club in one transaction; clubsOf and inAnyClub follow the members', () => {
+    const t = setup();
+    try {
+        let n = changes(t.db);
+        const club0 = newClub({id: CID, name: 'Kettenfett RC', email: 'captain@example.org', tz: 'Europe/Berlin', now: t.now(), startedBy: LENA});
+        const r = t.store.changeTogether({person: lena(t, {confirmed: false}), club: club0}, ({person, clubs, club: c}) => {
+            assert.equal(clubs.size, 0);
+            assert.notEqual(c, club0, 'a clone');
+            c.members.push({pid: person.id, role: 'club', teams: [], at: iso(t.now())});
+            return 'stored';
+        });
+        assert.equal(r, 'stored');
+        assert.equal(changes(t.db) - n, 2, 'the person row and the club row');
+        assert.deepEqual(club0.members, [], 'the caller\'s object is not changed');
+        assert.equal(t.store.getAny(CID).status, 'pending');
+        assert.equal(t.store.inAnyClub(LENA), true, 'a pending club counts');
+        assert.deepEqual(t.store.clubsOf(LENA), [], 'clubsOf lists active clubs only');
+        assert.equal(t.store.person(LENA).confirmedAt, null);
+
+        // the confirm: person and club in one change
+        n = changes(t.db);
+        t.store.changeTogether({pid: LENA, cids: [CID]}, ({person, clubs}) => {
+            const c = clubs.get(CID);
+            c.status = 'active';
+            c.confirmedAt = iso(t.now());
+            person.confirmedAt = iso(t.now());
+        });
+        assert.equal(changes(t.db) - n, 2);
+        assert.deepEqual(t.store.clubsOf(LENA), [{cid: CID, role: 'club', teams: []}]);
+
+        // an older club lists Lena for a team: store.active() order
+        t.store.create(clubWith(t, [member(t, TOM)], {id: CID2, name: 'Spokesmen CC', createdAt: '2026-10-01T10:00:00.000Z'}));
+        t.store.changeTogether({cids: [CID2]}, ({person, clubs}) => {
+            assert.equal(person, null);
+            clubs.get(CID2).members.push(member(t, LENA, 'team', ['rollers']));
+        });
+        const both = [{cid: CID2, role: 'team', teams: ['rollers']}, {cid: CID, role: 'club', teams: []}];
+        assert.deepEqual(t.store.clubsOf(LENA), both);
+        assert.deepEqual(t.store.clubsOf(TOM), [{cid: CID2, role: 'club', teams: []}]);
+        assert.equal(t.store.inAnyClub(TOM), true, 'a member without a person row is still a member');
+        assert.deepEqual(t.open().clubsOf(LENA), both, 'after a restart');
+
+        // store.change re-indexes the members too
+        t.store.change(CID2, c => {
+            c.members = c.members.filter(m => m.pid !== LENA);
+        });
+        assert.deepEqual(t.store.clubsOf(LENA), [{cid: CID, role: 'club', teams: []}]);
+        // trash takes the club out of clubsOf (a trashed club still counts for inAnyClub), restore
+        // brings it back
+        t.store.trash(CID);
+        assert.deepEqual(t.store.clubsOf(LENA), []);
+        assert.equal(t.store.inAnyClub(LENA), true);
+        t.store.restore(CID);
+        assert.deepEqual(t.store.clubsOf(LENA), [{cid: CID, role: 'club', teams: []}]);
+        assert.equal(t.store.inAnyClub(MIA), false);
+        assert.deepEqual(t.store.clubsOf(MIA), []);
+
+        // changePerson
+        assert.equal(t.store.changePerson(LENA, p => {
+            p.name = 'Lena K';
+            return 7;
+        }), 7);
+        assert.equal(t.open().person(LENA).name, 'Lena K');
+        // an unknown person or club
+        assert.throws(() => t.store.changePerson(MIA, () => {}), codeIs('not-found'));
+        assert.throws(() => t.store.changeTogether({cids: [CID3]}, () => {}), codeIs('not-found'));
+        assert.throws(() => t.store.changeTogether({pid: LENA, person: mia(t)}, () => {}), TypeError);
+        assert.throws(() => t.store.changeTogether({club: clubWith(t, [member(t, MIA)], {id: CID})}, () => {}), /club id k7f3q9x2m4 is in use/);
+        assert.throws(() => t.store.changeTogether({pid: LENA}, async () => {}), TypeError);
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('Review Focus 2: a throw in fn, a club over MAX_CLUB_BYTES or a taken address after fn changes neither row (memory and paceline.db, changes(db) unchanged)', () => {
+    const t = setup();
+    try {
+        t.store.createPerson(lena(t));
+        t.store.createPerson(tom(t));
+        t.store.create(clubWith(t, [member(t, LENA)]));
+        const before = {person: structuredClone(t.store.person(LENA)), club: structuredClone(t.store.get(CID))};
+        const rowsBefore = {person: personJson(t.db, LENA), club: clubJson(t.db, CID)};
+        const same = what => {
+            assert.deepEqual(t.store.person(LENA), before.person, what);
+            assert.deepEqual(t.store.get(CID), before.club, what);
+            assert.deepEqual({person: personJson(t.db, LENA), club: clubJson(t.db, CID)}, rowsBefore, what);
+        };
+        // both clones changed first, then the fault
+        const both = (fault) => ({person, clubs}) => {
+            person.name = 'Lena K';
+            clubs.get(CID).name = 'Kettenfett Racing';
+            fault(person, clubs.get(CID));
+        };
+        const cases = [
+            ['a throw in fn', () => {
+                throw new Error('boom');
+            }, /boom/],
+            ['a club over MAX_CLUB_BYTES', (p, c) => {
+                c.name = 'x'.repeat(MAX_CLUB_BYTES + 1);
+            }, codeIs('too-big')],
+            ['a person over MAX_PERSON_BYTES', p => {
+                p.log.push({at: iso(t.now()), what: 'name', label: 'x'.repeat(MAX_PERSON_BYTES)});
+            }, codeIs('too-big')],
+            ['another person\'s address', p => {
+                p.email = 'Spokes@Example.org';
+            }, codeIs('address-taken')],
+            ['a damaged club', (p, c) => {
+                c.members.push(member(t, LENA));
+            }, /store\.changeTogether broke club k7f3q9x2m4: member h7e3a7x3q9 twice/],
+            ['a damaged person', p => {
+                p.tokens = null;
+            }, /store\.changeTogether broke person h7e3a7x3q9: bad tokens/],
+        ];
+        for (const [what, fault, err] of cases) {
+            const n = changes(t.db);
+            assert.throws(() => t.store.changeTogether({pid: LENA, cids: [CID]}, both(fault)), err, what);
+            assert.equal(changes(t.db), n, what);
+            same(what);
+        }
+        // SQLite refuses the club row after the person row was written: both roll back
+        const undo = refuseWrites(t.db, 'clubs');
+        try {
+            assert.throws(() => t.store.changeTogether({pid: LENA, cids: [CID]}, both(() => {})), /test: write refused/);
+        } finally {
+            undo();
+        }
+        same('a refused club write');
+
+        // Register's shape: a new person and a new club, the club too big: neither is stored
+        const n = changes(t.db);
+        assert.throws(() => t.store.changeTogether({person: mia(t), club: pendingWith(t, CID2, MIA)}, ({club: c}) => {
+            c.name = 'x'.repeat(MAX_CLUB_BYTES + 1);
+        }), codeIs('too-big'));
+        assert.equal(changes(t.db), n);
+        assert.equal(t.store.person(MIA), null);
+        assert.equal(t.store.getAny(CID2), null);
+        assert.equal(t.store.personByAddress('mia@example.org'), null);
+        assert.equal(t.store.inAnyClub(MIA), false);
+        assert.equal(personJson(t.db, MIA), null);
+        assert.equal(clubJson(t.db, CID2), null);
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('changeTogether: another person\'s address (other case), Discord id or Google sub is refused with address-taken, discord-taken, google-taken', () => {
+    const t = setup();
+    try {
+        const p = tom(t);
+        linkWay(p, 'discord', {id: '4711'}, t.now());
+        linkWay(p, 'google', {sub: 'g-tom'}, t.now());
+        t.store.createPerson(p);
+        t.store.createPerson(lena(t));
+        const before = personJson(t.db, LENA);
+        const cases = [
+            [x => {
+                x.email = 'SPOKES@example.org';
+            }, 'address-taken'],
+            [x => {
+                x.discord = {id: '4711', at: iso(t.now())};
+            }, 'discord-taken'],
+            [x => {
+                x.google = {sub: 'g-tom', at: iso(t.now())};
+            }, 'google-taken'],
+        ];
+        for (const [fn, code] of cases) {
+            assert.throws(() => t.store.changePerson(LENA, fn), codeIs(code), code);
+            assert.equal(personJson(t.db, LENA), before);
+        }
+        // a new person with a taken address
+        assert.throws(() => t.store.createPerson(mia(t, {email: 'Spokes@Example.ORG'})), codeIs('address-taken'));
+        assert.equal(t.store.person(MIA), null);
+        // the person's own address in another spelling, and its own links, are fine
+        t.store.changePerson(TOM, x => {
+            x.email = 'Spokes@Example.org';
+            x.name = 'Tom B';
+        });
+        assert.equal(t.store.personByAddress('spokes@example.org').name, 'Tom B');
+        // a link that moves: the old value is free again
+        t.store.changePerson(TOM, x => {
+            x.discord = null;
+        });
+        t.store.changePerson(LENA, x => {
+            x.discord = {id: '4711', at: iso(t.now())};
+        });
+        assert.equal(t.store.personByDiscord('4711').id, LENA);
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('changeTogether: dropPerson deletes the row and its index entries; a club clone that lost sheets throws TypeError', () => {
+    const t = setup();
+    try {
+        const p = lena(t);
+        linkWay(p, 'discord', {id: '4711'}, t.now());
+        linkWay(p, 'google', {sub: 'g-lena'}, t.now());
+        const {token} = addDevice(p, {label: 'Safari on iPhone', via: 'mail'}, t.now());
+        t.store.createPerson(p);
+        const {slug, id} = withTeam(t);
+        t.store.change(CID, c => {
+            c.members = [member(t, LENA), member(t, TOM)];
+            c.invites = [];
+        });
+
+        // Leave and delete the account in one change: the club loses Lena, the row goes
+        t.store.changeTogether({pid: LENA, cids: [CID], dropPerson: true}, ({person, clubs}) => {
+            assert.equal(person.id, LENA);
+            clubs.get(CID).members = clubs.get(CID).members.filter(m => m.pid !== LENA);
+        });
+        const gone = store => {
+            assert.equal(store.person(LENA), null);
+            assert.equal(store.personByAddress('captain@example.org'), null);
+            assert.equal(store.personByDiscord('4711'), null);
+            assert.equal(store.personByGoogle('g-lena'), null);
+            assert.equal(store.personToken(tokenHash(token)), null);
+            assert.equal(store.inAnyClub(LENA), false);
+            assert.deepEqual(store.people(), []);
+        };
+        gone(t.store);
+        assert.equal(personJson(t.db, LENA), null);
+        gone(t.open());
+        // the address is free for a new account
+        t.store.createPerson(lena(t));
+        assert.throws(() => t.store.changeTogether({person: mia(t), dropPerson: true}, () => {}), TypeError);
+
+        // a version taken out (its race no longer points to it): this primitive never archives
+        const date = t.store.get(CID).sheets[id].date;
+        const json = clubJson(t.db, CID);
+        assert.throws(() => t.store.changeTogether({cids: [CID]}, ({clubs}) => {
+            const c = clubs.get(CID);
+            c.teams[slug].races[date].live = null;
+            delete c.sheets[id];
+        }), TypeError);
+        assert.ok(t.store.get(CID).sheets[id]);
+        assert.equal(clubJson(t.db, CID), json);
+        // one taken out and another put in its place is a loss too
+        assert.throws(() => t.store.changeTogether({cids: [CID]}, ({clubs}) => {
+            const c = clubs.get(CID);
+            c.sheets.zz0001 = {...c.sheets[id], plan: 'zz0001'};
+            c.teams[slug].races[date].live = 'zz0001';
+            delete c.sheets[id];
+        }), TypeError);
+        assert.equal(clubJson(t.db, CID), json);
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('changeTogether: dropPending removes a pending club with the person in one transaction; an active one is refused', () => {
+    const t = setup();
+    try {
+        t.store.createPerson(lena(t));
+        t.store.create(pendingWith(t, CID3, LENA));
+        t.store.create(clubWith(t, [member(t, LENA)]));
+        assert.throws(() => t.store.changeTogether({pid: LENA, dropPending: [CID], dropPerson: true}, () => {}), TypeError);
+        assert.ok(t.store.get(CID));
+        assert.ok(t.store.person(LENA));
+        assert.throws(() => t.store.changeTogether({dropPending: [CID2]}, () => {}), codeIs('not-found'));
+
+        // a refused write keeps the pending club and the person
+        const undo = refuseWrites(t.db, 'people');
+        try {
+            assert.throws(() => t.store.changeTogether({pid: LENA, cids: [CID], dropPending: [CID3], dropPerson: true}, ({clubs}) => {
+                clubs.get(CID).members = [];
+            }), /test: write refused/);
+        } finally {
+            undo();
+        }
+        assert.equal(t.store.getAny(CID3).status, 'pending');
+        assert.ok(clubJson(t.db, CID3));
+        assert.ok(t.store.person(LENA));
+
+        // Delete account: its active club left (another Club person stays), its pending club dropped
+        t.store.change(CID, c => {
+            c.members.push(member(t, TOM));
+        });
+        t.store.changeTogether({pid: LENA, cids: [CID], dropPending: [CID3], dropPerson: true}, ({clubs}) => {
+            assert.equal(clubs.has(CID3), false, 'a dropped club is not handed to fn');
+            const c = clubs.get(CID);
+            c.members = c.members.filter(m => m.pid !== LENA);
+        });
+        assert.equal(t.store.getAny(CID3), null);
+        assert.equal(clubJson(t.db, CID3), null);
+        assert.equal(t.store.person(LENA), null);
+        assert.equal(t.store.inAnyClub(LENA), false);
+        assert.deepEqual(t.store.get(CID).members.map(m => m.pid), [TOM]);
+        assert.equal(t.store.pendingCount(), 0);
+        assert.equal(t.open().getAny(CID3), null);
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('startedCount counts active and pending clubs, not trashed ones', () => {
+    const t = setup();
+    try {
+        t.store.create(clubWith(t, [member(t, LENA)]));
+        t.store.create(clubWith(t, [member(t, LENA)], {id: CID2, name: 'Spokesmen CC'}));
+        t.store.create(pendingWith(t, CID3, LENA));
+        t.store.create(clubWith(t, [member(t, TOM), member(t, LENA)], {id: 'p2m8c4t1v9', name: 'Rollers RC'}));
+        assert.equal(t.store.startedCount(LENA), 3);
+        assert.equal(t.store.startedCount(TOM), 1);
+        assert.equal(t.store.startedCount(MIA), 0);
+        t.store.trash(CID2);
+        assert.equal(t.store.startedCount(LENA), 2);
+        t.store.restore(CID2);
+        assert.equal(t.store.startedCount(LENA), 3);
+        t.store.removePending(CID3);
+        assert.equal(t.store.startedCount(LENA), 2);
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('removePending with its person deletes both in one transaction; a person who is in another club stays', () => {
+    const t = setup();
+    try {
+        t.store.createPerson(lena(t, {confirmed: false}));
+        t.store.create(pendingWith(t, CID, LENA));
+        // a refused person delete keeps the club too
+        const undo = refuseWrites(t.db, 'people');
+        try {
+            assert.throws(() => t.store.removePending(CID, {person: LENA}), /test: write refused/);
+        } finally {
+            undo();
+        }
+        assert.equal(t.store.getAny(CID).status, 'pending');
+        assert.ok(clubJson(t.db, CID));
+        assert.ok(t.store.person(LENA));
+
+        assert.equal(t.store.removePending(CID, {person: LENA}), true);
+        assert.equal(t.store.getAny(CID), null);
+        assert.equal(t.store.person(LENA), null);
+        assert.equal(t.store.personByAddress('captain@example.org'), null);
+        assert.equal(clubJson(t.db, CID), null);
+        assert.equal(personJson(t.db, LENA), null);
+
+        // Tom is in an active club too: he stays
+        t.store.createPerson(tom(t));
+        t.store.create(clubWith(t, [member(t, TOM)], {id: CID3, name: 'Spokesmen CC'}));
+        t.store.create(pendingWith(t, CID2, TOM));
+        assert.equal(t.store.removePending(CID2, {person: TOM}), true);
+        assert.equal(t.store.getAny(CID2), null);
+        assert.ok(t.store.person(TOM));
+        assert.ok(personJson(t.db, TOM));
+        assert.deepEqual(t.store.clubsOf(TOM), [{cid: CID3, role: 'club', teams: []}]);
+        // an active club is not removed, its person neither
+        assert.equal(t.store.removePending(CID3, {person: TOM}), false);
+        assert.ok(t.store.person(TOM));
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('sweep: an expired device of a person is logged on the person (device-expired) and dropped; a person never confirmed in no club goes; a confirmed one in no club goes 30 days after its last device ran out (idleFrom, set by that sweep), not before; one in a pending club stays', () => {
+    const t = setup();
+    try {
+        const t0 = t.now();
+        const p = lena(t);
+        addDevice(p, {label: 'Safari on iPhone', via: 'mail'}, t0);
+        t.store.createPerson(p);
+        t.store.createPerson(mia(t));                       // never confirmed, in no club
+        t.store.createPerson(tom(t, {confirmed: false}));   // registering: in a pending club
+        t.store.create(pendingWith(t, CID, TOM));
+        // Ben: confirmed, no device, in an active club
+        const BEN = 'r8k2v6n4w1';
+        t.store.createPerson(newPerson({id: BEN, name: 'Ben', email: 'ben@example.org', now: t0, confirmed: true}));
+        t.store.create(clubWith(t, [member(t, BEN)], {id: CID2, name: 'Spokesmen CC'}));
+
+        let out = t.store.sweep();
+        assert.equal(out.people, 1);
+        assert.equal(t.store.person(MIA), null);
+        assert.equal(personJson(t.db, MIA), null);
+        assert.ok(t.store.person(TOM), 'in a pending club');
+        assert.ok(t.store.person(LENA), 'a live device');
+        // nothing to do: nothing written
+        let n = changes(t.db);
+        assert.equal(t.store.sweep().people, 0);
+        assert.equal(changes(t.db), n);
+
+        // the device ran out an hour ago: logged on Lena, dropped, idleFrom set; she stays (her usedAt
+        // is 30 days and an hour old: without idleFrom she would go now). Tom's pending club went
+        // after 24 hours, and he with it (never confirmed, in no club).
+        const ranOut = t0 + DEVICE_MS;
+        t.clock.now = ranOut + 3600000;
+        out = t.store.sweep();
+        assert.equal(out.pending, 1);
+        assert.equal(out.people, 1);
+        assert.equal(t.store.person(TOM), null);
+        const l = t.store.person(LENA);
+        assert.deepEqual(l.tokens, []);
+        assert.deepEqual(l.log, [{at: iso(t.now()), what: 'device-expired', label: 'Safari on iPhone'}]);
+        assert.equal(l.idleFrom, iso(t.now()));
+        assert.equal(l.usedAt, iso(t0));
+        assert.deepEqual(JSON.parse(personJson(t.db, LENA)).idleFrom, l.idleFrom);
+
+        // 30 days after the device ran out (less a minute): still there, and nothing written
+        t.clock.now = t.now() + ACCOUNT_IDLE_MS - 60000;
+        n = changes(t.db);
+        assert.equal(t.store.sweep().people, 0);
+        assert.equal(changes(t.db), n);
+        assert.ok(t.store.person(LENA));
+        // a little later she goes
+        t.clock.now += 120000;
+        assert.equal(t.store.sweep().people, 1);
+        assert.equal(t.store.person(LENA), null);
+        assert.equal(personJson(t.db, LENA), null);
+        assert.equal(t.store.personByAddress('captain@example.org'), null);
+        // Ben, in an active club, stays however long
+        assert.ok(t.store.person(BEN));
+        assert.equal(t.open().person(LENA), null);
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('sweep: a member of a trashed club is not swept; a restore finds its person', () => {
+    const t = setup();
+    try {
+        const old = t.now() - 40 * DAY;
+        t.store.createPerson(lena(t));
+        t.store.createPerson(newPerson({id: MIA, name: 'Mia', email: 'mia@example.org', now: old, confirmed: true}));   // used 40 days ago, no device
+        t.store.create(clubWith(t, [member(t, LENA), member(t, MIA, 'team', ['rollers'])]));
+        t.store.trash(CID);
+        assert.equal(t.store.inAnyClub(MIA), true, 'a trashed club counts');
+        assert.deepEqual(t.store.clubsOf(MIA), [], 'clubsOf lists active clubs only');
+        assert.equal(t.store.sweep().people, 0);
+        assert.ok(t.store.person(MIA));
+        // after a restart too (the trash is read from paceline.db)
+        assert.equal(t.open().inAnyClub(MIA), true);
+        assert.equal(t.store.sweep().people, 0);
+        t.store.restore(CID);
+        assert.deepEqual(t.store.clubsOf(MIA), [{cid: CID, role: 'team', teams: ['rollers']}]);
+        assert.ok(t.store.person(MIA));
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('purge: a member left in no club gets idleFrom in the purge\'s transaction, and is swept 30 days later, not before', () => {
+    const t = setup();
+    try {
+        const old = t.now() - 40 * DAY;
+        t.store.createPerson(newPerson({id: MIA, name: 'Mia', email: 'mia@example.org', now: old, confirmed: true}));
+        t.store.createPerson(tom(t));
+        t.store.create(clubWith(t, [member(t, LENA), member(t, MIA, 'team', ['rollers']), member(t, TOM)]));   // Lena has no person row
+        t.store.create(clubWith(t, [member(t, TOM)], {id: CID2, name: 'Spokesmen CC'}));
+        t.store.trash(CID);
+        const tomBefore = personJson(t.db, TOM);
+
+        // a refused person write keeps the club in the trash and Mia as she was
+        const undo = refuseWrites(t.db, 'people');
+        try {
+            assert.throws(() => t.store.purge(CID), /test: write refused/);
+        } finally {
+            undo();
+        }
+        assert.deepEqual(t.store.trashed().map(x => x.id), [CID]);
+        assert.equal(t.store.person(MIA).idleFrom, null);
+        assert.equal(JSON.parse(personJson(t.db, MIA)).idleFrom, null);
+
+        t.store.purge(CID);
+        assert.deepEqual(t.store.trashed(), []);
+        assert.equal(t.store.person(MIA).idleFrom, iso(t.now()));
+        assert.equal(JSON.parse(personJson(t.db, MIA)).idleFrom, iso(t.now()));
+        assert.equal(personJson(t.db, TOM), tomBefore, 'Tom is in another club: not written');
+        assert.equal(t.store.inAnyClub(MIA), false);
+        assert.equal(t.store.sweep().people, 0, 'idleFrom now: not swept');
+
+        t.clock.now += ACCOUNT_IDLE_MS - 60000;
+        assert.equal(t.store.sweep().people, 0);
+        assert.ok(t.store.person(MIA));
+        t.clock.now += 120000;
+        assert.equal(t.store.sweep().people, 1);
+        assert.equal(t.store.person(MIA), null);
+        assert.ok(t.store.person(TOM));
+
+        // the sweep's own purge of old trash, and purge of an active club, do the same
+        t.store.createPerson(mia(t, {confirmed: true}));
+        t.store.create(clubWith(t, [member(t, MIA)], {id: CID3, name: 'Rollers RC'}));
+        t.store.trash(CID3);
+        t.clock.now += 8 * DAY;
+        assert.equal(t.store.sweep().trash, 1);
+        assert.equal(t.store.person(MIA).idleFrom, iso(t.now()));
+        const BEN = 'r8k2v6n4w1';
+        t.store.createPerson(newPerson({id: BEN, name: 'Ben', email: 'ben@example.org', now: t.now(), confirmed: true}));
+        t.store.create(clubWith(t, [member(t, BEN)], {id: 'p2m8c4t1v9', name: 'Spokes RC'}));
+        t.clock.now += DAY;
+        t.store.purge('p2m8c4t1v9');
+        assert.equal(t.store.person(BEN).idleFrom, iso(t.now()));
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('sweep: expired invites of an active club go; a club with none is not written', () => {
+    const t = setup();
+    try {
+        t.store.create(clubWith(t, [member(t, LENA)]));
+        t.store.create(clubWith(t, [member(t, TOM)], {id: CID2, name: 'Spokesmen CC'}));
+        t.store.change(CID, c => {
+            addInvite(c, {role: 'club', teams: [], by: LENA}, t.now());
+        });
+        t.clock.now += 2 * DAY;
+        t.store.change(CID, c => {
+            addInvite(c, {role: 'club', teams: [], by: LENA}, t.now());
+        });
+        t.store.change(CID2, c => {
+            addInvite(c, {role: 'club', teams: [], by: TOM}, t.now());
+        });
+        const second = t.store.get(CID).invites[1].id;
+        t.clock.now += INVITE_MS - DAY;        // the first invite is 8 days old, the others 6
+        const n = changes(t.db);
+        t.store.sweep();
+        assert.equal(changes(t.db) - n, 1, 'only Kettenfett RC is written');
+        assert.deepEqual(t.store.get(CID).invites.map(i => i.id), [second]);
+        assert.deepEqual(JSON.parse(clubJson(t.db, CID)).invites.map(i => i.id), [second]);
+        assert.equal(t.store.get(CID2).invites.length, 1);
+        // a club without invites (created from an old fixture) is fine
+        t.store.create(preAccounts(club({id: CID3, name: 'Rollers RC'})));
+        assert.equal(Object.hasOwn(t.store.get(CID3), 'invites'), false);
+        t.store.sweep();
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('a damaged person row stops the start with "damaged person <pid> in paceline.db: …"', () => {
+    for (const [data, why] of [
+        ['{', /^Error: damaged person h7e3a7x3q9 in paceline\.db: /],
+        [{name: 'Lena'}, /^Error: damaged person h7e3a7x3q9 in paceline\.db: id differs from its key$/],
+        [{id: LENA, name: '', email: 'captain@example.org'}, /^Error: damaged person h7e3a7x3q9 in paceline\.db: bad name$/],
+    ]) {
+        const t = setup();
+        try {
+            plantPerson(t, LENA, data);
+            assert.throws(() => t.open(), why);
+        } finally {
+            cleanup(t);
+        }
+    }
+    const t = setup();
+    try {
+        plantPerson(t, LENA, {...lena(t), createdAt: 5});
+        assert.throws(() => t.open(), /damaged person h7e3a7x3q9 in paceline\.db: bad createdAt/);
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('two persons with the same address in paceline.db: the first by pid is indexed, the other logged', () => {
+    const t = setup();
+    try {
+        plantPerson(t, LENA, lena(t, {email: 'Captain@Example.org'}));
+        plantPerson(t, TOM, tom(t, {email: 'captain@example.org'}));
+        const {result: store, warned} = captureWarn(() => t.open());
+        assert.deepEqual(warned, [`paceline-server: person ${LENA}: its address is another person's too; not indexed`]);
+        assert.equal(store.personByAddress('CAPTAIN@example.org').id, TOM, `${TOM} sorts before ${LENA}`);
+        assert.equal(store.person(LENA).name, 'Lena', 'the other is still a person');
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('a club row without members, invites or startedBy reads as [], [], null', () => {
+    const t = setup();
+    try {
+        const data = preAccounts(club());
+        assert.equal(Object.hasOwn(data, 'members'), false);
+        plant(t, CID, data);
+        const json = clubJson(t.db, CID);
+        const store = t.open();
+        const c = store.get(CID);
+        assert.deepEqual([c.members, c.invites, c.startedBy], [[], [], null]);
+        assert.equal(clubJson(t.db, CID), json, 'nothing written at load');
+        assert.equal(c.email, 'captain@example.org', 'the address stays for the conversion');
+        assert.equal(store.inAnyClub(LENA), false);
+        // a club created without them (an old fixture) works too
+        store.create(preAccounts(club({id: CID2, name: 'Spokesmen CC'})));
+        assert.deepEqual(store.clubsOf(LENA), []);
+        assert.equal(store.startedCount(LENA), 0);
+        // newClub gives them
+        const fresh = newClub({id: CID3, name: 'Rollers RC', email: 'captain@example.org', tz: 'Europe/Berlin', now: t.now(), startedBy: LENA});
+        assert.deepEqual([fresh.members, fresh.invites, fresh.startedBy], [[], [], LENA]);
+        assert.equal(newClub({id: CID3, name: 'Rollers RC', email: 'captain@example.org', tz: 'Europe/Berlin', now: t.now()}).startedBy, null);
+    } finally {
+        cleanup(t);
+    }
+});
+
+
+test('damage: members and invites, when present', () => {
+    const t = setup();
+    try {
+        t.store.create(clubWith(t, [member(t, LENA)]));
+        const before = clubJson(t.db, CID);
+        const cases = [
+            [c => { c.members = {}; }, 'members is not a list'],
+            [c => { c.members.push(null); }, 'member 1 is not a member'],
+            [c => { c.members.push({pid: 'ABC', role: 'club', teams: []}); }, 'member 1 is not a member'],
+            [c => { c.members.push({pid: TOM, role: 'owner', teams: []}); }, 'member 1 is not a member'],
+            [c => { c.members.push({pid: TOM, role: 'team'}); }, 'member 1 is not a member'],
+            [c => { c.members.push(member(t, LENA, 'team', ['rollers'])); }, `member ${LENA} twice`],
+            [c => { c.invites = null; }, 'invites is not a list'],
+        ];
+        for (const [fn, why] of cases) {
+            assert.throws(() => t.store.change(CID, fn), e => e.message === `store.change broke club ${CID}: ${why}`, why);
+            assert.equal(clubJson(t.db, CID), before);
+        }
+        // absent reads as empty
+        t.store.change(CID, c => {
+            delete c.members;
+            delete c.invites;
+        });
+        assert.equal(t.store.inAnyClub(LENA), false);
     } finally {
         cleanup(t);
     }

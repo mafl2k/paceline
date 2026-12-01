@@ -465,7 +465,7 @@ export const flashHtml = flash => (flash?.result ? resultBlock(flash) : flashBlo
 
 // An entry that is stored, discarded, expired or never was: back to the teams. The caller sets the
 // status (404 for a GET, 400 for a POST).
-export function entryGonePage(club, {now, seen, others}) {
+export function entryGonePage(club, {now, seen, others, operator = null, teams = null}) {
     const nav = placeNav(club, [{label: t('crumb-gone')}]);
     const main = `<main class="page" id="main">
   ${nav.crumbs}
@@ -475,5 +475,5 @@ export function entryGonePage(club, {now, seen, others}) {
     <a class="btn primary block" href="/manage">${esc(t('tp-all-teams'))}</a>
   </section>
 </main>`;
-    return captainPage(club, {now, seen, others, here: '/manage', bar: nav.bar, main, needsScript: false});
+    return captainPage(club, {now, seen, others, operator, teams, here: '/manage', bar: nav.bar, main, needsScript: false});
 }

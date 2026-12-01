@@ -11,8 +11,8 @@ import path from 'node:path';
 import {gzipSync} from 'node:zlib';
 import {planJson, T, CODE_SECRET, rows, liveId, race, setLive} from './helpers.mjs';
 import {
-    CID, DATE, NOW, ROLLERS, makeClub, secondClub, upload, serve, textOf, count, flashOf, post, followPost, storeOk, VERSION_OF,
-    storedClub, intake, storeUpload, storePost, CLUB_FIELD, postUpload, armOf, armHas, element, elements,
+    CID, DATE, NOW, ROLLERS, makeClub, secondClub, storeClub, upload, serve, textOf, count, flashOf, post, followPost, storeOk, VERSION_OF,
+    storedClub, intake, storeUpload, storePost, CLUB_FIELD, postUpload, armOf, armHas, element, elements, assertSetCookies,
 } from './manage-helpers.mjs';
 
 // The start times of team `slug`'s races, by date (a special team's races all have one).
@@ -820,10 +820,10 @@ test('two tabs: a flash for another page stays', async t => {
     const cookie = `${c.cookie}; ${pair}`;
     const sprockets = await srv.get('/manage/team/sprockets', cookie);
     assert.equal(sprockets.status, 200);
-    assert.deepEqual(sprockets.headers.getSetCookie(), [], 'the cookie stays');
+    assertSetCookies(sprockets, c.cookie, [], 'the cookie stays');
     assert.equal(flashOf(await sprockets.text()), null);
     const rollers = await srv.get('/manage/team/rollers', cookie);
-    assert.deepEqual(rollers.headers.getSetCookie(), [FLASH_CLEARED]);
+    assertSetCookies(rollers, c.cookie, [FLASH_CLEARED]);
     assert.deepEqual(flashOf(await rollers.text()), {kind: 'ok', text: '\'Rollers · slow\' v1 is live for Rollers.'});
     // once
     const again = await srv.get('/manage/team/rollers', cookie);
@@ -1200,7 +1200,7 @@ test('team deletes: at most 20 a day per club', async t => {
     const srv = await serve(t, c);
     // Spokesmen CC with its own link and team
     const other = secondClub({teams: [['Spokes', '19:30']]});
-    srv.store.create(other.club);
+    storeClub(srv.store, other);
     const tombs = () => JSON.stringify(rows(srv.server.db, 'SELECT slug FROM retired_slugs ORDER BY slug'));
     const team = (fields, cookie = c.cookie) => post(srv, cookie, '/manage/team', fields);
     const follow = (fields, cookie = c.cookie) => followPost(srv, cookie, '/manage/team', fields);
@@ -1273,10 +1273,12 @@ test('club settings: sections, masked address, never reloads', async t => {
     assert.ok(body.includes('<header class="pagehead"><h1>Club settings</h1></header>'), body);
     assert.ok(body.includes('<nav class="crumbs desk" aria-label="Breadcrumb"><ol><li><a href="/manage">Kettenfett RC</a><span class="sep" aria-hidden="true">›</span></li>'
         + '<li><span aria-current="page">Club settings</span></li></ol></nav>'), body);
-    // the address, masked
+    // Lena's address (the signed-in person's), masked: Delete club names it; in full only on the People
+    // card, where the Club role sees every member's address (captain accounts Task 7)
     assert.ok(body.includes('c…@example.org'));
-    assert.ok(!body.includes('captain@'));
-    assert.ok(body.includes('<span>Club e-mail <strong>c…@example.org</strong></span>'), body);
+    const people = element(body, '<section class="card" aria-labelledby="people-h">');
+    assert.ok(people.includes('captain@example.org'));
+    assert.ok(!body.replace(people, '').includes('captain@'));
     // name and zone in one form
     const club = formTo(body, '/manage/club');
     assert.ok(club.includes('name="name" value="Kettenfett RC"'), club);
@@ -1284,15 +1286,21 @@ test('club settings: sections, masked address, never reloads', async t => {
     assert.ok(textOf(club).includes('Club name'));
     assert.ok(textOf(club).includes('Time zone Start times and the activity list use it.'), textOf(club));
     assert.ok(textOf(club).includes('Save'));
-    // sign-in
-    const email = formTo(body, '/manage/email');
+    // sign-in is the person's, on Your account since Task 6 (the footer links it): the address with
+    // Change e-mail and the signed-in devices are there, not here
+    assert.ok(!body.includes('action="/manage/email"') && !body.includes('<ul class="rows devices"') && !body.includes('id="sign-h"'));
+    assert.ok(body.includes('<a href="/account">Your account</a>'));
+    const account = await pageBody(srv, '/account', c.cookie);
+    assert.ok(account.includes('<span>Your e-mail <strong>c…@example.org</strong></span>'), account);
+    const email = formTo(account, '/account/email');
     assert.ok(email.includes('<input type="email" name="email"'), email);
     assert.ok(textOf(email).includes('New e-mail address'));
     assert.ok(textOf(email).includes('Change e-mail'));
-    assert.ok(text.includes('We mail a confirmation to the club\'s address first; then the new address confirms itself.'));
-    assert.ok(textOf(formTo(body, '/manage/newlink')).includes('Mail me a new club link'));
-    // (one line, the rest in its "More" fold: user, 23 Nov 2026)
-    assert.ok(text.includes('For a new phone, or if the link leaked.') && text.includes('Opening it ends the old link, and other phones are signed out.'));
+    assert.ok(textOf(account).includes('We mail a confirmation to your current address first; then the new address confirms itself.'));
+    // the signed-in devices (device sign-in): this browser's alone, no End; no new club link any more
+    const devices = element(account, '<ul class="rows devices"');
+    assert.equal(textOf(devices).trim(), 'Chrome on Mac signed in Thu 19 Nov · last used today This device');
+    assert.ok(!body.includes('/manage/newlink') && !text.includes('Mail me a new club link'));
     // remove a rider
     const rider = formTo(body, '/manage/rider/remove');
     assert.match(rider, /<input type="text" name="zwiftId" inputmode="numeric"/);
@@ -1304,7 +1312,7 @@ test('club settings: sections, masked address, never reloads', async t => {
     // "Who gets your plans" while private clubs are off and the club is open
     const main = element(body, '<main class="page settings" id="main">');
     assert.equal(main.includes('id="who-h"'), false);
-    const order = ['action="/manage/club"', 'action="/manage/email"', 'action="/manage/newlink"',
+    const order = ['action="/manage/club"', 'id="help-h"',
         '<h2 class="band">Records</h2>', 'id="rec-h"', 'id="act-h"', 'action="/manage/rider/remove"', '<section class="danger-zone"', 'action="/manage/delete"', '<footer class="foot">']
         .map(s => main.indexOf(s));
     assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), JSON.stringify(order));
@@ -1518,8 +1526,7 @@ test('club actions answer 303 to club settings', async t => {
         ['/manage/club', {name: 'Kettenfett Racing', tz: 'UTC', confirm: '1'}, {kind: 'ok', text: 'Saved.'}],
         ['/manage/rider/remove', {zwiftId: '1001', confirm: '1'}, {kind: 'ok', text: 'Removed from 1 plan.'}],
         ['/manage/logs/delete', {slug: 'rollers', file: name, confirm: '1'}, {kind: 'ok', text: 'Recording deleted.'}],
-        ['/manage/newlink', {}, {kind: 'err', text: MAIL_OFF}],
-        ['/manage/email', {email: 'new@example.org'}, {kind: 'err', text: MAIL_OFF}],
+        // (Change e-mail answers on Your account since Task 6: account.test.mjs)
         ['/manage/delete', {}, {kind: 'err', text: MAIL_OFF}],
     ]) {
         const res = await followPost(srv, c.cookie, p, fields);
@@ -1552,7 +1559,7 @@ test('club action refusals answer club settings', async t => {
     const c = makeClub();
     upload(c.club, 'rollers', {type: 'fast', riders: ROLLERS, at: T('2026-11-19T14:00:00Z')});
     const srv = await serve(t, c);
-    srv.store.create(secondClub().club);
+    storeClub(srv.store, secondClub());
     const file = storedClub(srv);
     const refused = (res, status, text) => {
         assert.equal(res.status, status, res.body);
@@ -1571,7 +1578,7 @@ test('club action refusals answer club settings', async t => {
     refused(await post(srv, c.cookie, '/manage/rider/remove', {zwiftId: 'abc'}), 400, 'Enter a Zwift ID: digits only.');
     refused(await post(srv, c.cookie, '/manage/logs/delete', {slug: 'rollers', file: `${T('2026-11-12T18:31:00Z')}-1002.jsonl.gz`}), 400,
         'This recording no longer exists.');
-    refused(await post(srv, c.cookie, '/manage/email', {email: 'not an address'}), 400, 'Enter an e-mail address in Latin letters, digits and dots before the @.');
+    // (a bad new address is refused on Your account since Task 6: account.test.mjs)
     refused(await post(srv, c.cookie, '/manage/code', {action: 'fly'}), 400, 'This form was not understood. Nothing was changed. Try again from this page.');
     refused(await post(srv, c.cookie, '/manage/code', {action: 'on'}), 409, 'Private clubs are off on this server.');
     // the stored name is shown again once nothing was typed
@@ -1851,7 +1858,7 @@ test('picker: first run', async t => {
     // never reloads, even when another club's race is near (18:25Z, Spokesmen's Rollers 19:30)
     const other = secondClub({teams: [['Rollers', '19:30']]});
     upload(other.club, 'rollers', {riders: ROLLERS, at: T('2026-11-19T14:00:00Z')});
-    srv.store.create(other.club);
+    storeClub(srv.store, other);
     assert.ok((await srv.get('/manage', other.cookie).then(r => r.text())).includes('http-equiv'), 'the other club reloads');
     const again = await srv.body();
     assert.ok(!again.includes('http-equiv') && !again.includes('data-refresh'));
@@ -1896,8 +1903,8 @@ test('signed out', async t => {
     assert.equal(res.status, 403);
     assert.match(res.headers.get('content-type'), /^text\/html/);
     assert.ok(res.body.includes('<h1>Signed out</h1>'), res.body);
-    assert.ok(textOf(res.body).includes('Your club link no longer works in this browser. Someone opened a new club link, or you logged out, or the club was deleted or restored.'), res.body);
-    assert.match(res.body, /<a class="btn primary block" href="\/lost"><svg[^>]*>[\s\S]*?<\/svg>Get a new link by e-mail<\/a>/);
+    assert.ok(textOf(res.body).includes('This browser is no longer signed in. Someone ended this device, or you logged out, or it went unused for 30 days, or the operator changed your address, or it was signed in with a club link, and club links no longer sign in: sign in again.'), res.body);
+    assert.match(res.body, /<a class="btn primary block" href="\/signin"><svg[^>]*>[\s\S]*?<\/svg>Sign in<\/a>/);
     assert.equal(count(res.body, '<script'), 1);
     const get = await srv.get('/manage', null);
     assert.equal(get.status, 303);
@@ -1992,7 +1999,8 @@ test('activity: a cleared start time says so', async t => {
     }
     const act = sectionOf(await pageBody(srv, '/manage/settings'), 'act-h');
     const items = [...act.matchAll(/<li><time>[^<]*<\/time><span>([\s\S]*?)<\/span><\/li>/g)].map(m => textOf(m[1]).trim());
-    assert.deepEqual(items.slice(0, 2), ['Rollers · Start time cleared', 'Rollers · Start time 19:45']);
+    // (each line names who did it: Lena, captain accounts)
+    assert.deepEqual(items.slice(0, 2), ['Rollers · Lena: Start time cleared', 'Rollers · Lena: Start time 19:45']);
 });
 
 
@@ -3915,7 +3923,8 @@ const EXTRA = new Set(['small', 'block', 'danger-text', 'hub-add']);
 
 // The rules for every button of `body` (page `what`): one kind each; danger only as the confirm
 // (in an arm strip, or the no-script question's form with confirm=1); red text on an outline only on
-// a button that asks first (it opens a strip, or the club's delete, which asks by mail); at most one
+// a button that asks first (it opens a strip, or the club's or the account's delete, which ask by
+// mail); at most one
 // primary per block, the first button of its block, except in the team page's card actions
 // (#panel-acts: Discard · Store · Make live, Make live always the rightmost, user 23 Nov 2026), where
 // it is the last; a footer's plain buttons are its links.
@@ -3940,7 +3949,8 @@ function checkButtons(what, body) {
         }
         if (tokens.includes('danger-text')) {
             assert.equal(kind, 'secondary', label);
-            assert.ok(b.attrs.includes('data-arm-open') || b.form.includes('action="/manage/delete"'), `${label}: red text only on a button that asks first`);
+            assert.ok(b.attrs.includes('data-arm-open') || b.form.includes('action="/manage/delete"') || b.form.includes('action="/account/delete"'),
+                `${label}: red text only on a button that asks first`);
         }
         if (!byBlock.has(b.block)) {
             byBlock.set(b.block, []);
@@ -4009,10 +4019,12 @@ test('one button system: every captain page, in its main states', async t => {
         ['team page, the Store flash, live', await storeOk(srv, c.cookie, {team: 'rollers', json: planJson('Rollers fast', ROLLERS.slice(0, 3))}, {as: plan, live: 'on'})],
         ['rider code', await answer('/manage/code', {action: 'on', confirm: '1'})],
         ['club settings, private', await get('/manage/settings')],
+        // Your account (Task 6): Change e-mail moved here from the club settings
+        ['account', await get('/account')],
     ];
     // a club without teams: the first run
     const lone = secondClub();
-    srv.store.create(lone.club);
+    storeClub(srv.store, lone);
     pages.push(['first run', await (await srv.get('/manage', lone.cookie)).text()]);
     assert.ok(pages.at(-1)[1].includes('<body class="firstrun">'));
     for (const [what, body] of pages) {
@@ -4367,11 +4379,12 @@ test('club and team settings: the cards flow into columns from 1180 px, the dang
     const club = await pageBody(srv, '/manage/settings');
     assert.match(club, /<main class="page settings" id="main">/);
     const cols = element(club, '<div class="setcols">');
-    // (the audit's order, user 23 Nov 2026: no "Who gets your plans" while private clubs are off)
-    assert.deepEqual(ids(cols), ['club-h', 'sign-h', 'rec-h', 'act-h', 'rm-h']);
+    // (the audit's order, user 23 Nov 2026: no "Who gets your plans" while private clubs are off;
+    // Sign-in left for Your account in Task 6; People after Club, captain accounts Task 7)
+    assert.deepEqual(ids(cols), ['club-h', 'people-h', 'help-h', 'rec-h', 'act-h', 'rm-h']);
     assert.ok(cols.includes('<h2 class="band">Records</h2>') || /<h2 class="band">[^<]+<\/h2>\s*<section class="card" aria-labelledby="rec-h"/.test(cols), cols.slice(0, 300));
     // the order of the page unchanged; the danger zone after the columns
-    assert.deepEqual(ids(club), ['club-h', 'sign-h', 'rec-h', 'act-h', 'rm-h', 'dz']);
+    assert.deepEqual(ids(club), ['club-h', 'people-h', 'help-h', 'rec-h', 'act-h', 'rm-h', 'dz']);
     assert.ok(club.indexOf('<section class="danger-zone"') > club.indexOf(cols) + cols.length - 1);
     // the team settings: the name, the race day and time, the ZwiftGopher link when there is one
     const team = await pageBody(srv, '/manage/team/rollers/settings');
@@ -4451,17 +4464,18 @@ test('club settings audit: common zones first, who gets the plans only when it c
     assert.ok(common.includes('<option value="Europe/Berlin" selected>'), common);
     // 6. private clubs off on this server and the club open: no "Who gets your plans"
     assert.equal(body.includes('id="who-h"'), false);
-    // 8. the order: Club, Sign-in, the records, Remove a rider, the danger zone
+    // 8. the order: Club, People (captain accounts Task 7), Get help from the operator (support
+    // access, 25 Nov 2026), the records, Remove a rider, the danger zone (Sign-in left for Your
+    // account in Task 6)
     const ids = [...body.matchAll(/<section class="(?:card|danger-zone)[^"]*" aria-labelledby="([^"]+)"/g)].map(m => m[1]);
-    assert.deepEqual(ids, ['club-h', 'sign-h', 'rec-h', 'act-h', 'rm-h', 'dz']);
+    assert.deepEqual(ids, ['club-h', 'people-h', 'help-h', 'rec-h', 'act-h', 'rm-h', 'dz']);
     // 7. Remove a rider: a one-line hint, the whole explanation in a closed fold
     const rider = element(body, '<section class="card" aria-labelledby="rm-h"');
     assert.ok(rider.includes('<p class="hint">For a rider&#39;s deletion request (GDPR).</p><details class="fold more"><summary>More<span class="sr"> about Remove a rider</span></summary>'), rider);
     assert.ok(textOf(element(rider, '<details class="fold more">')).includes('out of every recording of the club'), 'nothing of it dropped');
-    // 9. a new club link signs other phones out: said, in its fold
-    const sign = element(body, '<section class="card" aria-labelledby="sign-h"');
-    assert.ok(sign.includes('<p class="hint">For a new phone, or if the link leaked.</p>'), sign);
-    assert.ok(textOf(sign).includes('other phones are signed out'), textOf(sign));
+    // 9. the new club link went (device sign-in: End in the devices list of Your account does its job)
+    assert.ok(!body.includes('/manage/newlink') && !textOf(body).includes('club link'), textOf(body));
+    assert.ok(!body.includes('<ul class="rows devices"') && body.includes('<a href="/account">'));
     for (const hint of [...body.matchAll(/<p class="hint">([^<]*)<\/p>/g)].map(m => m[1])) {
         const folded = body.includes(`<details class="fold more"><summary>`) && new RegExp(`<details class="fold more">(?:(?!</details>)[^])*?<p class="hint">${hint.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(body);
         assert.ok(folded || hint.length <= 70, hint);
@@ -4470,7 +4484,7 @@ test('club settings audit: common zones first, who gets the plans only when it c
     const on = await serve(t, makeClub(), {env: {CODE_SECRET}});
     const onBody = await pageBody(on, '/manage/settings');
     assert.deepEqual([...onBody.matchAll(/<section class="(?:card|danger-zone)[^"]*" aria-labelledby="([^"]+)"/g)].map(m => m[1]),
-        ['club-h', 'who-h', 'sign-h', 'rec-h', 'act-h', 'rm-h', 'dz']);
+        ['club-h', 'people-h', 'who-h', 'help-h', 'rec-h', 'act-h', 'rm-h', 'dz']);
     // the fold's summary is a 44 px target
     assert.ok(APP_CSS.includes('.fold.more>summary{min-height:var(--tap);'), 'the More fold');
 });

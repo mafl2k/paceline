@@ -71,7 +71,7 @@ test('no version history', () => {
 
 test('guide has the captain facts', () => {
     const guide = read('docs/guide.md');
-    for (const s of ['Lost link', '24 hours', 'Plan on ZwiftGopher', 'Upload a file', 'Make live', '30 minutes']) {
+    for (const s of ['Send a sign-in mail', '30 days', '24 hours', 'Plan on ZwiftGopher', 'Upload a file', 'Make live', '30 minutes']) {
         assert.ok(guide.includes(s), `docs/guide.md lacks ${s}`);
     }
 });
