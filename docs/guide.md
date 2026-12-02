@@ -991,8 +991,10 @@ for example "Lena: Make live 'Rollers v2'", with the person's name as it is now.
 A second captain joins by invite. **People** in **Club settings** lists everyone in the club with
 their role, "(you)" beside your own name. A Club person also sees each address and can:
 
-- **Invite**: choose **Club** or **Team**, for Team tick its teams, and give an address or leave it
-  empty. With an address the server mails the invite ("Paceline: join Kettenfett RC") and the page
+- **Invite someone**, at the top of the card (and on the club hub beside **Club settings**), opens
+  the Invite form over the page: choose **Club** or **Team**, for Team tick its teams, and give an
+  address or leave it empty; **Close** or Esc puts it away. An invite the server refuses (say, a
+  mistyped address) opens it again with the reason and what you typed. With an address the server mails the invite ("Paceline: join Kettenfett RC") and the page
   says "Invite mailed to m…@example.org"; without one the page shows the link once, to pass on over
   Discord or any way you like: copy it then, no later page shows it again. The link works once, for
   7 days, whoever opens it: a forwarded invite works too, and the activity names who joined.
@@ -1027,10 +1029,12 @@ and mails at most 10 invites a day; a person is in at most 20 clubs.
 ### Your account
 
 **Your account**, at the foot of every captain page and on the start page when you are signed in,
-is about you, not a club, so it is the same from every club you are in:
+is about you, not a club, so it is the same from every club you are in. With a club open it looks
+like **Club settings**: the club's teams in the sidebar, **All teams** (on a phone) or
+"Kettenfett RC › Your account" above it to go back.
 
-- **Your name**, which the other people of your clubs see: change it and press **Save name**.
-- Your address, masked (c…@example.org), with **Change e-mail**: a new address first confirms from
+- **Name**, which the other people of your clubs see: change it and press **Save name**.
+- Your address in full (captain@example.org), with **Change e-mail**: a new address first confirms from
   your current one, then from the new one, and the old address hears of the change. A browser left
   signed in alone can neither take your address nor delete your account.
 - **Ways to sign in**: the mail always; when the server offers them, **Add Google** and **Add
@@ -1039,11 +1043,14 @@ is about you, not a club, so it is the same from every club you are in:
   29 Nov" with **Remove**. Your address gets a mail each time ("Google was added to your account").
   After **Remove** that account signs in to nothing until you add it again.
 - **Signed-in devices**, such as "Chrome on Mac" and "Safari on iPhone", each with when it signed in
-  and was last used, **End** on every one but this one, **End all other devices**, and **Log out
+  and was last used, "This device" on the one you are using, **End** on every one but this one,
+  **End all other devices**, and **Log out
   everywhere**, which signs out every device, this one too. **End** signs a device out at once: use
   it for a lost phone or a device you don't know.
-- **Your clubs**, each with your role there and **Leave**. The last Club person of a club cannot
-  leave it: "Give the Club role to someone first, or delete the club".
+- **Your clubs**, each with your role there and **Leave**, which asks first ("You leave Kettenfett
+  RC and can no longer open it."). A club's name opens that club; the one open now says "open now".
+  **New club** under them starts another club. The last Club person of a club cannot leave it:
+  "Give the Club role to someone first, or delete the club".
 - The activity of your account (sign-ins, ended devices, Google and Discord, name and address changes).
 - **Delete account** mails a link to your address; the account goes only when you confirm there
   within 24 hours: you leave every club, and your devices and ways in go with it. It is refused,

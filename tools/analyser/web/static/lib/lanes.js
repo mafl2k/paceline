@@ -102,3 +102,35 @@ export function listLanes(data, side, name, text) {
     }
     return ks.map(k => whoLane(`#${k} ${text}`, values, list => (Array.isArray(list) && list.includes(k) ? k : 0)));
 }
+
+const signed = m => `${m > 0 ? '+' : ''}${m} m`;
+
+// The reference hills as band sections in race seconds (toS exclusive): the climb to its top, then the rest of the
+// window after the top (neutral: flat, a descent or a merged climb), or a descent-only window as one descent.
+export function hillSections(hills) {
+    const out = [];
+    for (const h of Array.isArray(hills) ? hills : []) {
+        if (!Number.isInteger(h?.start) || !Number.isInteger(h?.end)) {
+            continue;
+        }
+        if (h.descentOnly) {
+            out.push({kind: 'downhill', fromS: h.start, toS: h.end + 1, label: `descent ${signed(h.gain)}`});
+            continue;
+        }
+        const top = Number.isInteger(h.climbEnd) ? Math.min(h.climbEnd, h.end) : h.end;
+        out.push({kind: 'hill', fromS: h.start, toS: top + 1, label: `climb ${signed(h.gain)}`});
+        if (h.end > top) {
+            out.push({kind: 'aftertop', fromS: top + 1, toS: h.end + 1, label: 'after the top'});
+        }
+    }
+    return out;
+}
+
+// The terrain lanes every page draws under its sections lane (data.mjs terrainOf; user, 2 Dec 2026: "a terrain graph is
+// needed on every page to interpret it"): the reference's hills as a band and the altitude (m) over the window, the same
+// on both sides. terrain: {alt (one value per second of the window), hills}; len: the window's length, for an answer
+// without one.
+export function terrainLanes(terrain, len) {
+    return [{kind: 'band', label: 'hills (reference)', sections: hillSections(terrain?.hills)},
+            valueLane('altitude m', terrain?.alt ?? new Array(len).fill(null), {unit: 'm'})];
+}

@@ -20,7 +20,7 @@
 // touched only inside ladderPage, which runs only in a browser (the last line guards it), so importing this module
 // does nothing.
 import {drawLanes} from '../lib/chart.js';
-import {gradePct, valueLane, whoLane} from '../lib/lanes.js';
+import {gradePct, terrainLanes, valueLane, whoLane} from '../lib/lanes.js';
 import {api, fillSelect, groupField, h} from '../lib/page.js';
 import {ZOOMS, hms, readState, writeState, zoomWindow} from '../lib/time.js';
 
@@ -209,6 +209,7 @@ export function ladderLanes(data, edits, {fromS = 0, toS = data.N - 1, picked = 
     return [{kind: 'band', label: 'proposals', sections: proposals},
             {kind: 'band', label: 'confirmed', sections: confirmed},
             {kind: 'band', label: 'flags', sections: flags},
+            ...terrainLanes({...data.terrain, alt: cut(data.terrain?.alt ?? new Array(data.N).fill(null))}),
             whoLane('ladder (due)', cut(data.due)),
             whoLane('front (reference)', cut(data.front)),
             {kind: 'band', label: 'stretch', sections: stretch},

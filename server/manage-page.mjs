@@ -44,8 +44,9 @@ export function renderTeams(ctx, cid, {flash = null, refresh = true} = {}) {
 // `typed` ({name}) after a refusal. Delete club names the signed-in person's masked address
 // (ctx.pid; none in the operator view). The activity names who did each line by the person's name
 // now (logNames); a Team person sees its teams' lines only. People: the members with their names and
-// addresses as they are now, and the open invites.
-export function renderSettings(ctx, cid, {flash = null, typed = null} = {}) {
+// addresses as they are now, and the open invites; `inviteOpen` draws the Invite overlay open (GET
+// ?invite=1), as a refused invite's `typed` ({invite: {role, teams, email}}) does.
+export function renderSettings(ctx, cid, {flash = null, typed = null, inviteOpen = false} = {}) {
     const {store, cfg, logs} = ctx;
     const club = store.get(cid);
     const people = club.members.map(m => {
@@ -55,7 +56,7 @@ export function renderSettings(ctx, cid, {flash = null, typed = null} = {}) {
     return settingsPage(club, {
         ...frameOf(ctx, cid), person: personOf(ctx), cfg,
         recordings: {files: logs.list(cid), bytes: logs.circleBytes(cid)}, flash, typed, names: logNames(club, pid => store.person(pid)),
-        people, invites: openInvites(club, ctx.now),
+        people, invites: openInvites(club, ctx.now), inviteOpen,
     });
 }
 

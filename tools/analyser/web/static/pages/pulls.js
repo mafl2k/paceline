@@ -15,7 +15,7 @@
 // whose run cannot be had is never passed through lane building: its engine lanes are left out and its error is shown
 // in words (R12); the list then shows no `A only` / `B only` (every row is the other side's, pullList says so).
 import {drawLanes, extent, posClass} from '../lib/chart.js';
-import {valueLane} from '../lib/lanes.js';
+import {terrainLanes, valueLane} from '../lib/lanes.js';
 import {api, fillSelect, h, runName, runOptions, sectionsLane, viewLabel} from '../lib/page.js';
 import {hms, readState, writeState} from '../lib/time.js';
 import {lanes as signalLanes} from './signals.js';
@@ -87,6 +87,7 @@ const COLS = [['power', 'power W', 'W'], ['draft', 'draft W', 'W'], ['gap_m', 'g
 // The lanes of an /api/pull answer on side ('A' or 'B'), top to bottom:
 // - sections               band: the race's confirmed sections over those its flags imply (greyed), as on the element
 //                          pages (lib/page.js sectionsLane)
+// - hills (reference), altitude m: the terrain every page draws (lib/lanes.js terrainLanes)
 // - pull (reference)       band: the turn's seconds, `#k pull`
 // - front (reference)      who: the reference's fused front rider (-1, the views disagree: empty)
 // - puller (engine), change waits (engine), new front (waiting), s1..s4: the signals page's lanes (pages/signals.js)
@@ -116,7 +117,7 @@ export function windowLanes(win, side) {
         const y = extent(list.map(l => l.values), col === 'power' ? riders.map(r => r.planW) : []);
         return y ? list.map(l => ({...l, y})) : list;
     };
-    return [sectionsLane(win.sections), pull, ...top, ...COLS.flatMap(column)];
+    return [sectionsLane(win.sections), ...terrainLanes(win.terrain, len), pull, ...top, ...COLS.flatMap(column)];
 }
 
 

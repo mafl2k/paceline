@@ -59,7 +59,8 @@ ${needsScript ? `<noscript><div class="nojs"><p class="banner warn" role="note">
 // overview's button and the team settings' hint lead there. `here` is the path the sidebar marks as
 // the current place: '/manage' (the overview and the pages below it that belong to no team), a
 // team's '/manage/team/<slug>' (its page and every page below it), or another path such as
-// '/manage/settings' (the club settings and the rider code), which marks nothing. `now`, `seen`
+// '/manage/settings' (the club settings and the rider code), which marks nothing; '/account' (Your
+// account in the frame, account.mjs) marks the footer's Your account. `now`, `seen`
 // (store.seenOf(cid)) and `others` (the signed-in person's other clubs, [{id, name}]) are what the
 // sidebar draws with: manage-page.mjs frameOf gives all three; `rows` (teamRows) when the page has
 // drawn them already. `operator` ({until}, frameOf's) in the operator view: the band on top of the
@@ -125,7 +126,7 @@ function sideHtml(club, rows, here, others, herePage, operator) {
   <ul class="trows">
 ${rowsHtml(rows, team, mark)}
   </ul>
-  ${footer({club: club.name, others, operator})}
+  ${footer({club: club.name, others, operator, here})}
 </aside>`;
 }
 
@@ -300,9 +301,10 @@ export function placeNav(club, trail, {back = true} = {}) {
 // one-button POST /switch with its club id (never a token in the page); then Your account
 // (/account, account.mjs), Privacy and one Log out (this browser's sign-in, for every club). In the
 // operator view (`operator` set) only Privacy: the club switch, the account and Log out belong to
-// the captain's own sign-in. `club` (the club's name) is no
+// the captain's own sign-in. `here` is the page's own path: on Your account ('/account') its link
+// is marked as the page (aria-current). `club` (the club's name) is no
 // longer shown; it stays for the callers.
-export function footer({others = [], operator = null} = {}) {
+export function footer({others = [], operator = null, here = null} = {}) {
     if (operator) {
         return `<footer class="foot">
     <a href="/privacy">${esc(t('home-privacy'))}</a>
@@ -313,7 +315,7 @@ export function footer({others = [], operator = null} = {}) {
     ${others.map(c => postForm('/switch', {club: c.id}, c.name, {cls: '', icon: 'users'})).join('\n    ')}</div>
     ` : '';
     return `<footer class="foot">
-    ${sw}<a href="/account">${esc(t('account-link'))}</a>
+    ${sw}<a href="/account"${here === '/account' ? ' aria-current="page"' : ''}>${esc(t('account-link'))}</a>
     <a href="/privacy">${esc(t('home-privacy'))}</a>
     <form method="post" action="/manage/logout"><button type="submit">${ic('logout')}${esc(t('manage-logout'))}</button></form>
   </footer>`;

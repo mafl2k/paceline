@@ -7,7 +7,7 @@
 import {CHANGE_ALLOWANCE_S, RUN_ON_S} from '../../race-ref/reference.mjs';
 import {STALL_S} from '../../race-ref/score.mjs';
 import {effectiveSections} from '../flags.mjs';
-import {DEFAULT_RUNS, pickView, referenceOf, resolveSide, runSide} from './data.mjs';
+import {DEFAULT_RUNS, pickView, referenceOf, resolveSide, runSide, terrainOf} from './data.mjs';
 import {gapAhead} from './static/lib/gapahead.js';
 
 export const FALSE_MIN_S = 3;                    // a wrong shown puller this many seconds in a row is a false pull
@@ -168,7 +168,7 @@ function pullersOf(x, turn, turns) {
 }
 
 
-// The window around turn i: {race, view, N, i, turn, fromS, toS, A, B, riders, lanes, sections}, fromS..toS = [turn.start - 20,
+// The window around turn i: {race, view, N, i, turn, fromS, toS, A, B, riders, lanes, terrain, sections}, fromS..toS = [turn.start - 20,
 // turn.end + 10] cut to [0, N - 1]. riders: the turn's rider (role due), the engine's puller of A and B (pulA, pulB;
 // see pullersOf) and the riders directly ahead and behind each of them in road order (gap_m at turn.start, smaller is
 // further ahead; role ahead when directly ahead of one of them, else behind), in road order (riders without a gap_m
@@ -177,7 +177,8 @@ function pullersOf(x, turn, turns) {
 // rider's roles joined by a space (e.g. 'due pulA pulB'). gapAhead: its gap_m minus that of the rider next ahead of
 // it on the road at that second (any rider of the recording; null in front). riders is [] for a view gone from the
 // input store. lanes: {front, pulA, pulB, sigA, sigB} over the window, a side's lane null when the side cannot be had
-// or its run did not store the field (x.sig: an old engine). sections: as elementData's, {confirmed: the race's
+// or its run did not store the field (x.sig: an old engine). terrain: data.mjs terrainOf over the window. sections:
+// as elementData's, {confirmed: the race's
 // sections, flags: those its flags imply}, whole (the page draws them over its window).
 export function pullWindow(stores, {race, view, a = DEFAULT_RUNS.a, b = DEFAULT_RUNS.b, i, dataDir, repo} = {}) {
     const p = prepare(stores, {race, view, a, b, dataDir, repo}, ['pul', 'x.sig']);
@@ -258,5 +259,6 @@ export function pullWindow(stores, {race, view, a = DEFAULT_RUNS.a, b = DEFAULT_
             fromS, toS, A: p.sides.A.side, B: p.sides.B.side, riders,
             lanes: {front: cut(p.ref.front), pulA: field('A', 'pul'), pulB: field('B', 'pul'),
                     sigA: field('A', 'x.sig'), sigB: field('B', 'x.sig')},
+            terrain: terrainOf(stores, {race, known: p.known, ref: p.ref, fromS, toS}),
             sections: {confirmed: p.race.sections, flags: effectiveSections(p.race).filter(s => s.source === 'flag')}};
 }

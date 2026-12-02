@@ -631,6 +631,35 @@ test('lib: after a failed request the element page shows the error and no old ch
 });
 
 
+test('lib: an element page draws the terrain lanes under the sections, unless the page opts out (the terrain page)', async () => {
+    const N = 600;
+    const element = {N, fromS: 0, toS: N - 1, view: 'X1a', differ: [], sections: {confirmed: [], flags: []},
+                     terrain: {alt: new Array(N).fill(0).map((_, s) => 100 + s / 10), hills: [{start: 100, end: 300, climbEnd: 250, gain: 30}]},
+                     A: {run: {id: 1, identity: 'v1'}, state: 'current', out: {}}, B: {run: {id: 2, identity: 'v2'}, state: 'current', out: {}}};
+    const meta = {races: [{key: 'X1', N, train: false, sections: 0, views: [{id: 'X1a', pos: 1, counted: true}]}],
+                  runs: [], defaults: {a: 'v0.2.13', b: 'next'}, elements: ['countdown']};
+    const reply = json => ({ok: true, status: 200, statusText: '', json: async () => json});
+    const fetch = async url => reply(url === '/api/meta' ? meta : element);
+    const labelsOf = async sharedTerrain => {
+        let labels = null;
+        await withFakeDom(async () => {
+            const root = new FakeNode('main');
+            const lanes = () => [{kind: 'value', label: 'a lane', values: new Array(N).fill(1)}];
+            await page.startPage({element: 'countdown', lanes, root, ...(sharedTerrain === undefined ? {} : {sharedTerrain})});
+            const svg = [...root.all()].find(n => n.attrs.class === 'lanes');
+            const known = ['sections', 'hills (reference)', 'altitude m', 'a lane'];
+            labels = [...svg.all()].map(n => n.textContent).filter(t => known.includes(t));
+        }, {fetch, location: {search: '?race=X1&view=X1a&a=%231&b=%232', pathname: '/e/countdown'}, history: {replaceState() {}}});
+        return [...new Set(labels)];
+    };
+    assert.deepEqual(await labelsOf(undefined), ['sections', 'hills (reference)', 'altitude m', 'a lane']);
+    assert.deepEqual(await labelsOf(false), ['sections', 'a lane']);
+    // element.js hands each page module's choice on (the terrain page says false).
+    const entry = fs.readFileSync(path.join(STATIC, 'lib', 'element.js'), 'utf8');
+    assert.match(entry, /sharedTerrain: mod\.sharedTerrain \?\? true/);
+});
+
+
 test('lib: the A|B toggle has one width whatever run it names; the start page asks /api/start without URLSearchParams.size', () => {
     const css = fs.readFileSync(path.join(STATIC, 'style.css'), 'utf8');
     const rule = css.match(/\.toggle\s*\{([^}]*)\}/)?.[1] ?? '';

@@ -14,16 +14,17 @@ import {INPUTS_FILE, listViews, openInputs, pathFree} from '../inputs.mjs';
 import {isCounted} from '../query.mjs';
 import {updateRacesFile} from '../racesfile.mjs';
 import {RUNS_FILE, rescore} from '../runs.mjs';
-import {RACES_UNREADABLE, pickView, referenceOf} from './data.mjs';
+import {RACES_UNREADABLE, pickView, referenceOf, terrainOf} from './data.mjs';
 
 // A grade as sent: Sauce's fraction (0.034 = 3.4 %), kept a fraction, to 3 decimals.
 const round3 = v => (v === null || v === undefined ? null : Math.round(v * 1000) / 1000);
 
 
-// The Ladder page's data of one race: {N, n, front, pulls, due, grade, proposals, proposalsStored, version, confirmed,
-// flags}. pulls and due as alignLadder gives them, front the reference's; grade the race's first counted view's own
-// position per second (Sauce's fraction, 0.034 = 3.4 %, to 3 decimals; null where its recording has no row; null
-// when the race has no counted view).
+// The Ladder page's data of one race: {N, n, front, pulls, due, grade, terrain, proposals, proposalsStored, version,
+// confirmed, flags} (terrain: data.mjs terrainOf over the whole race, of the view the grade is from). pulls and due as
+// alignLadder gives them, front the reference's; grade the race's first counted view's own position per second
+// (Sauce's fraction, 0.034 = 3.4 %, to 3 decimals; null where its recording has no row; null when the race has no
+// counted view).
 // proposals: the input store's stored ones (ask.mjs propose) when made by today's aligner (proposalsStored true), else
 // alignLadder's (false; nothing is stored). version: LADDER_VERSION. confirmed: the race's sections; flags: the
 // sections its flags imply.
@@ -53,6 +54,7 @@ export function ladderData({runs, inputs, pos, ctx}, {race: raceKey} = {}) {
 
     return {
         N, n: ref.n, front: ref.front, pulls: aligned.pulls, due: aligned.due, grade,
+        terrain: terrainOf({inputs, pos}, {race: raceKey, known: view, ref, fromS: 0, toS: N - 1}),
         proposals: proposalsStored ? JSON.parse(row.json) : aligned.proposals, proposalsStored,
         version: LADDER_VERSION,
         confirmed: race.sections,

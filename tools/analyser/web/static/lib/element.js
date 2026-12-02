@@ -23,4 +23,4 @@ if (/^[A-Za-z0-9-]+$/.test(element)) {
     notice = 'No element named in the address (/e/<element>).';
 }
 await startPage({element, lanes: mod.lanes ?? (() => []), extraControls: mod.extraControls ?? null, runs: mod.runs ?? true,
-                 notice});
+                 sharedTerrain: mod.sharedTerrain ?? true, notice});

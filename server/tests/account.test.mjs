@@ -107,7 +107,7 @@ function mailedToken(srv, kind, to) {
 const addKai = srv => addPerson(srv, {name: 'Kai', email: 'kai@example.org', role: 'club'});
 
 
-test('GET /account without a sign-in goes to /signin; with one it shows Lena\'s name, masked address, devices, clubs with roles; no script', async t => {
+test('GET /account without a sign-in goes to /signin; with one it shows Lena\'s name, her address, devices, clubs with roles; it needs no script', async t => {
     const {srv, lena, mia} = await setup(t);
     for (const cookie of [null, '__Host-pl_me=AAAAAAAAAAAAAAAAAAAAAA', `__Host-pl_at=${CID}`]) {
         const res = await srv.get('/account', cookie);
@@ -120,12 +120,17 @@ test('GET /account without a sign-in goes to /signin; with one it shows Lena\'s 
     const res = await srv.get('/account', lena);
     assert.equal(res.status, 200);
     const body = await res.text();
-    assert.ok(!/<script\b/i.test(body), 'a public page: no script');
+    // a club is open: the captain frame, which loads the captain pages' one script, but the page
+    // needs none (no note that it does)
+    assert.equal(count(body, '<script'), 1, 'only the app\'s own script');
+    assert.ok(body.includes('<script type="module" src="/static/app.js?v='), 'the app\'s own script');
+    assert.ok(!body.includes('class="nojs"'), 'no "needs the script" note');
     assert.doesNotMatch(res.headers.get('content-security-policy'), /discord/, 'Discord is off: no wider form-action');
     const text = textOf(body);
     assert.match(body, /<h1>Your account<\/h1>/);
     assert.ok(body.includes('name="name" value="Lena"'), 'the name form, filled');
-    assert.ok(text.includes('c…@example.org') && !text.includes('captain@example.org'), 'the masked address only');
+    // (captain accounts UI, 2 Dec 2026: her own address in full on her own page)
+    assert.ok(text.includes('Your e-mail captain@example.org'), 'her own address in full');
     assert.ok(body.includes('action="/account/email"'));
     // the devices: this one without End, the phone with End, End all other devices, Log out everywhere
     const rows = elements(element(body, '<ul class="rows devices"'), '<li>');
@@ -140,20 +145,20 @@ test('GET /account without a sign-in goes to /signin; with one it shows Lena\'s 
     assert.ok(body.includes('aria-labelledby="act-h"') && body.includes('action="/account/delete"'));
     // a club is open: the way back to its teams
     assert.ok(body.includes('<a class="back" href="/manage">'), 'back bar to /manage');
-    // no form of this page posts to /manage, and none carries a club field but Leave
-    assert.ok(!body.includes('action="/manage'), 'nothing posts to /manage');
+    // no form of this page posts to /manage but the footer's Log out (the sidebar's and the phone's)
+    assert.deepEqual([...body.matchAll(/action="(\/manage[^"]*)"/g)].map(m => m[1]), ['/manage/logout', '/manage/logout']);
 
     // Mia: her role in Kettenfett RC is Team (Rollers)
     const miaBody = await (await srv.get('/account', mia.cookie)).text();
     const miaPage = textOf(miaBody);
     assert.ok(miaBody.includes('name="name" value="Mia"') && miaPage.includes('Team (Rollers)'), miaPage);
-    assert.ok(miaPage.includes('m…@example.org'));
+    assert.ok(miaPage.includes('mia@example.org'));
 });
 
 
 test('GET /account renews this browser\'s device once a day, as a captain page does (a person in no club has only this page)', async t => {
     const {srv, mia} = await setup(t);
-    await srv.post('/account/leave', mia.cookie, {club: CID});
+    await srv.post('/account/leave', mia.cookie, {club: CID, confirm: '1'});
     srv.clock.now = NOW + 2 * DAY;
     const res = await srv.get('/account', mia.cookie);
     assert.equal(res.status, 200);
@@ -308,7 +313,9 @@ test('Add Discord: the returning account is linked, "Discord was added to your a
     const body = await page.text();
     assert.match(body, /<form method="post" action="\/discord\/start"><input type="hidden" name="purpose" value="link"><button[^>]*>[\s\S]*?Add Discord<\/button><\/form>/);
     assert.match(page.headers.get('content-security-policy'), /form-action 'self' https:\/\/discord\.com;/, 'the button goes on to discord.com');
-    assert.ok(!/<script\b/i.test(body));
+    // the captain frame's one script, from this site only; the rest of the policy as on every page
+    assert.equal(count(body, '<script'), 1);
+    assert.match(page.headers.get('content-security-policy'), /script-src 'self';/);
     const linkWith = async code => {
         const start = await srv.post('/discord/start', lena, {purpose: 'link'});
         assert.equal(start.status, 303);
@@ -365,7 +372,7 @@ test('Add Discord: cancelled on Discord, the flash is on /account; a link starte
     assert.equal(back.location, '/account');
     assert.deepEqual(back.flash, {kind: 'err', text: 'Add Discord was cancelled. Nothing was added.'});
     // Mia leaves her only club, then adds Discord from her account
-    await srv.post('/account/leave', mia.cookie, {club: CID});
+    await srv.post('/account/leave', mia.cookie, {club: CID, confirm: '1'});
     assert.deepEqual(srv.store.clubsOf(mia.pid), []);
     const s2 = await srv.post('/discord/start', mia.cookie, {purpose: 'link'});
     assert.equal(s2.status, 303);
@@ -381,7 +388,7 @@ test('Add Discord: cancelled on Discord, the flash is on /account; a link starte
 test('Leave: Mia leaves, her membership goes, the club logs it; Review Focus 5: Lena, the last Club person, gets "Give the Club role to someone first, or delete the club"', async t => {
     const {srv, lena, mia} = await setup(t);
     srv.clock.now = NOW + 60000;
-    const left = await srv.post('/account/leave', mia.cookie, {club: CID});
+    const left = await srv.post('/account/leave', mia.cookie, {club: CID, confirm: '1'});
     assert.equal(left.status, 303);
     assert.equal(left.headers.get('location'), '/account');
     // she worked in it: __Host-pl_at goes
@@ -419,13 +426,162 @@ test('Leave: Mia leaves, her membership goes, the club logs it; Review Focus 5: 
     // Kai asked to delete the club before he leaves: his delete link goes with him
     assert.equal((await srv.post('/manage/delete', kai.cookie, {club: CID})).status, 303);
     assert.ok(srv.store.get(CID).tokens.some(x => x.kind === 'confirm' && x.by === kai.pid));
-    const kaiLeft = await srv.post('/account/leave', kai.cookie, {club: CID});
+    const kaiLeft = await srv.post('/account/leave', kai.cookie, {club: CID, confirm: '1'});
     assert.equal(kaiLeft.status, 303);
     assert.ok(!srv.store.get(CID).tokens.some(x => x.kind === 'confirm' && x.by === kai.pid), 'his delete link went');
     const second = await srv.post('/account/leave', lena, {club: CID});
     assert.equal(second.status, 409);
     assert.deepEqual(flashOf(second.body), {kind: 'err', text: LAST_CLUB});
     assert.deepEqual(srv.store.get(CID).members.map(m => m.pid), [LENA]);
+});
+
+
+// Your account in the captain frame (captain accounts UI, 2 Dec 2026: it did not fit the other
+// captain pages): with a club open it is drawn as the club settings are; with none, the public page.
+test('with a club open /account is a captain page of it: the sidebar (a Team person\'s teams only), "All teams" and the breadcrumb, the cards in .setcols, Delete account after them, the footer with Your account marked', async t => {
+    const {srv, lena, mia} = await setup(t);
+    const spokes = secondClub({person: srv.store.person(LENA), cookie: lena});
+    storeClub(srv.store, spokes);
+    const res = await srv.get('/account', lena);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    const body = await res.text();
+    assert.match(body, /<body class="formpage accountpage">/);
+    // the sidebar: the club (the way to its hub) and its teams
+    const side = element(body, '<aside class="side"');
+    assert.ok(side.includes('<a href="/manage">') && side.includes('Kettenfett RC'), side.slice(0, 300));
+    assert.ok(side.includes('href="/manage/team/rollers"') && side.includes('href="/manage/team/sprockets"'), 'every team for Lena');
+    // phones: back to All teams, the club named; from 1024 px the breadcrumb
+    assert.ok(textOf(element(body, '<nav class="topbar plain"')).includes('All teams') && body.includes('<span class="topbar-club">Kettenfett RC</span>'));
+    assert.ok(body.includes('<nav class="crumbs desk" aria-label="Breadcrumb"><ol><li><a href="/manage">Kettenfett RC</a><span class="sep" aria-hidden="true">›</span></li>'
+        + '<li><span aria-current="page">Your account</span></li></ol></nav>'), 'the breadcrumb');
+    assert.ok(body.includes('<main class="page settings" id="main">') && body.includes('<header class="pagehead"><h1>Your account</h1></header>'));
+    // the cards in the columns' box, Delete account after it
+    const cols = element(body, '<div class="setcols">');
+    const ids = html => [...html.matchAll(/<section class="(?:card|danger-zone)[^"]*" aria-labelledby="([^"]+)"/g)].map(m => m[1]);
+    assert.deepEqual(ids(cols), ['name-h', 'email-h', 'ways-h', 'dev-h', 'clubs-h', 'act-h']);
+    assert.deepEqual(ids(body), ['name-h', 'email-h', 'ways-h', 'dev-h', 'clubs-h', 'act-h', 'dz']);
+    assert.ok(body.indexOf('<section class="danger-zone"') > body.indexOf(cols) + cols.length - 1);
+    // the footer (in the sidebar and at the page's end): the other club, Your account marked as this
+    // page, Privacy, Log out
+    for (const foot of [element(side, '<footer class="foot">'), element(element(body, '<main class="page settings"'), '<footer class="foot">')]) {
+        assert.ok(foot.includes('<a href="/account" aria-current="page">Your account</a>'), foot);
+        assert.ok(foot.includes(`<input type="hidden" name="club" value="${CID2}"><button type="submit">`) && textOf(foot).includes('Spokesmen CC'), 'the other club');
+        assert.ok(foot.includes('<a href="/privacy">') && foot.includes('action="/manage/logout"'));
+    }
+    // other pages leave the link unmarked
+    assert.ok(!(await (await srv.get('/manage/settings', lena)).text()).includes('aria-current="page">Your account'));
+    // Mia (Team for Rollers): her teams only in the sidebar
+    const miaSide = element(await (await srv.get('/account', mia.cookie)).text(), '<aside class="side"');
+    assert.ok(miaSide.includes('href="/manage/team/rollers"') && !miaSide.includes('sprockets'), miaSide);
+});
+
+
+test('with no club open (none chosen of two, or in none) /account stays the public page: no sidebar, no script', async t => {
+    const {srv, lena, mia} = await setup(t);
+    storeClub(srv.store, secondClub({person: srv.store.person(LENA), cookie: lena}));
+    // the picker state: two clubs, none chosen
+    const picker = await (await srv.get('/account', lena.replace(/; __Host-pl_at=[^;]+/, ''))).text();
+    // Mia in no club
+    assert.equal((await srv.post('/account/leave', mia.cookie, {club: CID, confirm: '1'})).status, 303);
+    const none = await (await srv.get('/account', mia.cookie)).text();
+    for (const body of [picker, none]) {
+        assert.match(body, /<body class="public">/);
+        assert.ok(!body.includes('<aside class="side"') && !/<script\b/i.test(body) && !body.includes('class="crumbs'), body.slice(0, 300));
+        assert.ok(body.includes('<h1>Your account</h1>') && body.includes('aria-labelledby="clubs-h"'));
+    }
+    // in the picker state no club is open: each club's name is the way into it
+    const clubs = element(picker, '<section class="card" aria-labelledby="clubs-h"');
+    for (const cid of [CID, CID2]) {
+        assert.ok(clubs.includes(`<form method="post" action="/switch"><input type="hidden" name="club" value="${cid}"><button class="linkbtn" type="submit">`), cid);
+    }
+    assert.ok(!textOf(clubs).includes('open now'));
+});
+
+
+test('the cards: Name with its hint once, her own address in full, the ways as one-line rows, "This device" as a tag by the name, Log out everywhere a small button', async t => {
+    const {srv, lena} = await setup(t);
+    phoneOf(srv, LENA);
+    const body = await (await srv.get('/account', lena)).text();
+    // Name: no doubled heading; the hint under the heading; the field's own label for screen readers
+    const name = element(body, '<section class="card" aria-labelledby="name-h">');
+    assert.ok(name.includes('<h2 id="name-h">Name</h2>\n    <p class="hint" id="name-hint">The other people of your clubs see it.</p>'), name);
+    assert.ok(name.includes('<label class="field"><span class="sr">Your name</span><input type="text" name="name" value="Lena"'), name);
+    assert.ok(name.includes('aria-describedby="name-hint"'));
+    assert.equal(count(textOf(name), 'The other people of your clubs see it.'), 1);
+    // E-mail: in full, Change e-mail as before
+    const email = element(body, '<section class="card" aria-labelledby="email-h">');
+    assert.ok(email.includes('<span>Your e-mail <strong>captain@example.org</strong></span>'), email);
+    assert.ok(email.includes('action="/account/email"'));
+    // the ways: a status line (icon and words in one row)
+    const ways = element(body, '<section class="card" aria-labelledby="ways-h">');
+    assert.ok(ways.includes('<p class="sevline neutral">') && textOf(ways).includes('Mail: a link and a code to your address, always.'), ways);
+    // the devices: "This device" a tag in the name's line, never at the row's end; the buttons small
+    const rows = elements(element(body, '<ul class="rows devices"'), '<li>');
+    assert.match(rows[0], /<p class="nm">Chrome on Mac<\/p><p class="meta">signed in Thu 19 Nov · last used today <span class="tag mine">This device<\/span><\/p>/);
+    assert.ok(!rows[0].includes('rowbtns'), rows[0]);
+    const dev = element(body, '<section class="card" aria-labelledby="dev-h">');
+    assert.match(dev, /<form method="post" action="\/account\/logout-all"><button class="btn secondary small" type="submit">/);
+    assert.match(dev, /<form method="post" action="\/account\/device\/end-others"><button class="btn secondary small danger-text" type="submit">/);
+    assert.ok(!dev.includes('btn secondary block'), 'no full-width button');
+    assert.ok(dev.indexOf('action="/account/logout-all"') < dev.indexOf('Signs out every device of your account, this one too.'), 'its hint under it');
+    // New club as the hub's Add a team
+    assert.ok(body.includes('<a class="btn secondary hub-add" href="/new-club">'), 'New club');
+    // Delete account names her own address in full too (fix round, 2 Dec 2026)
+    assert.ok(textOf(element(body, '<section class="danger-zone"')).includes('We mail a link to captain@example.org first; you delete from there.'));
+});
+
+
+test('Your clubs: the open club says so, another club\'s name switches to it; Leave asks first (in place, and on the server without the script)', async t => {
+    const {srv, lena} = await setup(t);
+    const kai = addKai(srv);
+    storeClub(srv.store, secondClub({person: srv.store.person(LENA), cookie: lena}));
+    const body = await (await srv.get('/account', lena)).text();
+    const rows = elements(element(body, '<ul class="rows clubs"'), '<li>');
+    assert.equal(rows.length, 2);
+    const [open, other] = [rows.find(r => r.includes('Kettenfett RC')), rows.find(r => r.includes('Spokesmen CC'))];
+    assert.ok(open.includes('<p class="nm">Kettenfett RC</p><p class="meta">Club <span class="tag mine">open now</span></p>') && !open.includes('action="/switch"'), open);
+    assert.ok(other.includes(`<form method="post" action="/switch"><input type="hidden" name="club" value="${CID2}"><button class="linkbtn" type="submit">Spokesmen CC<span class="sr"> (open this club)</span></button></form>`), other);
+    assert.ok(textOf(open).includes('Club') && textOf(other).includes('Club'), 'the role stays');
+    // Leave: an in-place question (armForm), its words and its confirm
+    for (const [row, cid, club] of [[open, CID, 'Kettenfett RC'], [other, CID2, 'Spokesmen CC']]) {
+        const form = element(row, '<form method="post" action="/account/leave" data-arm>');
+        assert.ok(form, row);
+        assert.ok(form.includes(`<input type="hidden" name="club" value="${cid}">`));
+        assert.ok(form.includes('data-arm-strip hidden') && textOf(form).includes(`You leave ${club} and can no longer open it.`), form);
+        assert.ok(form.includes(`name="confirm" value="1"`) && textOf(form).includes(`Leave ${club}`));
+    }
+    // the switch: that club open, then its hub
+    const sw = await srv.post('/switch', lena, {club: CID2});
+    assert.equal(sw.status, 303);
+    assert.equal(sw.headers.get('location'), '/manage');
+    assert.ok(sw.headers.getSetCookie().some(l => l.startsWith(`__Host-pl_at=${CID2};`)));
+    // without the script: Leave without confirm asks on the server, in the open club's frame; nothing changes
+    const before = clubJson(srv.server.db, CID);
+    const ask = await srv.post('/account/leave', kai.cookie, {club: CID});
+    assert.equal(ask.status, 200);
+    assert.equal(clubJson(srv.server.db, CID), before, 'nothing changed');
+    assert.ok(ask.body.includes('<h1>Leave Kettenfett RC?</h1>') && textOf(ask.body).includes('You leave Kettenfett RC and can no longer open it.'), textOf(ask.body));
+    assert.ok(ask.body.includes('<form method="post" action="/account/leave"><input type="hidden" name="club" value="' + CID + '"><input type="hidden" name="confirm" value="1"><button class="btn danger" type="submit">Leave Kettenfett RC</button></form>'), ask.body);
+    assert.ok(ask.body.includes('<a class="btn secondary" href="/account">') && textOf(ask.body).includes('Back to Your account'));
+    assert.ok(ask.body.includes('<aside class="side"') && ask.body.includes('<span aria-current="page">Confirm</span>'), 'the captain frame');
+    // the last Club person is refused before any question
+    const last = await srv.post('/account/leave', lena, {club: CID2});
+    assert.equal(last.status, 409);
+    assert.deepEqual(flashOf(last.body), {kind: 'err', text: LAST_CLUB});
+    // confirmed: Kai leaves
+    const left = await srv.post('/account/leave', kai.cookie, {club: CID, confirm: '1'});
+    assert.equal(left.status, 303);
+    assert.ok(!srv.store.get(CID).members.some(m => m.pid === kai.pid));
+    // with no club open (Ola in two clubs, none chosen) the question is a public page
+    const ola = addPerson(srv, {name: 'Ola', email: 'ola@example.org', role: 'club'});
+    srv.store.change(CID2, c => addMember(c, ola.pid, {role: 'club'}, NOW));
+    const ask2 = await srv.post('/account/leave', ola.cookie.replace(/; __Host-pl_at=[^;]+/, ''), {club: CID});
+    assert.equal(ask2.status, 200);
+    assert.match(ask2.body, /<body class="public">/);
+    assert.ok(ask2.body.includes('<h1>Leave Kettenfett RC?</h1>') && !ask2.body.includes('<aside class="side"'), ask2.body.slice(0, 400));
+    assert.ok(ask2.body.includes('<input type="hidden" name="confirm" value="1"><button class="btn danger" type="submit">Leave Kettenfett RC</button>'));
+    assert.ok(srv.store.get(CID).members.some(m => m.pid === ola.pid), 'nothing changed');
 });
 
 
@@ -437,7 +593,7 @@ test('Leave of a club that is not the one worked in keeps __Host-pl_at; a person
     srv.store.changeTogether({pid: kai.pid, cids: [CID2]}, x => {
         addMember(x.clubs.get(CID2), kai.pid, {role: 'team', teams: spokes.slugs}, NOW);
     });
-    const res = await srv.post('/account/leave', kai.cookie.replace(CID, CID2), {club: CID});
+    const res = await srv.post('/account/leave', kai.cookie.replace(CID, CID2), {club: CID, confirm: '1'});
     assert.equal(res.status, 303);
     assert.equal(setCookie(res, '__Host-pl_at'), null);
     assert.equal(srv.store.person(kai.pid).idleFrom, null, 'still in Spokesmen CC');
@@ -517,7 +673,7 @@ test('Review Focus 5: a delete-account confirmation opened after Mia became the 
     assert.equal((await srv.post('/account/delete', kai.cookie)).status, 303);
     const tok = mailedToken(srv, 'confirm-delete-account', 'kai@example.org');
     // then Lena leaves: Kai is the last Club person now
-    assert.equal((await srv.post('/account/leave', lena, {club: CID})).status, 303);
+    assert.equal((await srv.post('/account/leave', lena, {club: CID, confirm: '1'})).status, 303);
     const club = clubJson(srv.server.db, CID);
     const person = personJson(srv.server.db, kai.pid);
     const res = await srv.post(`/t/${tok}`, null);
@@ -592,7 +748,7 @@ test('the operator view has no way to /account changes: the operator cookie alon
     assert.equal(res.headers.get('location'), '/signin');
     const before = personJson(srv.server.db, LENA);
     for (const [p, fields] of [['/account/name', {name: 'Operator'}], ['/account/email', {email: 'op@example.org'}], ['/account/logout-all', {}],
-        ['/account/delete', {}], ['/account/leave', {club: CID}], ['/account/device/end-others', {}]]) {
+        ['/account/delete', {}], ['/account/leave', {club: CID, confirm: '1'}], ['/account/device/end-others', {}]]) {
         const r = await fetch(srv.base + p, {method: 'POST', redirect: 'manual', headers: {cookie, 'content-type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams(fields).toString()});
         assert.equal(r.status, 403, p);
     }
@@ -636,7 +792,7 @@ test('Club settings have no Sign-in card; the footer links Your account', async 
     const only = lena.replace(/; __Host-pl_at=[^;]+/, '');
     const picker = await (await srv.get('/', only)).text();
     assert.ok(textOf(picker).includes('Your clubs') && picker.includes('href="/account"'), picker);
-    await srv.post('/account/leave', mia.cookie, {club: CID});
+    await srv.post('/account/leave', mia.cookie, {club: CID, confirm: '1'});
     const none = await (await srv.get('/', mia.cookie)).text();
     assert.ok(textOf(none).includes('You are in no club yet.') && none.includes('href="/account"'));
 });

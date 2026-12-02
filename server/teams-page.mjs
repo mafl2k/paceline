@@ -25,11 +25,19 @@ const RACE_DAYS = 7;
 
 
 // The club name with `kicker` above it; without one an empty kicker from 1024 px keeps the title
-// where it is on every captain page.
-function clubHead(club, kicker) {
+// where it is on every captain page. Beside it Club settings and, with `invite` (the Club role, not
+// the operator view), "Invite someone": the club settings with the Invite overlay open (?invite=1,
+// settings-page.mjs inviteSheet; no #fragment: Chrome's scroll to it takes the focus off the
+// overlay the script just focused). On phones the two
+// are stacked at the head's right, from 1024 px both beside the title.
+function clubHead(club, kicker, invite = false) {
+    const add = invite ? `
+      <a class="btn quiet small" href="/manage/settings?invite=1">${ic('plus')}${esc(t('people-invite-open'))}</a>` : '';
     return `<header class="clubhead">
     <div>${kicker === null ? '<p class="kicker desk"></p>' : `<p class="kicker">${esc(kicker)}</p>`}<h1>${esc(club.name)}</h1></div>
-    <a class="btn quiet small" href="/manage/settings">${ic('settings')}${esc(t('tp-club-settings'))}</a>
+    <div class="clubacts${invite ? ' two' : ''}">
+      <a class="btn quiet small" href="/manage/settings">${ic('settings')}${esc(t('tp-club-settings'))}</a>${add}
+    </div>
   </header>`;
 }
 
@@ -200,7 +208,7 @@ function firstRun(club, {now, seen, flash, others, operator, teams = null}) {
     const steps = STEPS.map(([title, sub], i) => `<li${i === 0 ? ' class="now"' : ''}><span class="stepnum">${i + 1}</span>`
         + `<span><strong>${esc(t(title))}</strong><span class="sub">${esc(t(sub))}</span></span></li>`);
     const main = `<main class="page" id="main">
-  ${clubHead(club, t('fr-welcome'))}
+  ${clubHead(club, t('fr-welcome'), !operator)}
   ${flashBlock(flash)}
   <p class="banner info" role="note">${ic('info')}<span>${esc(t('fr-device', {club: club.name}))}</span></p>
   <section class="card onboard" aria-labelledby="steps-h">
@@ -270,7 +278,7 @@ export function teamsPage(club, {now, seen = {}, flash = null, refresh = true, o
       ${slugs.filter(s => folded.has(s)).map(tileOf).join('\n      ')}
     </ul></details>`;
     const main = `<main class="page wide" id="main">
-  ${clubHead(club, day === null ? null : t('teams-next', {day}))}
+  ${clubHead(club, day === null ? null : t('teams-next', {day}), isClub && !operator)}
   ${freshLine(updated, '/manage')}
   ${dstChangedRecently(club.tz, now) ? dstBanner() : ''}
   ${flashBlock(flash)}

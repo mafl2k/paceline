@@ -211,6 +211,12 @@ test('the hub and the sidebar list Rollers only, no Add a team; its received pla
     assert.ok(body.includes('href="/manage/team/rollers"'));
     assert.ok(!body.includes('/manage/team/sprockets') && !textOf(body).includes('Sprockets'), 'nothing of Sprockets');
     assert.ok(!body.includes('href="/manage/new-team"') && !body.includes('action="/manage/team"'), 'no Add a team');
+    // no Invite someone either (captain accounts UI, 2 Dec 2026: the Club role's only), on the hub
+    // and in her club settings; Lena has both
+    assert.ok(!body.includes('/manage/settings?invite=1') && !textOf(body).includes('Invite someone'), 'no Invite on Mia\'s hub');
+    const miaSettings = await (await srv.get('/manage/settings?invite=1', mia.cookie)).text();
+    assert.ok(!miaSettings.includes('popovertarget') && !miaSettings.includes('invite-sheet') && !miaSettings.includes('/manage/people/invite'), 'no Invite in Mia\'s settings');
+    assert.ok((await (await srv.get('/manage', lena)).text()).includes('href="/manage/settings?invite=1"'), 'Lena\'s hub has it');
     const received = element(body, '<section class="card" aria-labelledby="recv-h">');
     assert.ok(received, 'the received plans');
     assert.equal((received.match(/\?e=/g) ?? []).length, 1, 'one received plan: Rollers\'');
@@ -376,5 +382,12 @@ test('the operator view: each /manage/people/* POST gets 403 "Not in the operato
         assert.equal(res.status, 403, `${p}: ${res.body.slice(0, 200)}`);
         assert.deepEqual(flashOf(res.body), {kind: 'err', text: 'Not in the operator view.'}, p);
         assert.equal(storedClub(srv), before, p);
+    }
+    // and no Invite someone anywhere in the operator view: not on the hub, not in the club settings
+    // (also not with ?invite=1)
+    for (const p of ['/manage', '/manage/settings', '/manage/settings?invite=1']) {
+        const body = await (await srv.get(p, op)).text();
+        assert.ok(!body.includes('/manage/settings?invite=1') && !body.includes('popovertarget') && !body.includes('invite-sheet')
+            && !textOf(body).includes('Invite someone'), p);
     }
 });

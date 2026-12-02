@@ -579,7 +579,10 @@ export async function handleManage(req, res, ctx, p, method) {
         } else if (team) {
             cockpitGet(req, res, ctx, gate.circle, team[1]);
         } else if (p === '/manage/settings') {
-            settingsAnswer(res, ctx, gate.circle, 200, {flash: takeFlash(req, res, ctx, gate.circle, p)});
+            // ?invite=1 (the hub's Invite someone): the Invite overlay drawn open (the Club role's
+            // only: a Team person and the operator view have none to open)
+            const inviteOpen = new URL(req.url, 'http://localhost').searchParams.get('invite') === '1';
+            settingsAnswer(res, ctx, gate.circle, 200, {flash: takeFlash(req, res, ctx, gate.circle, p), inviteOpen});
         } else {
             html(res, 200, newTeamPage(ctx.store.get(gate.circle), {...frameOf(ctx, gate.circle), flash: takeFlash(req, res, ctx, gate.circle, p)}));
         }

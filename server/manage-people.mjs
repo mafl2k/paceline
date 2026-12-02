@@ -36,12 +36,13 @@ const nameOf = (ctx, pid) => ctx.store.person(pid)?.name ?? t('people-someone');
 
 
 // A ClubError of a role change or a removal on the club settings: the last Club person and a person
-// no longer in the club (a page left open) are 409, the rest 400. Other errors go up.
-function refused(res, ctx, cid, e) {
+// no longer in the club (a page left open) are 409, the rest 400. Other errors go up. `typed`: as
+// for refuse (a refused invite's {invite: …}).
+function refused(res, ctx, cid, e, typed = null) {
     if (!(e instanceof ClubError)) {
         throw e;
     }
-    refuse(res, ctx, cid, clubErrorText(e), {status: ['last-club', 'not-member'].includes(e.code) ? 409 : 400, place: SETTINGS});
+    refuse(res, ctx, cid, clubErrorText(e), {status: ['last-club', 'not-member'].includes(e.code) ? 409 : 400, place: SETTINGS, typed});
 }
 
 
@@ -53,26 +54,28 @@ function refused(res, ctx, cid, e) {
 // mailed invites today (INVITES_MAILED_PER_DAY, web.invitesMailed by club id; over it 429), then the
 // invite and its log line are stored and the mail 'invite' goes to the address (budget 'other');
 // when the mail is refused (over a budget, mail off) both are taken back (web.mjs storeThenMail) and
-// the flash says so; a mail queued counts for the day. Who opens the link is never checked against
-// the address: a captain may forward it.
+// the settings say so (503, the overlay open again with the typed values); a mail queued counts for the day. Who opens the link is never checked against
+// the address: a captain may forward it. Every refusal draws the club settings with the Invite
+// overlay open again, its fields as posted (`typed` {invite: …}, settings-page.mjs inviteSheet).
 function invite(req, res, ctx, cid, form) {
     const {store, cfg, mailer, now} = ctx;
     const club = store.get(cid);
-    const typed = field(form, 'email').trim();
-    const email = typed === '' ? null : mailAddress(typed);
+    const address = field(form, 'email').trim();
+    const typed = {invite: {role: field(form, 'role'), teams: form.getAll('teams').map(String), email: address}};
+    const email = address === '' ? null : mailAddress(address);
     if (email !== null && !isAddress(email)) {
-        refuse(res, ctx, cid, t('people-invite-bad-address'), {place: SETTINGS});
+        refuse(res, ctx, cid, t('people-invite-bad-address'), {place: SETTINGS, typed});
         return;
     }
     let grant;
     try {
         grant = checkGrant(club, {role: field(form, 'role'), teams: form.getAll('teams')});
     } catch (e) {
-        refused(res, ctx, cid, e);
+        refused(res, ctx, cid, e, typed);
         return;
     }
     if (openInvites(club, now).length >= MAX_INVITES) {
-        refused(res, ctx, cid, new ClubError('cap-invites', {max: MAX_INVITES}));
+        refused(res, ctx, cid, new ClubError('cap-invites', {max: MAX_INVITES}), typed);
         return;
     }
     const at = iso(now);
@@ -85,13 +88,13 @@ function invite(req, res, ctx, cid, form) {
         addLog(c, {at, what: 'invite', label: roleLabel(c, grant), by});
     };
     if (email === null) {
-        if (attempt(res, ctx, cid, add, {place: SETTINGS})) {
+        if (attempt(res, ctx, cid, add, {place: SETTINGS, typed})) {
             html(res, 200, invitePage(store.get(cid), {link, label}, frameOf(ctx, cid)));
         }
         return;
     }
     if (ctx.web.invitesMailed.count(cid, now, DAY_MS) >= INVITES_MAILED_PER_DAY) {
-        refuse(res, ctx, cid, t('people-invite-day', {club: club.name, max: INVITES_MAILED_PER_DAY}), {status: 429, place: SETTINGS});
+        refuse(res, ctx, cid, t('people-invite-day', {club: club.name, max: INVITES_MAILED_PER_DAY}), {status: 429, place: SETTINGS, typed});
         return;
     }
     const inviter = store.person(by)?.name ?? '';
@@ -99,7 +102,9 @@ function invite(req, res, ctx, cid, form) {
         kind: 'invite', to: email, budget: 'other', ...mailContent('invite', {link, club: club.name, inviter, role: label}, cfg),
     }));
     if (!sent) {
-        done(res, ctx, cid, SETTINGS, t('people-invite-failed'), 'err');
+        // as every refusal here: the settings with the Invite overlay open, the message and the typed
+        // values (503: the mail could not go out, nothing was kept)
+        refuse(res, ctx, cid, t('people-invite-failed'), {status: 503, place: SETTINGS, typed});
         return;
     }
     ctx.web.invitesMailed.add(cid, now);

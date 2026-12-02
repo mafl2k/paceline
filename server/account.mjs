@@ -1,17 +1,18 @@
 // Your account, /account (captain accounts spec "Your account"): the signed-in person's own page,
-// the same from every club. Its name (Save name), its masked address with Change e-mail (first the
+// the same from every club. Its name (Save name), its address with Change e-mail (first the
 // current address confirms, then the new one: web.mjs confirmByMail and /t/), the ways in (mail,
 // always; while Google or Discord is on, "Google: added on <day>" with Remove, or Add Google, and
 // the same for Discord: /<way>/start with purpose link, which comes back here, ways-web.mjs), its devices (End, End all other devices, Log out
-// everywhere), its clubs with its role there and Leave, the account's activity (its own log, the
+// everywhere), its clubs with its role there (each the way into it) and Leave, the account's activity (its own log, the
 // newest 6, the rest folded) and Delete account (confirmed by mail; /t/ in web.mjs).
 // Only this browser's own sign-in counts (web.mjs meOf), never the operator cookie: a GET without one
 // goes to /signin, a POST gets 403 with the signed-out page. Every POST is same origin and answers
 // 303 /account with a flash kept for the person (flash.mjs, keyed by its pid), or a refusal on the
 // page. A club always keeps a Club person: Leave and Delete account of the last one are refused
 // ("Give the Club role to someone first, or delete the club"), checked in the same change that would
-// remove it. A public page: no script (publicPage), every value through esc(). Nothing here logs an
-// address or a token.
+// remove it. With a club open in this browser the page is in that club's captain frame (accountPage),
+// else a public page (publicPage); it needs no script either way. Every value goes through esc().
+// Nothing here logs an address or a token.
 // New club, /new-club (spec "Creating an account"): a signed-in person starts another club with
 // name, time zone and the riders box, no address and no mail. Register's checks (web.mjs
 // newClubRefusal: the registration switch, the fields, 3 new clubs a day per client, the server's
@@ -21,11 +22,11 @@
 // from Your clubs here.
 import {readBody, BODY_MS, html, parseForm, parseCookies, sameOrigin} from './http.mjs';
 import {esc, t, maskAddress} from './pages.mjs';
-import {publicPage, flashBlock, postForm, backBar, th, moreFold, signedOutPage} from './ui.mjs';
+import {publicPage, flashBlock, postForm, armForm, th, moreFold, signedOutPage, sevLine, captainPage, placeNav, footer, confirmPage} from './ui.mjs';
 import {ic} from './icons.mjs';
 import {
     meOf, clubChoice, clearSignIn, clearAtCookie, confirmByMail, mailAddress, redirect, refuseCrossSite,
-    methodNotAllowed, renewSignIn, FORM_BYTES, AT_COOKIE, newClubRefusal, newClubLink, registrationOpen,
+    methodNotAllowed, renewSignIn, FORM_BYTES, AT_COOKIE, newClubRefusal, registrationOpen,
     registerClosedPage, noRoomPage, checkClubName, zoneSelect, setAtCookie,
 } from './web.mjs';
 import {redirectWithFlash, takeFlash} from './flash.mjs';
@@ -60,23 +61,27 @@ const iso = ms => new Date(ms).toISOString();
 const zoneOf = (ctx, mine) => (mine !== null ? ctx.store.get(mine.cid)?.tz : null) ?? ctx.cfg.tz;
 
 
+// The name: the card's heading "Name", the hint under it at the card's width, then the field (its
+// label "Your name" for screen readers only, the hint its description) and Save name.
 function nameCard(person, typed) {
     return `<section class="card" aria-labelledby="name-h">
-    <h2 id="name-h">${esc(t('account-name-heading'))}</h2>
+    <h2 id="name-h">${esc(t('account-name-card'))}</h2>
+    <p class="hint" id="name-hint">${esc(t('account-name-hint'))}</p>
     <form class="inline-form" method="post" action="${PATH}/name">
-      <label class="field">${esc(t('account-name-heading'))} <span class="hint">${esc(t('account-name-hint'))}</span><input type="text" name="name" value="${esc(typed ?? person.name)}" maxlength="${PERSON_NAME_MAX}" required autocomplete="name"></label>
+      <label class="field"><span class="sr">${esc(t('account-name-heading'))}</span><input type="text" name="name" value="${esc(typed ?? person.name)}" maxlength="${PERSON_NAME_MAX}" required autocomplete="name" aria-describedby="name-hint"></label>
       <button class="btn primary" type="submit">${esc(t('account-name-save'))}</button>
     </form>
   </section>`;
 }
 
 
-// The masked address with Change e-mail: the current address confirms first (spec "Your account").
+// The person's own address in full (its own page; the club settings show it in full to Club people
+// too) with Change e-mail: the current address confirms first (spec "Your account").
 function emailCard(person) {
-    const masked = `<strong>${esc(maskAddress(person.email))}</strong>`;
+    const address = `<strong>${esc(person.email)}</strong>`;
     return `<section class="card" aria-labelledby="email-h">
     <h2 id="email-h">${esc(t('account-email-heading'))}</h2>
-    <p class="value">${ic('mail')}<span>${th('cs-email', {masked})}</span></p>
+    <p class="value">${ic('mail')}<span>${th('cs-email', {address})}</span></p>
     <form class="inline-form" method="post" action="${PATH}/email">
       <label class="field">${esc(t('manage-email-label'))}<input type="email" name="email" maxlength="254" required autocomplete="email" placeholder="name@example.org"></label>
       <button class="btn primary" type="submit">${esc(t('manage-email-button'))}</button>
@@ -89,6 +94,8 @@ function emailCard(person) {
 // The ways in: mail always; for each way that is on (ctx.google, ctx.discord; Google first), the
 // person's account there, added since when (in `tz`), with Remove, or Add Google / Add Discord (to
 // the provider and back: whatever account comes back is added to this person, ways-web.mjs wayLink).
+// Each way in is a status line, its icon and words on one line (as "Who gets your plans" in the
+// club settings); the buttons are as wide as their words, never the card's whole width.
 function waysCard(ctx, person, tz) {
     const lines = waysOn(ctx).map(P => {
         const linked = person[P.field];
@@ -96,68 +103,80 @@ function waysCard(ctx, person, tz) {
             const at = Date.parse(linked.at);
             const added = Number.isFinite(at) ? t(`account-${P.name}-added`, {day: localDay(at, tz)}) : t(`account-${P.name}-added-undated`);
             return `
-    <p class="value">${ic('link')}<span>${esc(added)}</span></p>
-    <div class="btnrow">${postForm(`${PATH}/${P.name}/remove`, {}, t(`account-${P.name}-remove`), {cls: 'btn secondary', icon: 'unlink'})}</div>`;
+    ${sevLine('neutral', 'link', added)}
+    <div class="btnrow">${postForm(`${PATH}/${P.name}/remove`, {}, t(`account-${P.name}-remove`), {cls: 'btn secondary small', icon: 'unlink'})}</div>`;
         }
         return `
-    ${postForm(`/${P.name}/start`, {purpose: 'link'}, t(`account-${P.name}-add`), {cls: 'btn secondary block', icon: 'link'})}
+    <div class="btnrow">${postForm(`/${P.name}/start`, {purpose: 'link'}, t(`account-${P.name}-add`), {cls: 'btn secondary small', icon: 'link'})}</div>
     <p class="hint">${esc(t(`account-${P.name}-hint`))}</p>`;
     });
     return `<section class="card" aria-labelledby="ways-h">
     <h2 id="ways-h">${esc(t('account-ways'))}</h2>
-    <p class="value">${ic('mail')}<span>${esc(t('account-way-mail'))}</span></p>${lines.join('')}
+    ${sevLine('neutral', 'mail', t('account-way-mail'))}${lines.join('')}
   </section>`;
 }
 
 
 // A device's row: its label, when it signed in and was last used (in `tz`; "today" for today, and
 // always on this browser's own: it is in use now), "Signed in with Discord" or "… with Google" when
-// it did; "This
-// device" on the one with `hash`, End on every other (posting its id, never its hash).
+// it did; "This device" as a small tag at the end of the line under the label of the one with
+// `hash` (it wraps with that line, never to the row's far edge), End on every other (posting its id,
+// never its hash).
 function deviceRow(d, hash, now, tz) {
     const day = at => localDay(Date.parse(at), tz);
     const used = d.hash === hash || day(d.usedAt) === localDay(now, tz) ? t('cs-device-today') : day(d.usedAt);
     const via = Object.hasOwn(PROVIDERS, d.via) ? [t(`cs-device-${d.via}`)] : [];
     const meta = [t('cs-device-meta', {created: day(d.createdAt), used}), ...via].join(' · ');
-    const end = d.hash === hash ? `<span class="meta">${esc(t('cs-device-this'))}</span>`
-        : `<span class="rowbtns">${postForm(`${PATH}/device/end`, {device: d.id}, t('cs-device-end'), {cls: 'btn secondary small danger-text', sr: d.label})}</span>`;
-    return `<li><div><p class="nm">${esc(d.label)}</p><p class="meta">${esc(meta)}</p></div>${end}</li>`;
+    if (d.hash === hash) {
+        return `<li><div><p class="nm">${esc(d.label)}</p><p class="meta">${esc(meta)} <span class="tag mine">${esc(t('cs-device-this'))}</span></p></div></li>`;
+    }
+    const end = postForm(`${PATH}/device/end`, {device: d.id}, t('cs-device-end'), {cls: 'btn secondary small danger-text', sr: d.label});
+    return `<li><div><p class="nm">${esc(d.label)}</p><p class="meta">${esc(meta)}</p></div><span class="rowbtns">${end}</span></li>`;
 }
 
 
 // The signed-in devices (the one used last first), End all other devices when another than this
-// browser's is signed in, and Log out everywhere.
+// browser's is signed in, and Log out everywhere with its hint under it: small secondary buttons,
+// as wide as their words.
 function devicesCard(person, hash, now, tz) {
     const devices = devicesOf(person, now);
     const others = devices.some(d => d.hash !== hash)
         ? `
-    ${postForm(`${PATH}/device/end-others`, {}, t('cs-device-end-others'), {cls: 'btn secondary block danger-text', icon: 'logout'})}` : '';
+    <div class="btnrow">${postForm(`${PATH}/device/end-others`, {}, t('cs-device-end-others'), {cls: 'btn secondary small danger-text', icon: 'logout'})}</div>` : '';
     return `<section class="card" aria-labelledby="dev-h">
     <h2 id="dev-h">${esc(t('cs-devices'))}</h2>
     <ul class="rows devices" aria-labelledby="dev-h">
       ${devices.map(d => deviceRow(d, hash, now, tz)).join('\n      ')}
     </ul>${others}
-    ${postForm(`${PATH}/logout-all`, {}, t('account-logout-all'), {cls: 'btn secondary block', icon: 'logout'})}
+    <div class="btnrow">${postForm(`${PATH}/logout-all`, {}, t('account-logout-all'), {cls: 'btn secondary small', icon: 'logout'})}</div>
     <p class="hint">${esc(t('account-logout-all-hint'))}</p>
   </section>`;
 }
 
 
 // The person's clubs (store.clubsOf: the active ones), each with its role there and Leave (the
-// server refuses the last Club person's); New club under them.
-function clubsCard(store, clubs) {
+// server refuses the last Club person's). A club's name is the way into it: a POST /switch styled
+// as a link (web.mjs switchClub: that club open, then /manage); the club open now (`open`, its id,
+// or null) is no button, and a small tag after its role says it is open now. Leave asks first in its place (armForm), and the server asks without
+// the script (leave: no confirm=1). New club under them, in the style of the hub's "Add a team".
+function clubsCard(store, clubs, open) {
     const rows = clubs.map(({cid, role, teams}) => {
         const club = store.get(cid);
-        return `<li><div><p class="nm">${esc(club.name)}</p><p class="meta">${esc(roleLabel(club, {role, teams}))}</p></div>`
-            + `<span class="rowbtns">${postForm(`${PATH}/leave`, {club: cid}, t('account-leave'), {cls: 'btn secondary small', sr: club.name})}</span></li>`;
+        const name = cid === open ? `<p class="nm">${esc(club.name)}</p>`
+            : `<div class="nm">${postForm('/switch', {club: cid}, club.name, {cls: 'linkbtn', sr: t('account-club-switch-sr')})}</div>`;
+        const here = cid === open ? ` <span class="tag mine">${esc(t('account-club-open'))}</span>` : '';
+        const leave = armForm(`${PATH}/leave`, {club: cid}, {key: `leave-${cid}`, button: t('account-leave'), sr: club.name,
+            cls: 'btn secondary danger-text small', words: t('account-leave-confirm', {club: club.name}), yes: t('account-leave-yes', {club: club.name}),
+            yesCls: 'btn danger small'});
+        return `<li><div>${name}<p class="meta">${esc(roleLabel(club, {role, teams}))}${here}</p></div><span class="rowbtns">${leave}</span></li>`;
     });
-    const body = rows.length ? `<ul class="rows">
+    const body = rows.length ? `<ul class="rows clubs">
       ${rows.join('\n      ')}
     </ul>` : `<p class="hint">${esc(t('home-no-club'))}</p>`;
     return `<section class="card" aria-labelledby="clubs-h">
     <h2 id="clubs-h">${esc(t('account-clubs'))}</h2>
     ${body}
-    ${newClubLink()}
+    <a class="btn secondary hub-add" href="${NEW_CLUB}">${ic('plus')}${esc(t('new-club-link'))}</a>
   </section>`;
 }
 
@@ -200,31 +219,57 @@ function activityCard(person, now, tz) {
 function deleteZone(person) {
     return `<section class="danger-zone" aria-labelledby="dz">
     <h2 id="dz">${ic('trash')}${esc(t('account-delete'))}</h2>
-    <p>${esc(t('account-delete-body', {masked: maskAddress(person.email)}))}</p>
+    <p>${esc(t('account-delete-body', {address: person.email}))}</p>
     ${postForm(`${PATH}/delete`, {}, t('account-delete-open'), {cls: 'btn secondary danger-text', icon: 'trash'})}
   </section>`;
 }
 
 
+// The captain frame of the club open in this browser (clubChoice's `mine`), as manage-frame.mjs
+// frameOf draws it for a /manage page: the clock, the riders seen, the person's other clubs
+// ({id, name}) for the footer's switch, and a Team person's teams (null for the Club role) for the
+// sidebar's rows. Never the operator view: /account is the person's own sign-in only.
+function frameOfMine(ctx, clubs, mine) {
+    const others = clubs.filter(c => c !== mine).map(c => ctx.store.get(c.cid)).filter(Boolean).map(c => ({id: c.id, name: c.name}));
+    return {now: ctx.now, seen: ctx.store.seenOf(mine.cid), others, operator: null, teams: mine.role === 'club' ? null : mine.teams};
+}
+
+
 // The page of `me` (meOf) with an optional flash and the name form filled with `typed` after a
-// refusal; a back bar to the open club's teams when a club is open (clubChoice).
+// refusal. With a club open (clubChoice's `mine`) it is a captain page of that club, drawn as the
+// club settings are (settings-page.mjs settingsPage): the sidebar with the club's teams (a Team
+// person's only), the back bar "All teams" on phones and the breadcrumb "<club> › Your account" from
+// 1024 px, the cards in columns from 1180 px (.setcols) with Delete account after them at the whole
+// width, and the footer (the other clubs, Your account marked as this page, Privacy, Log out). It
+// loads the captain pages' script but needs none: every form posts without it, Leave asks on the
+// server. With no club open (in none, or several and none chosen) it is the public page it was.
 function accountPage(req, ctx, me, {flash = null, typed = null} = {}) {
     const {store, now} = ctx;
     const person = store.person(me.pid);
     const {clubs, mine} = clubChoice(req, ctx, me);
     const tz = zoneOf(ctx, mine);
     const open = mine !== null ? store.get(mine.cid) : null;
-    const bar = open ? backBar('/manage', t('tp-all-teams'), open.name) : '';
-    const main = `<header class="pagehead"><h1>${esc(t('account-heading'))}</h1></header>
+    const cards = [nameCard(person, typed), emailCard(person), waysCard(ctx, person, tz), devicesCard(person, me.hash, now, tz),
+        clubsCard(store, clubs, open?.id ?? null), activityCard(person, now, tz)];
+    if (open === null) {
+        return publicPage(`<header class="pagehead"><h1>${esc(t('account-heading'))}</h1></header>
   ${flashBlock(flash)}
-  ${nameCard(person, typed)}
-  ${emailCard(person)}
-  ${waysCard(ctx, person, tz)}
-  ${devicesCard(person, me.hash, now, tz)}
-  ${clubsCard(store, clubs)}
-  ${activityCard(person, now, tz)}
-  ${deleteZone(person)}`;
-    return publicPage(main, {here: PATH, bar});
+  ${cards.join('\n  ')}
+  ${deleteZone(person)}`, {here: PATH});
+    }
+    const frame = frameOfMine(ctx, clubs, mine);
+    const nav = placeNav(open, [{label: t('account-heading')}]);
+    const main = `<main class="page settings" id="main">
+  ${nav.crumbs}
+  <header class="pagehead"><h1>${esc(t('account-heading'))}</h1></header>
+  ${flashBlock(flash)}
+  <div class="setcols">
+  ${cards.join('\n  ')}
+  </div>
+  ${deleteZone(person)}
+  ${footer({others: frame.others, here: PATH})}
+</main>`;
+    return captainPage(open, {...frame, here: PATH, bar: nav.bar, main, cls: 'formpage accountpage', needsScript: false});
 }
 
 
@@ -381,7 +426,32 @@ const wayRemove = name => (req, res, ctx, me) => {
 };
 
 
-// POST /account/leave (club=<id>): the person leaves that active club: its membership goes (and the
+// The question before Leave without the script (Leave's armForm posted without confirm=1): "Leave
+// Kettenfett RC?", what it does, Leave <club> (confirm=1) and the way back to Your account. In the
+// captain frame of the club open in this browser (confirmPage, the breadcrumb "<open club> › Your
+// account › Confirm"), else a public page. It needs no script.
+function leaveQuestion(req, ctx, me, club) {
+    const {clubs, mine} = clubChoice(req, ctx, me);
+    const heading = t('ask-account-leave', {club: club.name});
+    const words = t('account-leave-confirm', {club: club.name});
+    const button = t('account-leave-yes', {club: club.name});
+    const back = {href: PATH, label: t('account-back')};
+    const open = mine !== null ? ctx.store.get(mine.cid) : null;
+    if (open !== null) {
+        return confirmPage(open, {...frameOfMine(ctx, clubs, mine), kicker: t('account-heading'), trail: [{href: PATH, label: t('account-heading')}],
+            heading, words, action: `${PATH}/leave`, fields: {club: club.id}, button, back});
+    }
+    return publicPage(`<section class="card stack">
+    <h1>${esc(heading)}</h1>
+    <p>${esc(words)}</p>
+    <div class="confirm-acts">${postForm(`${PATH}/leave`, {club: club.id, confirm: '1'}, button, {cls: 'btn danger'})}
+    <a class="btn secondary" href="${PATH}">${ic('left')}${esc(back.label)}</a></div>
+  </section>`);
+}
+
+
+// POST /account/leave (club=<id>, confirm): without confirm=1 it asks first (leaveQuestion), and
+// nothing changes. With it, the person leaves that active club: its membership goes (and the
 // club's delete confirmations it asked for, which could only answer 409 now, and the invites it
 // made, members.mjs dropInvitesBy), the club logs 'left'
 // by it, the person's usedAt is now (and idleFrom too when it is then in no club: active, pending or
@@ -400,6 +470,10 @@ function leave(req, res, ctx, me, form) {
     }
     if (isLastClub(club, me.pid)) {
         refuse(req, res, ctx, me, t('club-last-club'), {status: 409});
+        return;
+    }
+    if (String(form.get('confirm') ?? '') !== '1') {
+        html(res, 200, leaveQuestion(req, ctx, me, club));
         return;
     }
     const at = iso(now);

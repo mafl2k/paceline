@@ -123,7 +123,10 @@ zoom, double-click for the whole race). The toggle flips the engine's lanes betw
 so nothing rescales. The reference's lanes (the recording's own truth) are the same on both sides. Above the chart a
 marker row marks the seconds where A and B differ in any per-second field the page draws (more fields than
 `ask.mjs diff` compares for the element; click a mark to jump there), and the chart's top lane shows the race's
-sections. Race, view, runs, side and window are in the URL. A run that cannot be had (no run store, unknown name, no
+sections. Under it every page (the element pages but `terrain`, which has them among its own, the pull page and the
+ladder) shows the terrain: the reference's hills as a band and the altitude in metres (the view's own, the
+recorder's where the view's rider has none), to read the other lanes against. Race, view, runs, side and window are
+in the URL. A run that cannot be had (no run store, unknown name, no
 run of `next` yet, the view not in it) is that side's error; the other side still draws.
 
 | Page | Shows |

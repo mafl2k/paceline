@@ -21,7 +21,20 @@
 //        server with a fake Google and Discord configured (captain accounts Task 10), the Sign in
 //        and register pages show both buttons (Google first) and load clean, fit 390 and 1280 px and
 //        have 44 px targets;
-//   1c.  Lena in two clubs (Spokesmen CC as well): the overview's footer (390) and the sidebar's
+//   1e.  Your account (/account) with a club open is a captain page: clean, fits and has 44 px
+//        targets at 390 and 1280; at 1280 the sidebar, the breadcrumb "Kettenfett RC › Your account",
+//        the cards in two columns, Your account marked in the footer; at 390 the back bar, one
+//        column. The club settings' "Invite someone" opens the Invite overlay (at 390 a sheet from
+//        the bottom over the whole width, at 1280 a panel in the middle, 32rem at most), which fits
+//        and has 44 px targets, the focus in it; Esc closes it (the focus back on the button), so
+//        does Close; the hub's "Invite someone" opens the club settings with the overlay shown and the
+//        focus in it, Esc there puts the focus on the settings' button,
+//        and a refused invite (a bad address) shows it open again with the message and the address
+//        typed. With --shots captain-account-{390,1280}-light.png, captain-account-390-dark.png
+//        (full page) and captain-invite-{390,1280}-light.png (the overlay open);
+//   1c.  Lena in two clubs (Spokesmen CC as well): Your account offers Spokesmen CC's name as a link
+//        button (44 px; clean and fitting at 390 and 1280, captain-account-two-{390,1280}-light.png),
+//        which opens it; the overview's footer (390) and the sidebar's
 //        (1280) offer Spokesmen CC, Privacy and one "Log out"; the button switches to that club,
 //        whose footer offers Kettenfett RC, which switches back; Log out lands on the start page and
 //        ends this browser's device on the server (the fixture's device then comes back with the
@@ -769,6 +782,104 @@ try {
         report(ids.length >= 3 && !covered.length, `at ${w} an open ⋯ never covers the next ⋯ button (${ids.length} menus)`, covered.join(' | '));
     }
 
+    // ---- 1e: Your account in the captain frame, and the Invite overlay (captain accounts UI, 2 Dec
+    // 2026) ----
+    {
+        // /account with a club open: a captain page (it runs the script, which it does not need),
+        // clean, fitting and with 44 px targets at 390 and 1280; at 1280 the sidebar and the
+        // breadcrumb, Your account marked in the sidebar's footer, the cards in two columns
+        for (const w of [390, 1280]) {
+            tab.logs.length = 0;
+            await open('/account', {w});
+            await clean(`/account (${w} px)`, {wide: w > 390});
+            const frame = JSON.parse(await tab.evaluate(`JSON.stringify((() => {
+              const vis = el => Boolean(el) && el.getClientRects().length > 0;
+              const cards = [...document.querySelectorAll('.setcols > section.card')].map(c => Math.round(c.getBoundingClientRect().left));
+              return {side: vis(document.querySelector('aside.side')), bar: vis(document.querySelector('.topbar .back')),
+                crumbs: vis(document.querySelector('nav.crumbs')) ? document.querySelector('nav.crumbs').innerText.replace(/\\s+/g, ' ').trim() : null,
+                mine: [...document.querySelectorAll('a[href="/account"][aria-current=page]')].filter(vis).length,
+                cols: new Set(cards).size, dz: vis(document.querySelector('.danger-zone'))};
+            })())`));
+            const want = w > 390 ? frame.side && !frame.bar && frame.crumbs === 'Kettenfett RC › Your account' && frame.mine === 1 && frame.cols === 2
+                : !frame.side && frame.bar && frame.crumbs === null && frame.mine === 1 && frame.cols === 1;
+            report(want && frame.dz, `1e: /account at ${w} in the captain frame (${w > 390 ? 'sidebar, breadcrumb, two columns' : 'back bar, one column'}; Your account marked)`, JSON.stringify(frame));
+        }
+        if (shotsDir) {
+            await shoot('captain-account-390-light.png', '/account', 390, 'light', true);
+            await shoot('captain-account-1280-light.png', '/account', 1280, 'light', true);
+            await shoot('captain-account-390-dark.png', '/account', 390, 'dark', true);
+        }
+        // the Invite overlay: the settings' button opens it, Esc closes it (the focus back on the
+        // button), Close closes it; open it fits the screen and its controls are 44 px
+        const sheetState = `JSON.stringify((() => { const s = document.getElementById('invite-sheet'); const r = s.getBoundingClientRect();
+          return {open: s.matches(':popover-open'), left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom),
+            focusIn: s.contains(document.activeElement), focusOnButton: document.activeElement?.getAttribute('popovertarget') === 'invite-sheet' && !document.activeElement.hasAttribute('popovertargetaction')}; })())`;
+        const sheetFit = `JSON.stringify((() => { const small = [];
+          for (const el of document.querySelectorAll('#invite-sheet :is(a,button,summary,input:not([type=hidden]),label.choice)')) {
+            if (el.closest('.sr') || el.getClientRects().length === 0) continue;
+            const r = el.matches('input[type=radio],input[type=checkbox]') ? el.closest('label').getBoundingClientRect() : el.getBoundingClientRect();
+            if (r.height < 43.5 || r.width < 43.5) small.push((el.textContent.trim() || el.name || el.tagName).slice(0, 28) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+          }
+          return {small, sw: document.documentElement.scrollWidth, iw: innerWidth, ih: innerHeight}; })())`;
+        const opener = `document.querySelector('[popovertarget="invite-sheet"]:not([popovertargetaction])')`;
+        for (const w of [390, 1280]) {
+            tab.logs.length = 0;
+            await open('/manage/settings', {w});
+            const shut = JSON.parse(await tab.evaluate(sheetState));
+            await clickAt(await rectOf(opener));
+            await sleep(200);
+            const st = JSON.parse(await tab.evaluate(sheetState));
+            const f = JSON.parse(await tab.evaluate(sheetFit));
+            const placed = w < 600 ? st.left === 0 && st.right === f.iw && st.bottom === f.ih : st.left > 0 && st.right < f.iw && st.right - st.left <= 32 * 16 + 1;
+            report(!shut.open && st.open && st.focusIn && placed && f.sw <= f.iw && !f.small.length,
+                `1e: at ${w} the settings' Invite someone opens the overlay (${w < 600 ? 'a sheet from the bottom, the whole width' : 'a panel in the middle, 32rem at most'}), the focus in it, it fits and its controls are 44 px`,
+                JSON.stringify({shut: shut.open, st, small: f.small, sw: f.sw}));
+            if (shotsDir) {
+                await shootView(`captain-invite-${w}-light.png`);
+            }
+            await key('Escape', 'Escape', 27);
+            await sleep(150);
+            const esc = JSON.parse(await tab.evaluate(sheetState));
+            report(!esc.open && esc.focusOnButton, `1e: at ${w} Esc closes the overlay, the focus back on Invite someone`, JSON.stringify(esc));
+            await clickAt(await rectOf(opener));
+            await sleep(200);
+            await clickAt(await rectOf(`document.querySelector('#invite-sheet [popovertargetaction="hide"]')`, false));
+            await sleep(150);
+            report(!JSON.parse(await tab.evaluate(sheetState)).open, `1e: at ${w} Close closes the overlay`);
+            report(!tab.logs.length && !(await tab.evaluate('window.__csp')).length, `1e: the overlay at ${w} without errors`, tab.logs.join('; '));
+        }
+        // the hub's Invite someone (the Club role's) opens the club settings with the overlay shown,
+        // the focus in it
+        await open('/manage', {w: 1280});
+        tab.logs.length = 0;
+        await follow(`document.querySelector('.clubhead a[href^="/manage/settings?invite=1"]').click()`);
+        await sleep(200);
+        const fromHub = JSON.parse(await tab.evaluate(sheetState));
+        report(await pathOf() === '/manage/settings?invite=1' && fromHub.open && fromHub.focusIn,
+            '1e: the hub\'s Invite someone opens the club settings with the overlay shown, the focus in it', JSON.stringify({at: await pathOf(), ...fromHub}));
+        // opened by the script, no button opened it: Esc gives the focus to Invite someone, not the page
+        await key('Escape', 'Escape', 27);
+        await sleep(150);
+        const hubEsc = JSON.parse(await tab.evaluate(sheetState));
+        report(!hubEsc.open && hubEsc.focusOnButton, '1e: Esc closes the overlay the script opened, the focus on Invite someone', JSON.stringify(hubEsc));
+        await clickAt(await rectOf(opener));
+        await sleep(200);
+        // a refused invite (a bad address) draws the page with the overlay open again, its message in it
+        await clickAt(await rectOf(`document.querySelector('#invite-sheet input[name=email]')`, false));
+        await tab.evaluate(`(() => { const f = document.querySelector('#invite-sheet form'); f.querySelector('input[name=email]').value = 'not an address';
+          f.querySelector('input[name=role][value=club]').checked = true; })()`);
+        // (the field's own check would stop a bad address in the browser: past it, as a server refusal)
+        await follow(`(() => { const f = document.querySelector('#invite-sheet form'); f.noValidate = true; f.querySelector('button[type=submit]').click(); })()`);
+        await sleep(200);
+        const refused = JSON.parse(await tab.evaluate(`JSON.stringify({...${sheetState.replace(/^JSON\.stringify/, '')}, msg: document.querySelector('#invite-sheet .flash.err')?.innerText ?? '',
+          email: document.querySelector('#invite-sheet input[name=email]').value, invites: null})`));
+        report(refused.open && refused.msg.includes('Enter a valid e-mail address') && refused.email === 'not an address',
+            '1e: a refused invite shows the overlay open again with its message and the typed address', JSON.stringify(refused));
+        // (Chrome logs the 400 it was answered)
+        tab.logs.length = 0;
+        report(club().invites.length === 0, '1e: nothing was invited');
+    }
+
     // ---- 1b: the public pages ----
     for (const p of ['/register', '/signin', '/privacy', '/m/AAAAAAAAAAAAAAAAAAAAAA']) {
         tab.logs.length = 0;
@@ -853,6 +964,26 @@ try {
     report(items === JSON.stringify(['Kettenfett RC', 'Your account', 'Privacy', 'Log out']), 'Spokesmen CC\'s footer offers Kettenfett RC', items);
     await follow(`[...${visibleSwitch}.click()`);
     report(await pathOf() === '/manage' && await signedIn(), 'switched back to Kettenfett RC', await pathOf());
+    // Your account in two clubs: Kettenfett RC "open now", Spokesmen CC's name the way into it (a
+    // POST /switch drawn as a link): clean, fits, 44 px at 390 and 1280; it switches
+    for (const w of [390, 1280]) {
+        tab.logs.length = 0;
+        await open('/account', {w});
+        await clean(`/account (two clubs, ${w} px)`, {wide: w > 390});
+        const clubsCard = JSON.parse(await tab.evaluate(`JSON.stringify((() => { const b = document.querySelector('ul.clubs button.linkbtn'); const r = b?.getBoundingClientRect();
+          return {name: b?.firstChild?.textContent ?? null, h: r ? Math.round(r.height) : 0, w: r ? Math.round(r.width) : 0,
+            open: [...document.querySelectorAll('ul.clubs .tag.mine')].map(t => t.closest('li').querySelector('.nm').textContent.trim())}; })())`));
+        report(clubsCard.name === 'Spokesmen CC' && clubsCard.h >= 44 && clubsCard.w >= 44 && clubsCard.open.join() === 'Kettenfett RC',
+            `two clubs at ${w}: Your account offers Spokesmen CC as a link button (44 px), Kettenfett RC open now`, JSON.stringify(clubsCard));
+        if (shotsDir) {
+            await shootNow(`captain-account-two-${w}-light.png`, w);
+        }
+    }
+    await follow('document.querySelector("ul.clubs button.linkbtn").click()');
+    report(await pathOf() === '/manage' && await tab.evaluate('document.querySelector("h1")?.textContent ?? ""') === 'Spokesmen CC',
+        'two clubs: Spokesmen CC\'s name on Your account opens it', await pathOf());
+    await follow(`[...${visibleSwitch}.click()`);
+    report(await tab.evaluate('document.querySelector("h1")?.textContent ?? ""') === 'Kettenfett RC', 'and back to Kettenfett RC');
     // Log out: the start page, signed out
     await follow('[...document.querySelectorAll("footer.foot")].filter(f => f.getClientRects().length)[0].querySelector("form[action=\'/manage/logout\'] [type=submit]").click()');
     const home = await pageText();
@@ -3292,7 +3423,13 @@ try {
             const live = devicesNow().length;
             report(listed.length === live && listed.filter(r => r.end === null).length === 1 && listed.some(r => r.end === codeDevice.id),
                 '13: Your account lists every device, "This device" without End, the code\'s device with End', JSON.stringify({listed, live}));
-            await cleanPublicBoth('/account (the devices)');
+            // (a club is open: the captain frame, with its script; checked as a captain page)
+            await clean('/account (the devices)');
+            await tab.send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 844, deviceScaleFactor: 2, mobile: false});
+            await sleep(300);
+            await clean('/account (the devices, 1280 px)', {wide: true});
+            await tab.send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 2, mobile: true});
+            await sleep(200);
             await follow(`document.querySelector('form[action="/account/device/end"] input[name=device][value=${JSON.stringify(codeDevice.id)}]').form.querySelector('button[type=submit]').click()`);
             const after = JSON.parse(await tab.evaluate(rows));
             const flashText = await flash();

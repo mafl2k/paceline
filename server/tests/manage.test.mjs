@@ -3384,8 +3384,8 @@ test('devices: Your account lists Lena\'s, "This device" on the cookie\'s own, E
     const endOthers = sign.indexOf('action="/account/device/end-others"');
     assert.ok(endOthers > sign.indexOf('</ul>'), 'End all other devices under the list');
     assert.ok(textOf(sign).includes('End all other devices'));
-    // her address, masked, with Change e-mail; no new club link
-    assert.ok(textOf(body).includes('Your e-mail c…@example.org'), textOf(body));
+    // her address (in full on her own page, captain accounts UI 2 Dec 2026), with Change e-mail; no new club link
+    assert.ok(textOf(body).includes('Your e-mail captain@example.org'), textOf(body));
     assert.ok(body.includes('action="/account/email"'));
     assert.ok(!body.includes('/manage/newlink') && !textOf(body).includes('Mail me a new club link'), 'no new club link');
     assert.ok(!textOf(sign).includes('club link') && !textOf(sign).includes('other phones'), textOf(sign));

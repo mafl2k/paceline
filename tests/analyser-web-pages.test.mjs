@@ -24,7 +24,7 @@ import * as signals from '../tools/analyser/web/static/pages/signals.js';
 import * as terrain from '../tools/analyser/web/static/pages/terrain.js';
 import * as finish from '../tools/analyser/web/static/pages/finish.js';
 import * as rider from '../tools/analyser/web/static/pages/rider.js';
-import {listPositions} from '../tools/analyser/web/static/lib/lanes.js';
+import {listPositions, terrainLanes} from '../tools/analyser/web/static/lib/lanes.js';
 import {gapAhead} from '../tools/analyser/web/static/lib/gapahead.js';
 import {elementQuery, withSharedY} from '../tools/analyser/web/static/lib/page.js';
 import {extent} from '../tools/analyser/web/static/lib/chart.js';
@@ -35,6 +35,22 @@ import * as ladder from '../tools/analyser/web/static/pages/ladder.js';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PAGES = {countdown, line, gap, groups, signals, terrain, finish};
+
+
+test('terrainLanes: the hills band and the altitude, under the sections on every page but the terrain page', () => {
+    const t = {alt: [100, null, 102], hills: [{start: 0, end: 2, climbEnd: 1, gain: 30}]};
+    const lanes = terrainLanes(t, 3);
+    assert.deepEqual(lanes.map(l => [l.kind, l.label]), [['band', 'hills (reference)'], ['value', 'altitude m']]);
+    assert.deepEqual(lanes[0].sections, terrain.hillSections(t.hills));
+    assert.deepEqual(lanes[1].values, [100, null, 102]);
+    assert.equal(lanes[1].unit, 'm');
+    assert.deepEqual(terrainLanes(undefined, 2)[1].values, [null, null], 'an answer without terrain: empty, not missing');
+    assert.deepEqual(terrainLanes(undefined, 2)[0].sections, []);
+    // Every page draws them but the terrain page, which has the hills and my altitude among its own lanes.
+    for (const [name, mod] of Object.entries({...PAGES, rider})) {
+        assert.equal(mod.sharedTerrain ?? true, name !== 'terrain', name);
+    }
+});
 
 const data = makeDataDir();
 test.after(() => data.cleanup());
@@ -945,7 +961,8 @@ test('pulls windowLanes: the pull, the reference front, the engine\'s puller and
     const A = pulls.windowLanes(w, 'A');
     const ks = [2, 3, 4, 1];
     assert.deepEqual(shape(A), [
-        ['band', 'sections'], ['band', 'pull (reference)'], ['who', 'front (reference)'], ['who', 'puller (engine)'], ['flag', 'change waits (engine)'],
+        ['band', 'sections'], ['band', 'hills (reference)'], ['value', 'altitude m'],
+        ['band', 'pull (reference)'], ['who', 'front (reference)'], ['who', 'puller (engine)'], ['flag', 'change waits (engine)'],
         ['who', 'new front (waiting)'], ['flag', 's1 new front in wind'], ['flag', 's2 old was in wind'],
         ['flag', 's3 old now in draft'], ['flag', 's4 new ahead of old'],
         ...ks.map(k => ['value', `#${k} power W`]), ...ks.map(k => ['value', `#${k} draft W`]),
@@ -1041,7 +1058,7 @@ test('pulls windowLanes: a side that cannot be had draws no engine lanes and say
     assert.equal(byLabel(ob, 'puller (engine)').kind, 'who');
     // A view gone from the input store: no rider lanes.
     const gone = {...structuredClone(PL.win1), riders: []};
-    assert.deepEqual(pulls.windowLanes(gone, 'A').filter(l => l.kind === 'value'), []);
+    assert.deepEqual(pulls.windowLanes(gone, 'A').filter(l => l.kind === 'value' && l.label !== 'altitude m'), []);
 });
 
 test('pulls riderRoles: each rider of the window with his roles in words, in the window\'s road order', () => {
@@ -1227,7 +1244,8 @@ test('ladder ladderLanes: proposals, confirmed, flags, the warped ladder over th
     assert.equal(real.N, 472, 'the fixture');
     assert.equal(real.pulls.length, 8, 'the fixture');
     const lanes = ladder.ladderLanes(real, []);
-    assert.deepEqual(shape(lanes), [['band', 'proposals'], ['band', 'confirmed'], ['band', 'flags'], ['who', 'ladder (due)'],
+    assert.deepEqual(shape(lanes), [['band', 'proposals'], ['band', 'confirmed'], ['band', 'flags'],
+                                    ['band', 'hills (reference)'], ['value', 'altitude m'], ['who', 'ladder (due)'],
                                     ['who', 'front (reference)'], ['band', 'stretch'], ['value', 'grade %']]);
     for (const l of lanes.filter(x => x.values)) {
         assert.equal(l.values.length, 472, l.label);

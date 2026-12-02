@@ -28,33 +28,15 @@
 // x.terr is null in a second where the engine has no live terrain ('profile' terrain): its lanes are off and empty
 // there, and a window of nulls is no missing lane; only x.terr null as a whole (not stored) is missing. The reference
 // and my inputs are the same on both sides.
-import {field, flagLane, gradePct, selfInput, valueLane} from '../lib/lanes.js';
+import {field, flagLane, gradePct, hillSections, selfInput, valueLane} from '../lib/lanes.js';
+
+// This page has the hills and my altitude among its own lanes, so the shared terrain lanes (lib/lanes.js terrainLanes)
+// are left out here.
+export const sharedTerrain = false;
+export {hillSections};
 
 const CLIMB_SIGNS = ['climb: steep grade', 'climb: slow group', 'climb: low draft'];
 const DESCENT_SIGNS = ['descent: steep grade', 'descent: fast group', 'descent: high draft'];
-
-const signed = m => `${m > 0 ? '+' : ''}${m} m`;
-
-// The reference hills as band sections in race seconds (toS exclusive): the climb to its top, then the rest of the
-// window after the top (neutral: flat, a descent or a merged climb), or a descent-only window as one descent.
-export function hillSections(hills) {
-    const out = [];
-    for (const h of Array.isArray(hills) ? hills : []) {
-        if (!Number.isInteger(h?.start) || !Number.isInteger(h?.end)) {
-            continue;
-        }
-        if (h.descentOnly) {
-            out.push({kind: 'downhill', fromS: h.start, toS: h.end + 1, label: `descent ${signed(h.gain)}`});
-            continue;
-        }
-        const top = Number.isInteger(h.climbEnd) ? Math.min(h.climbEnd, h.end) : h.end;
-        out.push({kind: 'hill', fromS: h.start, toS: top + 1, label: `climb ${signed(h.gain)}`});
-        if (h.end > top) {
-            out.push({kind: 'aftertop', fromS: top + 1, toS: h.end + 1, label: 'after the top'});
-        }
-    }
-    return out;
-}
 
 // The reference contexts of the window as band sections in race seconds: one per run of start, end or climb.
 export function contextSections(data) {

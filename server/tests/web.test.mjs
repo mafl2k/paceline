@@ -1604,7 +1604,11 @@ test('address change: Lena\'s current address confirms, then the new one; her de
         const res = await post(srv.base, '/account/email', {email: 'new@example.org'}, {cookie});
         const body = await followed(srv, res, cookie);
         assert.deepEqual(flashOf(body), {kind: 'ok', text: 'We sent a confirmation to c…@example.org.'});
-        assert.doesNotMatch(body, /captain@|new@/);
+        // the new address nowhere; the current one in full only in the E-mail card and Delete account,
+        // Lena's own address on her own page (captain accounts UI, 2 Dec 2026)
+        assert.doesNotMatch(body, /new@/);
+        assert.deepEqual(body.match(/captain@[a-z.]+/g), ['captain@example.org', 'captain@example.org']);
+        assert.ok(body.includes('Your e-mail <strong>captain@example.org</strong>') && body.includes('We mail a link to captain@example.org first'));
         assert.equal(srv.mailer.sent.length, 1);
         const m0 = srv.mailer.sent[0];
         assert.deepEqual({kind: m0.kind, to: m0.to, subject: m0.subject, budget: m0.budget}, {
@@ -1672,7 +1676,7 @@ test('address change: Lena\'s current address confirms, then the new one; her de
         assert.ok(srv.store.get(CID), 'not deleted');
         const manage = await get(srv.base, '/account', cookie);
         assert.equal(manage.status, 200, 'the device still works');
-        assert.match(await manage.text(), /Your e-mail <strong>n…@example\.org<\/strong>/);
+        assert.match(await manage.text(), /Your e-mail <strong>new@example\.org<\/strong>/);
         // the next sign-in mail goes to the new address
         await post(srv.base, '/signin', {email: 'new@example.org'});
         await settle();

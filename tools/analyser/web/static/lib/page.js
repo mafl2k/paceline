@@ -9,7 +9,10 @@
 //   extraControls(box, redraw) -> {get(), update?(data)}   optional: adds its own controls to box, calls redraw() when
 //                                        one changes; update(data) is called with every answer
 //   runs = false                         optional: a page of inputs only (no run asked for, no toggle, no marker row)
+//   sharedTerrain = false                optional: leave out the terrain lanes every other page draws under the
+//                                        sections lane (lanes.js terrainLanes; the terrain page has its own)
 import {clearChart, drawLanes, drawMarkerRow, extent} from './chart.js';
+import {terrainLanes} from './lanes.js';
 import {ZOOMS, hms, readState, writeState, zoomWindow} from './time.js';
 
 // The span a marker click shows when the whole race is on screen.
@@ -153,9 +156,10 @@ export function fillSelect(select, options, value) {
 
 
 // Starts an element page in root (default <main>): reads the state from the URL, loads /api/meta, builds the
-// controls and draws the element's lanes (lanes(data, side, extra)) under the sections lane.
+// controls and draws the element's lanes (lanes(data, side, extra)) under the sections lane and, unless the page opts
+// out (sharedTerrain false), the terrain lanes.
 // notice: a line shown under the heading (lib/element.js: the page module could not be loaded).
-export async function startPage({element, lanes, extraControls = null, runs = true, notice = null,
+export async function startPage({element, lanes, extraControls = null, runs = true, notice = null, sharedTerrain = true,
                                  root = document.querySelector('main')}) {
     const state = readState(location.search);
     // A window needs both ends, in order; anything else is the whole race.
@@ -318,7 +322,8 @@ export async function startPage({element, lanes, extraControls = null, runs = tr
             own = [];
         }
         chartSvg.setAttribute('aria-label', `${element}, ${runs ? `run ${side}, ` : ''}${hms(data.fromS)} to ${hms(data.toS + 1)}`);
-        drawLanes(chartSvg, {fromS: data.fromS, toS: data.toS, lanes: [sectionsLane(data.sections), ...own], width,
+        drawLanes(chartSvg, {fromS: data.fromS, toS: data.toS, lanes: [sectionsLane(data.sections),
+                             ...(sharedTerrain ? terrainLanes(data.terrain, data.toS - data.fromS + 1) : []), ...own], width,
                              onZoom: (fromS, toS) => setWindow({fromS, toS}), onWhole: () => setWindow({fromS: 0, toS: N - 1})});
     }
 

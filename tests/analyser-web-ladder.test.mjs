@@ -119,6 +119,9 @@ test('saveSections: writes races.json in its form, backs it up, updates the inpu
     // The page's stores see the new sections at once.
     const d = withStores(dataDir, s => ladderData(s, {race: 'X1'}));
     assert.deepEqual(d.confirmed, want);
+    // The terrain over the whole race, as every page draws it (data.mjs terrainOf).
+    assert.equal(d.terrain.alt.length, d.N);
+    assert.ok(Array.isArray(d.terrain.hills));
 
     // Sections by hand only: no aligner proposed them, so the key goes. An empty list is allowed.
     saveSections({dataDir, race: 'X1', aligner: LADDER_VERSION, sections: [{kind: 'downhill', fromS: 300, toS: 330, source: 'hand'}]});

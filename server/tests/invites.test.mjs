@@ -197,6 +197,78 @@ test('an invite without an address shows its link once; the page is no-store and
 });
 
 
+// The Invite form in an overlay (captain accounts UI, 2 Dec 2026: nobody found it in the card): the
+// People card's head has "Invite someone", a button that opens a native popover holding the form; no
+// script is needed to open or close it. A refused invite and ?invite=1 draw it with data-open, which
+// the script shows on load.
+const sheetOf = body => element(body, '<section class="sheet" id="invite-sheet"');
+
+test('the People card: Invite someone opens the Invite form in a popover (Close, the form, More); the card shows the people and the open invites only', async t => {
+    const {srv, lena} = await setup(t);
+    const body = await settingsOf(srv, lena);
+    const card = peopleCard(body);
+    assert.match(card, /<div class="card-head"><h2 id="people-h">People<\/h2><button class="btn secondary small" type="button" popovertarget="invite-sheet" aria-haspopup="dialog">[\s\S]*?Invite someone<\/button><\/div>/);
+    const sheet = sheetOf(card);
+    assert.ok(sheet, 'the popover in the card');
+    assert.match(sheet, /^<section class="sheet" id="invite-sheet" popover role="dialog" aria-labelledby="invite-h" tabindex="-1">/, 'closed: no data-open');
+    assert.ok(sheet.includes('<h2 id="invite-h">Invite</h2>'));
+    assert.match(sheet, /<button class="btn quiet small" type="button" popovertarget="invite-sheet" popovertargetaction="hide">[\s\S]*?Close<\/button>/);
+    // the form: Role (Club, Team), the teams, the address, Invite, More
+    const form = element(sheet, '<form class="stack" method="post" action="/manage/people/invite">');
+    assert.ok(form, sheet);
+    assert.ok(form.includes('name="role" value="club"') && form.includes('name="role" value="team" checked'), 'Team by default');
+    assert.ok(form.includes('name="teams" value="rollers"') && form.includes('name="teams" value="sprockets"'));
+    assert.ok(form.includes('<input type="email" name="email" maxlength="254" autocomplete="off">'), form);
+    assert.ok(textOf(form).includes('Invite'));
+    assert.ok(sheet.includes('<details class="fold more"><summary>More<span class="sr"> about People</span></summary>'));
+    // nothing of the form outside the popover; no flash in it
+    assert.equal(card.replace(sheet, '').includes('/manage/people/invite'), false);
+    assert.equal(sheet.includes('class="flash'), false);
+    // the card itself: the people, then the open invites
+    const rest = textOf(card.replace(sheet, ''));
+    assert.ok(rest.includes('Lena (you)') && rest.includes('Open invites') && !rest.includes('E-mail address (optional)'), rest);
+});
+
+
+test('GET /manage/settings?invite=1 (the hub\'s Invite someone) draws the Invite popover open; the hub links it for the Club role', async t => {
+    const {srv, lena} = await setup(t);
+    const res = await srv.get('/manage/settings?invite=1', lena);
+    assert.equal(res.status, 200);
+    const sheet = sheetOf(await res.text());
+    assert.match(sheet, /^<section class="sheet" id="invite-sheet" popover role="dialog" aria-labelledby="invite-h" tabindex="-1" data-open>/);
+    assert.equal(sheet.includes('class="flash'), false, 'no message: nothing was refused');
+    // any other value: closed
+    assert.ok(!sheetOf(await (await srv.get('/manage/settings?invite=0', lena)).text()).includes('data-open'));
+    // the hub: Invite someone beside Club settings in its head
+    const hub = await (await srv.get('/manage', lena)).text();
+    const head = element(hub, '<header class="clubhead">');
+    assert.match(head, /<div class="clubacts two">\s*<a class="btn quiet small" href="\/manage\/settings">[\s\S]*?Club settings<\/a>\s*<a class="btn quiet small" href="\/manage\/settings\?invite=1">[\s\S]*?Invite someone<\/a>/, head);
+});
+
+
+test('a refused invite draws the club settings with the Invite popover open, the message in it and the fields as posted', async t => {
+    const {srv, lena} = await setup(t);
+    // a bad address, Team for Sprockets
+    const bad = await srv.post('/manage/people/invite', lena, [['role', 'team'], ['teams', 'sprockets'], ['email', 'not an address']]);
+    assert.equal(bad.status, 400);
+    assert.deepEqual(flashOf(bad.body), {kind: 'err', text: 'Enter a valid e-mail address, or leave it empty for a link.'}, 'the page\'s flash (without the script)');
+    const sheet = sheetOf(bad.body);
+    assert.ok(sheet.includes(' data-open>'), sheet.slice(0, 200));
+    assert.ok(textOf(element(sheet, '<div class="flash err">')).includes('Enter a valid e-mail address'), 'the message in the popover');
+    assert.ok(sheet.includes('name="role" value="team" checked') && sheet.includes('name="teams" value="sprockets" checked') && !sheet.includes('name="teams" value="rollers" checked'));
+    assert.ok(sheet.includes('name="email" maxlength="254" autocomplete="off" value="not an address"'), sheet);
+    // the Team role without a team: the grant is refused, the same way
+    const none = await srv.post('/manage/people/invite', lena, [['role', 'team'], ['email', '']]);
+    assert.equal(none.status, 400, none.body.slice(0, 200));
+    assert.ok(sheetOf(none.body).includes(' data-open>'));
+    assert.equal(srv.store.get(CID).invites.length, 0, 'nothing kept');
+    // a refusal of another form of the page leaves it closed
+    const other = await srv.post('/manage/club', lena, {name: '', tz: 'Europe/Berlin', unit: 'wkg'});
+    assert.equal(other.status, 400, other.body.slice(0, 200));
+    assert.ok(!sheetOf(other.body).includes('data-open'), 'closed');
+});
+
+
 test('GET /i/<token> changes nothing (no row, no cookie); signed in it asks "Join Kettenfett RC as Team for Rollers?"', async t => {
     const {srv, lena, mia} = await setup(t);
     const tok = await inviteByMail(srv, lena);
@@ -515,14 +587,20 @@ const OLD_LINES = ({club: c}) => {
 const storedLog = srv => JSON.parse(clubJson(srv.server.db, CID)).log;
 
 
-test('a refused invite mail (mailer refuses) leaves no open invite and no "Invite:" log line; the flash says the mail failed', async t => {
+test('a refused invite mail (mailer refuses) leaves no open invite and no "Invite:" log line; the settings say the mail failed, the Invite overlay open again', async t => {
     const {srv, lena} = await setup(t, {refuse: true, before: OLD_LINES});
     const logBefore = storedLog(srv);
     assert.ok(logBefore.some(e => e.what === 'team-add' && e.label === 'Gears' && !('by' in e)));
     assert.ok(logBefore.some(e => e.what === 'operator-opened' && e.by === null));
     const res = await srv.post('/manage/people/invite', lena, [['role', 'team'], ['teams', 'rollers'], ['email', 'mia@example.org']]);
-    const {flash, page} = await srv.follow(res, lena);
-    assert.deepEqual(flash, {kind: 'err', text: 'The invite mail could not be sent, so no invite was made. Try again later, or make an invite with a link.'});
+    // (fix round, 2 Dec 2026: answered as every other refusal, no 303 that would close the overlay)
+    assert.equal(res.status, 503);
+    const page = res.body;
+    const failed = 'The invite mail could not be sent, so no invite was made. Try again later, or make an invite with a link.';
+    assert.deepEqual(flashOf(page), {kind: 'err', text: failed});
+    const sheet = element(page, '<section class="sheet" id="invite-sheet"');
+    assert.ok(sheet.includes(' data-open>') && textOf(element(sheet, '<div class="flash err">')).includes('could not be sent'), sheet.slice(0, 300));
+    assert.ok(sheet.includes('name="teams" value="rollers" checked') && sheet.includes('value="mia@example.org"'), 'the typed values');
     assert.deepEqual(srv.store.get(CID).invites, []);
     // the stored log is the one from before, entry by entry: no line got Lena's name
     assert.deepEqual(storedLog(srv), logBefore);
@@ -805,7 +883,7 @@ test('F2: Max removes Lena: her open invites end in the same write; she cannot r
 
 test('F2: Lena leaves: her open invites end in the same write ("Lena: Invite withdrawn: …")', async t => {
     const {srv} = await invitesEndWithMaker(t, async (srv, lena) => {
-        const res = await srv.post('/account/leave', lena, {club: CID});
+        const res = await srv.post('/account/leave', lena, {club: CID, confirm: '1'});
         assert.equal(res.status, 303, res.body);
     }, () => LENA);
     assert.equal(memberOf(srv, LENA), null);

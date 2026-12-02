@@ -1291,7 +1291,8 @@ test('club settings: sections, masked address, never reloads', async t => {
     assert.ok(!body.includes('action="/manage/email"') && !body.includes('<ul class="rows devices"') && !body.includes('id="sign-h"'));
     assert.ok(body.includes('<a href="/account">Your account</a>'));
     const account = await pageBody(srv, '/account', c.cookie);
-    assert.ok(account.includes('<span>Your e-mail <strong>c…@example.org</strong></span>'), account);
+    // (her own address in full on her own page, captain accounts UI 2 Dec 2026)
+    assert.ok(account.includes('<span>Your e-mail <strong>captain@example.org</strong></span>'), account);
     const email = formTo(account, '/account/email');
     assert.ok(email.includes('<input type="email" name="email"'), email);
     assert.ok(textOf(email).includes('New e-mail address'));

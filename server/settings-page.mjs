@@ -186,14 +186,41 @@ function personRow(club, m, {me, addresses, forms}) {
 }
 
 
+// The Invite form in an overlay (user, 2 Dec 2026: nobody found it in the card): a native popover,
+// so no script is needed to open or close it (its button in the People card's head, Close, Esc, a
+// click outside). Its heading, the role (Club or Team), the teams for the Team role, the optional
+// address, Invite and the More fold. `typed` ({role, teams, email}, as posted) fills it again after a
+// refused invite, whose message (`flash`) it shows on top. `open` draws it with data-open, which
+// client.mjs shows on load (a refused invite, ?invite=1 from the hub); without the script the page's
+// flash says what went wrong and the button opens the form. client.mjs puts the focus on the dialog
+// at every open (a screen reader announces it); closing gives it back to the button that opened it.
+// (No `autofocus` attribute: Chrome then logs "Autofocus processing was blocked" on every page load
+// where something already has the focus.)
+function inviteSheet(club, {typed, open, flash}) {
+    const grant = typed === null ? undefined : {role: typed.role, teams: typed.teams};
+    const msg = typed !== null && flash?.kind === 'err' ? `
+      <div class="flash err">${ic('alert')}<p>${esc(flash.text)}</p></div>` : '';
+    return `<section class="sheet" id="invite-sheet" popover role="dialog" aria-labelledby="invite-h" tabindex="-1"${open ? ' data-open' : ''}>
+      <header class="sheet-head"><h2 id="invite-h">${esc(t('people-invite-heading'))}</h2>`
+        + `<button class="btn quiet small" type="button" popovertarget="invite-sheet" popovertargetaction="hide">${ic('x')}${esc(t('people-invite-close'))}</button></header>${msg}
+      <form class="stack" method="post" action="/manage/people/invite">
+      ${roleFields(club, grant)}
+      <label class="field">${esc(t('people-invite-email'))} <span class="hint">${esc(t('people-invite-email-hint'))}</span><input type="email" name="email" maxlength="254" autocomplete="off"${typed?.email ? ` value="${esc(typed.email)}"` : ''}></label>
+      <button class="btn primary" type="submit">${esc(t('people-invite-button'))}</button>
+      </form>${moreFold(t('people-invite-more'), t('ui-more-about', {topic: t('people-heading')}))}
+    </section>`;
+}
+
+
 // People (captain accounts spec "Invites"): every member (`people`: [{pid, role, teams, name, email}]
 // in the club's order; a person gone since has no name) with its role. The Club role sees the
-// addresses, the Invite form (role, teams, an optional address), Change role and Remove on every row
-// but the last Club person's (the server refuses those anyway), and the open invites (`invites`:
-// openInvites, newest first) with the role, the address masked (or "link"), the day it ends and
-// Withdraw. A Team person sees names and roles only: no address, no form, no invites. The operator
-// view sees the Club role's card read only, with the addresses.
-function peopleCard(club, {people, invites, me, isClub, operator}) {
+// addresses, "Invite someone" in the card's head (the form in its overlay, inviteSheet: `invite`
+// {typed, open, flash}), Change role and Remove on every row but the last Club person's (the server
+// refuses those anyway), and the open invites (`invites`: openInvites, newest first) with the role,
+// the address masked (or "link"), the day it ends and Withdraw. A Team person sees names and roles
+// only: no address, no form, no invites. The operator view sees the Club role's card read only, with
+// the addresses, and no Invite.
+function peopleCard(club, {people, invites, me, isClub, operator, invite = {typed: null, open: false, flash: null}}) {
     const forms = isClub && !operator;
     const rows = people.map(m => personRow(club, m, {me: operator ? null : me, addresses: isClub, forms: forms && !isLastClub(club, m.pid)}));
     const list = `<ul class="rows people">
@@ -218,16 +245,20 @@ function peopleCard(club, {people, invites, me, isClub, operator}) {
     const openList = open.length ? `<ul class="rows">
       ${open.join('\n      ')}
     </ul>` : `<p class="hint">${esc(t('people-open-none'))}</p>`;
-    const inviteForm = forms ? `<h3>${esc(t('people-invite-heading'))}</h3>
-    <form class="stack" method="post" action="/manage/people/invite">
-      ${roleFields(club)}
-      <label class="field">${esc(t('people-invite-email'))} <span class="hint">${esc(t('people-invite-email-hint'))}</span><input type="email" name="email" maxlength="254" autocomplete="off"></label>
-      <button class="btn primary" type="submit">${esc(t('people-invite-button'))}</button>
-    </form>${moreFold(t('people-invite-more'), t('ui-more-about', {topic: t('people-heading')}))}` : `<p class="hint">${esc(t('op-not-here'))}</p>`;
-    return `<section class="card" aria-labelledby="people-h">
+    if (!forms) {
+        return `<section class="card" aria-labelledby="people-h">
     ${head}
     ${list}
-    ${inviteForm}
+    <p class="hint">${esc(t('op-not-here'))}</p>
+    <h3>${esc(t('people-open'))}</h3>
+    ${openList}
+  </section>`;
+    }
+    const button = `<button class="btn secondary small" type="button" popovertarget="invite-sheet" aria-haspopup="dialog">${ic('plus')}${esc(t('people-invite-open'))}</button>`;
+    return `<section class="card" aria-labelledby="people-h">
+    <div class="card-head">${head}${button}</div>
+    ${inviteSheet(club, invite)}
+    ${list}
     <h3>${esc(t('people-open'))}</h3>
     ${openList}
   </section>`;
@@ -418,12 +449,16 @@ function dangerZone(club, recordings, operator, person) {
 // phones). From 1180 px (user, 23 Nov 2026) the page has the team page's width and its cards flow
 // into as many columns as fit (.setcols, CSS columns, in the page's order down each column; a card
 // never splits; below 1180 px the box gives its cards to the page), the danger zone last at the
-// whole width.
+// whole width. The Invite overlay (inviteSheet) is drawn open after a refused invite (`typed`
+// {invite: {role, teams, email}}, as posted, with the refusal's `flash`) and with `inviteOpen` (GET
+// ?invite=1, the hub's Invite someone).
 export function settingsPage(club, {now, seen, others = [], operator = null, teams = null, role = 'club', person = null, cfg, recordings, flash = null, typed = null,
-    names = new Map(), people = [], invites = []}) {
+    names = new Map(), people = [], invites = [], inviteOpen = false}) {
     const nav = placeNav(club, [{label: t('tp-club-settings')}]);
     const isClub = role === 'club';
-    const team = peopleCard(club, {people, invites, me: person?.id ?? null, isClub, operator});
+    const invTyped = typed?.invite ?? null;
+    const invite = {typed: invTyped, open: inviteOpen || invTyped !== null, flash};
+    const team = peopleCard(club, {people, invites, me: person?.id ?? null, isClub, operator, invite});
     const cards = isClub ? [clubCard(club, cfg, typed, now), team, whoCard(club, cfg, now, operator), helpCard(club, now, operator)] : [team];
     const log = isClub ? club.log : club.log.filter(e => typeof e?.team === 'string' && (teams ?? []).includes(e.team));
     const main = `<main class="page settings" id="main">

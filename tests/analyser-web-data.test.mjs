@@ -11,7 +11,7 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import zlib from 'node:zlib';
 import {DatabaseSync} from 'node:sqlite';
-import {PAGE_ELEMENTS, RACES_UNREADABLE, withStores, metaData, startData, elementData} from '../tools/analyser/web/data.mjs';
+import {PAGE_ELEMENTS, RACES_UNREADABLE, withStores, metaData, startData, elementData, terrainOf} from '../tools/analyser/web/data.mjs';
 import {viewCheckPairs} from '../tools/analyser/query.mjs';
 import {importAll, openInputs, listViews} from '../tools/analyser/inputs.mjs';
 import {RUNS_FILE, runIdentity, readOutput, openRuns} from '../tools/analyser/runs.mjs';
@@ -292,6 +292,51 @@ test('elementData: self is the view\'s own position, a plan position, for a reco
     assert.equal(selfOf('X1b#2'), 2);
     // Also on a page without runs.
     assert.equal(elementData(stores, {element: 'rider', race: 'X1', view: 'X1a#3', fromS: 0, toS: 9, ...opts}).self, 3);
+});
+
+
+test('elementData: every element has the terrain, the view\'s altitude with the recorder\'s where it has none, and the hills', () => {
+    const posDb = new DatabaseSync(path.join(dataDir, 'race-positions.sqlite'), {readOnly: true});
+    const rows = posDb.prepare('SELECT s, pos, altitude FROM rider_s WHERE race = ? AND recording = ?').all('X1', 'X1a');
+    posDb.close();
+    const recorder = stores.ctx.views.get('X1a').pos;
+    const altOf = (k, s) => rows.find(r => r.pos === k && r.s === s && r.altitude !== null)?.altitude ?? null;
+    const inputsDb = openInputs(dataDir);
+    const hills = JSON.parse(inputsDb.prepare('SELECT json FROM refs WHERE race = ?').get('X1').json).hills;
+    inputsDb.close();
+    for (const view of ['X1a', 'X1a#3']) {
+        const own = view === 'X1a' ? recorder : 3;
+        for (const element of Object.keys(PAGE_ELEMENTS)) {
+            const d = elementData(stores, {element, race: 'X1', view, a: '#1', b: '#2', fromS: 5, toS: 44, ...opts});
+            assert.deepEqual(Object.keys(d.terrain), ['alt', 'hills'], element);
+            assert.equal(d.terrain.alt.length, 40, element);
+            assert.deepEqual(d.terrain.hills, hills ?? [], element);
+            d.terrain.alt.forEach((v, j) => {
+                const want = altOf(own, 5 + j) ?? altOf(recorder, 5 + j);
+                assert.equal(v, want === null ? null : Math.round(want), `${view} ${element} ${5 + j}`);
+            });
+        }
+    }
+    assert.ok(rows.some(r => r.altitude !== null), 'the fixture has altitudes');
+});
+
+
+test('terrainOf: the view\'s own altitude, the recorder\'s where it has none, null where neither has one', () => {
+    const inputs = new DatabaseSync(':memory:');
+    inputs.exec('CREATE TABLE views (id TEXT, pos INTEGER)');
+    inputs.prepare('INSERT INTO views VALUES (?, ?)').run('R', 1);
+    const pos = new DatabaseSync(':memory:');
+    pos.exec('CREATE TABLE rider_s (race TEXT, recording TEXT, pos INTEGER, s INTEGER, altitude REAL)');
+    const add = pos.prepare('INSERT INTO rider_s VALUES (?, ?, ?, ?, ?)');
+    [[1, 0, 100.4], [1, 1, 101.6], [1, 2, 102], [2, 1, 50], [2, 2, null], [3, 0, 7]].forEach(([k, s, a]) => add.run('X', 'R', k, s, a));
+    const hills = [{start: 1, end: 2}];
+    const of = known => terrainOf({inputs, pos}, {race: 'X', known, ref: {hills}, fromS: 0, toS: 3});
+    assert.deepEqual(of({recording: 'R', pos: 2}), {alt: [100, 50, 102, null], hills});   // #2's own, #1's in the holes
+    assert.deepEqual(of({recording: 'R', pos: 1}).alt, [100, 102, 102, null]);
+    assert.deepEqual(of(null), {alt: [null, null, null, null], hills});
+    assert.deepEqual(terrainOf({inputs, pos}, {race: 'X', known: null, ref: {}, fromS: 0, toS: 0}).hills, []);
+    inputs.close();
+    pos.close();
 });
 
 

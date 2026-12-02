@@ -14,6 +14,7 @@ import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {FALSE_MIN_S, falsePulls, matchFalse, pullList, pullWindow} from '../tools/analyser/web/pulls.mjs';
 import {withStores} from '../tools/analyser/web/data.mjs';
+import {ladderData} from '../tools/analyser/web/ladder.mjs';
 import {STALL_S} from '../tools/race-ref/score.mjs';
 import {importAll} from '../tools/analyser/inputs.mjs';
 import {RUNS_FILE, runIdentity, readOutput, openRuns} from '../tools/analyser/runs.mjs';
@@ -282,6 +283,9 @@ test('pullList: a side without a run, or without the view, has null false pulls 
 test('pullWindow: 20 s before to 10 s after, clamped; riders by road order; no ids', () => {
     // Turn 1 (#2, 30..59): A and B show #1 there. Road order at 30: #2 0 m, #3 2 m, #4 4 m, #1 6 m.
     const one = at(dataDir, s => pullWindow(s, {race: 'X1', view: 'X1a', a: A, b: B, i: 1, ...opts}));
+    // The terrain over the window, as every page draws it (data.mjs terrainOf).
+    assert.equal(one.terrain.alt.length, one.toS - one.fromS + 1);
+    assert.ok(Array.isArray(one.terrain.hills));
     assert.equal(one.fromS, 10);
     assert.equal(one.toS, 69);
     assert.deepEqual(one.riders.map(r => [r.pos, r.role, r.planW]),
@@ -318,6 +322,33 @@ test('pullWindow: 20 s before to 10 s after, clamped; riders by road order; no i
     assert.throws(() => at(dataDir, s => pullWindow(s, {race: 'X1', view: 'X1a', a: A, b: B, i: 8, ...opts})), /turn/);
     assert.throws(() => at(dataDir, s => pullWindow(s, {race: 'X1', view: 'X1a', a: A, b: B, i: '1', ...opts})), /turn/);
 });
+
+test('pullWindow and ladderData: the terrain\'s altitude of the right seconds and rider, the recorder\'s in the holes', () => {
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'analyser-web-pulls-terrain-'));
+    made.push(copy);
+    fs.cpSync(dataDir, copy, {recursive: true});
+    // Altitudes that tell second and rider apart (the fixture's are one constant): 1000 * pos + s; #3 has none
+    // before second 200, so the made-up view of #3 takes the recorder's there.
+    const db = new DatabaseSync(path.join(copy, 'race-positions.sqlite'));
+    db.prepare('UPDATE rider_s SET altitude = 1000 * pos + s WHERE race = ?').run('X1');
+    db.prepare('UPDATE rider_s SET altitude = NULL WHERE race = ? AND pos = 3 AND s < 200').run('X1');
+    db.close();
+    const inputs = new DatabaseSync(path.join(copy, 'race-inputs.sqlite'), {readOnly: true});
+    const posOf = id => inputs.prepare('SELECT pos FROM views WHERE id = ?').get(id).pos;
+    const recorder = posOf('X1a');
+    inputs.close();
+    const want = (k, s) => 1000 * (k === 3 && s < 200 ? recorder : k) + s;
+    for (const [view, k] of [['X1a', recorder], ['X1a#3', 3]]) {
+        const w = at(copy, st => pullWindow(st, {race: 'X1', view, a: A, b: B, i: 5, dataDir: copy, repo}));
+        assert.equal(w.terrain.alt.length, w.toS - w.fromS + 1, view);
+        w.terrain.alt.forEach((v, j) => assert.equal(v, want(k, w.fromS + j), `${view} ${w.fromS + j}`));
+    }
+    // The ladder: the whole race, of the race's first counted view (X1a, the recorder's own).
+    const d = at(copy, st => ladderData(st, {race: 'X1'}));
+    assert.equal(d.terrain.alt.length, d.N);
+    d.terrain.alt.forEach((v, s) => assert.equal(v, want(recorder, s), `ladder ${s}`));
+});
+
 
 test('pullWindow: clamped at the race\'s last second', () => {
     const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'analyser-web-pulls-end-'));

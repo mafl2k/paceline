@@ -390,6 +390,7 @@ if (typeof document !== 'undefined') {
     copyButtons();
     panel();
     rhythmChoice();
+    openOverlays();
 }
 
 
@@ -790,6 +791,38 @@ function submitOnce() {
             b.disabled = false;
         }
     });
+}
+
+
+// ---- overlays (native popovers: the club settings' Invite form) ----
+// One drawn open (after a refused invite, or ?invite=1 from the hub: data-open on its popover) is
+// shown on load, the focus in it, so the message and the form are what the captain sees and hears
+// first. Every open puts the focus on the popover (a dialog: a screen reader announces it; the browser
+// gives it back to the button that opened it on close). Closed again (Esc, Close, a click outside)
+// with no button that opened it, the focus would fall to the page's start: it goes to the popover's
+// own opening button instead. Without the script
+// (or a browser without popovers) the page shows the flash and the button opens the form.
+function openOverlays() {
+    for (const el of document.querySelectorAll('[popover][id]')) {
+        el.addEventListener('toggle', e => {
+            // opened: the focus on it; closed with the focus still on the hidden popover, or fallen to
+            // the page's start: on its button
+            const at = document.activeElement;
+            if (e.newState === 'open' && !el.contains(at)) {
+                el.focus({preventScroll: true});
+            } else if (e.newState === 'closed' && (at === null || at === document.body || el.contains(at))) {
+                document.querySelector(`[popovertarget="${CSS.escape(el.id)}"]:not([popovertargetaction])`)?.focus();
+            }
+        });
+    }
+    for (const el of document.querySelectorAll('[popover][data-open]')) {
+        try {
+            el.showPopover();
+            el.focus({preventScroll: true});
+        } catch {
+            // no popover support, or shown already: the page as it is
+        }
+    }
 }
 
 

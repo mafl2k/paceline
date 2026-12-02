@@ -265,6 +265,30 @@ export function startData({runs, inputs, ctx}, {a = DEFAULT_RUNS.a, b = DEFAULT_
 }
 
 
+// The terrain every page draws above its own lanes (static/lib/lanes.js terrainLanes; user, 2 Dec 2026: "a terrain
+// graph is needed on every page to interpret it"): {alt, hills}. alt: the altitude (m, whole) per second of fromS..toS,
+// the view's own position's, and where it has none the recording's own rider's (the road is the same; a made-up view's
+// rider lacks rows where he was out of range); null where neither has one, all null without a known view. hills: the
+// reference's hill windows (ref.hills, race seconds, the whole race).
+export function terrainOf({inputs, pos}, {race, known, ref, fromS, toS}) {
+    const alt = new Array(toS - fromS + 1).fill(null);
+    if (known) {
+        const own = inputs.prepare('SELECT pos FROM views WHERE id = ?').get(known.recording)?.pos ?? known.pos;
+        const rows = pos.prepare(`SELECT s, pos, altitude FROM rider_s WHERE race = ? AND recording = ? AND pos IN (?, ?)
+                                  AND s BETWEEN ? AND ? AND altitude IS NOT NULL`)
+            .all(race, known.recording, known.pos, own, fromS, toS);
+        for (const first of [true, false]) {
+            for (const r of rows) {
+                if ((r.pos === known.pos) === first && alt[r.s - fromS] === null) {
+                    alt[r.s - fromS] = Math.round(r.altitude);
+                }
+            }
+        }
+    }
+    return {alt, hills: Array.isArray(ref.hills) ? ref.hills : []};
+}
+
+
 // The view a page asked for, or the race's first counted view when it named none: {view, known}, known the input
 // store's view ({id, recording, pos, ...}) or null for a view that is gone from it, which is allowed only when one of
 // the resolved sides ({A, B} of resolveSide, or null) has figures of it under this race.
@@ -398,6 +422,7 @@ export function elementData({runs, inputs, pos, ctx},
             ? cutRef(k, known ? ref[SELF_REF[k]]?.[known.pos] ?? null : null)
             : cutRef(k, ref[k] ?? null)])),
         inputs: inputsOut,
+        terrain: terrainOf({inputs, pos}, {race: raceKey, known, ref, fromS: win.fromS, toS: win.toS}),
         sections: {confirmed: race.sections, flags: effectiveSections(race).filter(s => s.source === 'flag')},
         differ,
     };
