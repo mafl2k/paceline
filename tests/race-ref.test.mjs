@@ -7,7 +7,8 @@ import {buildReference, DRAFT_PROXY_W, TRAFFIC_BEFORE_S} from '../tools/race-ref
 import {riderFigures} from '../tools/race-ref/riders.mjs';
 import {viewsOf} from '../tools/race-ref/input.mjs';
 import {runEngine, eventEnd, stepperOf} from '../tools/race-ref/engines.mjs';
-import {score, sectionFigures, run as scoreRun, buildParams, FINISH_OPT_KEYS, GAP_END_M} from '../tools/race-ref/score.mjs';
+import {score, sectionFigures, changeFigures, run as scoreRun, buildParams, FINISH_OPT_KEYS, GAP_END_M, CHANGE_CHECK_S}
+    from '../tools/race-ref/score.mjs';
 import {FINISH_OPT_KEYS as ENGINE_FINISH_OPT_KEYS} from '../pages/src/engine/finishscore.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -704,6 +705,47 @@ const fill = (a, who, from, to) => {
     return a;
 };
 const T2 = [{who: 1, start: 0, end: 49, kind: 'first'}, {who: 2, start: 50, end: 99, kind: 'next'}];
+
+
+test('changeFigures: the changes by way, judged by the reference turn a few seconds on, not on climbs', () => {
+    const ctx = new Array(200).fill('flat');
+    for (let s = 150; s < 200; s++) ctx[s] = 'climb';
+    const ref = {ctx, turns: [{who: 1, start: 0, end: 39}, {who: 2, start: 40, end: 99}, {who: 3, start: 110, end: 199}]};
+    const chg = new Array(200).fill(null);
+    chg[3] = {k: 'first', v: null, f: 0, t: 1};          // other, right
+    chg[40] = {k: 'next', v: 'signals', f: 1, t: 2};     // right
+    chg[60] = {k: 'next', v: 'fallback', f: 2, t: 3};    // wrong: #2's turn runs on
+    chg[70] = {k: 'next', v: 'fallback', f: 3, t: 2};    // right (back to #2)
+    chg[101] = {k: 'next', v: 'nodata', f: 2, t: 3};     // 106 is between turns, 111 is #3's: right
+    chg[103] = {k: 'skip', v: 'rule', f: 3, t: 4};       // 113 is #3's: wrong
+    chg[160] = {k: 'next', v: 'fallback', f: 4, t: 5};   // on a climb: unjudged
+    const f = changeFigures(ref, {x: {chg}});
+    assert.deepEqual(f, {n: 7, wrong: 2, unjudged: 1, ways: {signals: {n: 1, wrong: 0}, fallback: {n: 3, wrong: 1},
+                                                            nodata: {n: 1, wrong: 0}, rule: {n: 1, wrong: 1}, other: {n: 1, wrong: 0}}});
+    assert.equal(CHANGE_CHECK_S, 5);
+    // The turn's own first and last second: at 35 (+5 = 40, #2's first second) and 94 (+5 = 99, #2's last).
+    const edge = new Array(200).fill(null);
+    edge[35] = {k: 'next', v: 'signals', f: 1, t: 2};
+    edge[94] = {k: 'next', v: 'signals', f: 2, t: 2};
+    assert.deepEqual([changeFigures(ref, {x: {chg: edge}}).n, changeFigures(ref, {x: {chg: edge}}).wrong], [2, 0]);
+    // No turn at +5 nor at +10 (100..109 is between turns, 95 + 5 = 100, 95 + 10 = 105): unjudged.
+    const gap = new Array(200).fill(null);
+    gap[95] = {k: 'next', v: 'rule', f: 2, t: 3};
+    assert.deepEqual(changeFigures(ref, {x: {chg: gap}}), {n: 1, wrong: 0, unjudged: 1, ways: {signals: {n: 0, wrong: 0},
+        fallback: {n: 0, wrong: 0}, nodata: {n: 0, wrong: 0}, rule: {n: 1, wrong: 0}, other: {n: 0, wrong: 0}}});
+    // An engine from before the change path: changes without a way. Counted and judged, but its ways are unknown.
+    const old = chg.map(c => (c ? {...c, v: null} : null));
+    assert.deepEqual(changeFigures(ref, {x: {chg: old}}), {n: 7, wrong: 2, unjudged: 1, ways: null});
+    // The race start (plan #1 at the roll-off, a fixed rule) is never judged, right or wrong.
+    const start = new Array(200).fill(null);
+    start[3] = {k: 'start', v: null, f: 0, t: 2};
+    start[45] = {k: 'start', v: null, f: 0, t: 2};
+    assert.deepEqual([changeFigures(ref, {x: {chg: start}}).n, changeFigures(ref, {x: {chg: start}}).wrong,
+                      changeFigures(ref, {x: {chg: start}}).unjudged], [2, 0, 2]);
+    // Without the extras (an old run): no figure.
+    assert.equal(changeFigures(ref, {x: null}), null);
+    assert.equal(changeFigures(ref, {}), null);
+});
 
 
 test('score: puller right counts from 5 s into each reference turn, flat and rest separately', () => {
@@ -1449,7 +1491,7 @@ test('runEngine extras: on adds x of length N and no ids', async () => {
     const {ride, opts} = engineInput();
     const plain = await runEngine(REPO, ride, opts);
     const out = await runEngine(REPO, ride, {...opts, extras: true});
-    assert.deepEqual(Object.keys(out.x).sort(), ['cut', 'fin', 'km', 'sig', 'terr']);
+    assert.deepEqual(Object.keys(out.x).sort(), ['chg', 'cut', 'fin', 'km', 'sig', 'terr']);
     for (const [key, arr] of Object.entries(out.x)) {
         assert.ok(Array.isArray(arr), key);
         assert.equal(arr.length, opts.N, key);
@@ -1472,6 +1514,15 @@ test('runEngine extras: on adds x of length N and no ids', async () => {
         assert.ok(Number.isInteger(e.p) && e.p >= 0 && e.p <= 5);
     }
     assert.ok(out.x.cut.every(p => Number.isInteger(p) && p >= 0 && p <= 5));
+    // chg: null or the second's change {k, v, f, t} with plan positions; the current engine says how each was decided.
+    const changes = out.x.chg.filter(c => c !== null);
+    assert.ok(changes.length > 0, 'the ride has owner changes');
+    for (const c of changes) {
+        assert.deepEqual(Object.keys(c).sort(), ['f', 'k', 't', 'v']);
+        assert.ok([c.f, c.t].every(p => Number.isInteger(p) && p >= 0 && p <= 5));
+        assert.ok(c.v === null || ['signals', 'fallback', 'nodata', 'rule'].includes(c.v), c.v);
+    }
+    assert.ok(changes.some(c => c.v !== null), 'the next and skip changes carry their way');
     // terr and fin: null or the checkout's detail.
     assert.ok(out.x.terr.every(t => t === null || (Array.isArray(t.score) && t.score.length === 2)));
     assert.ok(out.x.fin.every(f => f === null || (Number.isFinite(f.score) && Array.isArray(f.ind))));

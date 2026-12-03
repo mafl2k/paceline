@@ -9,6 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ZOOMS, hms, markerRuns, readState, tickStep, writeState, zoomWindow} from '../tools/analyser/web/static/lib/time.js';
+import {stairPath, laneText as stairText} from '../tools/analyser/web/static/lib/chart.js';
+import {stairLane} from '../tools/analyser/web/static/lib/lanes.js';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const STATIC = path.join(ROOT, 'tools', 'analyser', 'web', 'static');
@@ -310,10 +312,10 @@ const cellOf = (r, key) => r.cells.find(c => c.key === key);
 
 test('start page: the figure columns have readable English headings, one per figure of the figures table', () => {
     const {FIGURE_COLUMNS} = startMod();
-    assert.deepEqual(FIGURE_COLUMNS.map(c => c.key), ['pullerFlat', 'pullerRest', 'stalls', 'lostS', 'cdJumps', 'cdVsRef', 'dispHill',
-                                                      'finishStartS', 'gapAll.full', 'dropLag.med']);
-    assert.deepEqual(FIGURE_COLUMNS.map(c => c.label), ['puller right flat %', 'on climbs %', 'stalls', 'lost s', 'countdown jumps',
-        'countdown vs ref', 'silent s on climbs', 'finish start', 'gap warning s', 'drop warning s (median)']);
+    assert.deepEqual(FIGURE_COLUMNS.map(c => c.key), ['pullerFlat', 'pullerRest', 'stalls', 'changes.wrong', 'changes.ways.fallback.wrong',
+                                                      'lostS', 'cdJumps', 'cdVsRef', 'dispHill', 'finishStartS', 'gapAll.full', 'dropLag.med']);
+    assert.deepEqual(FIGURE_COLUMNS.map(c => c.label), ['puller right flat %', 'on climbs %', 'stalls', 'wrong changes', 'wrong by fallback',
+        'lost s', 'countdown jumps', 'countdown vs ref', 'silent s on climbs', 'finish start', 'gap warning s', 'drop warning s (median)']);
 });
 
 test('start page: figureRows lays the tuned races, their total and kinds, then the held-back ones, A beside B', () => {
@@ -326,7 +328,7 @@ test('start page: figureRows lays the tuned races, their total and kinds, then t
         ['held', 'kind', 'plain'], ['held', 'kind', 'chaos'], ['held', 'kind', 'hill'], ['held', 'kind', 'downhill'], ['held', 'kind', 'wrongPuller']]);
     const r1 = rows[0];
     assert.equal(r1.race, 'R1');
-    assert.equal(r1.cells.length, 10);
+    assert.equal(r1.cells.length, 12);
     assert.deepEqual([cellOf(r1, 'pullerFlat').A, cellOf(r1, 'pullerFlat').B], ['80', '85.5']);
     assert.deepEqual([cellOf(r1, 'lostS').A, cellOf(r1, 'lostS').B], ['12.5', '9']);
     assert.equal(cellOf(r1, 'pullerFlat').differs, true);
@@ -668,4 +670,24 @@ test('lib: the A|B toggle has one width whatever run it names; the start page as
     assert.match(rule, /white-space:\s*nowrap/);
     const js = fs.readFileSync(path.join(STATIC, 'pages', 'start.js'), 'utf8');
     assert.ok(!/\bq\.size\b/.test(js), 'q.size (not in every browser the pages run in)');
+});
+
+
+test('stair: steps per run of a position, joined where they touch, gaps for 0 and -1; the lane and its readout', () => {
+    const X = t => t * 10;
+    const Y = k => k * 100;
+    // 1 1 2 2 0 3 -1 -1 3
+    assert.equal(stairPath([1, 1, 2, 2, 0, 3, -1, -1, 3], {fromS: 0, X, Y}),
+                 'M0.0 100.0 L20.0 100.0 L20.0 200.0 L40.0 200.0 M50.0 300.0 L60.0 300.0 M80.0 300.0 L90.0 300.0');
+    assert.equal(stairPath([], {fromS: 0, X, Y}), '');
+    assert.equal(stairPath([null, 0], {fromS: 0, X, Y}), '');
+    // The lane: ladder, front and the side's puller; n the highest of ladder and front (the same on both sides).
+    const data = {fromS: 10, toS: 13, ref: {ladderDue: [1, 1, 2, 2], front: [1, -1, 2, 3]}, A: {out: {pul: [1, 4, 4, 2]}}, B: {out: {pul: null}}};
+    const a = stairLane(data, 'A');
+    assert.deepEqual(a, {kind: 'stair', label: 'ladder stair', n: 3, series: [
+        {name: 'ladder', values: [1, 1, 2, 2], cls: 's-ladder'}, {name: 'front', values: [1, -1, 2, 3], cls: 's-ref'},
+        {name: 'puller', values: [1, 4, 4, 2], cls: 's-engine'}]});
+    assert.deepEqual(stairLane(data, 'B').series.map(x => x.name), ['ladder', 'front']);
+    assert.equal(stairLane({ref: {}}, 'A').kind, 'missing');
+    assert.equal(stairText(a, 11, 10), 'ladder #1 · front – · puller #4');
 });

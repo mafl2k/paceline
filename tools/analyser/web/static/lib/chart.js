@@ -8,11 +8,13 @@ import {hms, markerRuns, tickStep} from './time.js';
  * One lane: a row of the chart over the window [fromS, toS] the page asked for.
  *
  * @typedef {object} Lane
- * @property {'who'|'value'|'band'|'flag'|'missing'} kind
+ * @property {'who'|'value'|'band'|'flag'|'stair'|'missing'} kind
  *   who: a position per second, drawn in its position colour with its #k label (0 or null: empty);
  *   value: a line of numbers per second on the scale y (null: a gap);
  *   band: sections, each in its kind's colour with its label;
  *   flag: seconds that are on (truthy) or off;
+ *   stair: plan positions as steps on one scale, #1 on top (the plan ladder as a staircase, with the reference front
+ *   and the engine's puller over it: a blip is a spike off the stairs);
  *   missing: the words `not in this run` (a field the run did not store).
  * @property {string} label the lane's name, drawn in the left gutter
  * @property {Array<number|null>} [values] who, value, flag: one per second of the window, values[i] is second fromS + i
@@ -24,6 +26,9 @@ import {hms, markerRuns, tickStep} from './time.js';
  * @property {string} [unit] value: the unit after the scale's numbers
  * @property {number} [dashed] value: a dashed level drawn at this value (e.g. the plan watts)
  * @property {number} [pos] value: draw the line in position pos's colour (default: ink)
+ * @property {Array<{name: string, values: Array<number|null>, cls: string}>} [series] stair: the step lines, drawn in
+ *   order (the first underneath); values are plan positions per second (0, null or -1: a gap); cls the line's class
+ * @property {number} [n] stair: the lowest position on the scale (default: the highest in the series)
  */
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -32,7 +37,7 @@ export const GUTTER = 132;
 const RIGHT = 12;
 const AXIS_H = 22;
 const GAP = 6;
-const HEIGHTS = {who: 20, value: 96, band: 18, flag: 12, missing: 20};
+const HEIGHTS = {who: 20, value: 96, band: 18, flag: 12, stair: 120, missing: 20};
 // The smallest drag that zooms, in pixels and seconds.
 const DRAG_PX = 4;
 const DRAG_MIN_S = 10;
@@ -68,6 +73,27 @@ function eachRun(values, fn) {
         }
     }
 }
+
+// The path of one stair series: per run of one position a horizontal step over its seconds, joined by a vertical
+// line to the next run when they touch; positions that are not whole numbers above 0 are gaps. X(t) and Y(k) map a
+// race second and a position to pixels.
+export function stairPath(values, {fromS, X, Y}) {
+    let d = '';
+    let last = null;
+    eachRun(values ?? [], (a, b, k) => {
+        if (!Number.isInteger(k) || k <= 0) {
+            last = null;
+            return;
+        }
+        const x0 = X(fromS + a).toFixed(1);
+        const x1 = X(fromS + b).toFixed(1);
+        const y = Y(k).toFixed(1);
+        d += `${last === null ? `M${x0} ${y}` : `L${x0} ${y}`} L${x1} ${y} `;
+        last = k;
+    });
+    return d.trim();
+}
+
 
 // The window's x scale: second t to x, and x back to a second.
 function scale({fromS, toS, width}) {
@@ -188,6 +214,23 @@ const DRAW = {
             el('path', {d, class: `line${lane.pos ? ` s${posClass(lane.pos)}` : ''}`}, g);
         }
     },
+    stair(g, lane, box, sc, fromS, toS, svg) {
+        const series = lane.series ?? [];
+        const n = Math.max(2, lane.n ?? extent(series.map(x => x.values))?.max ?? 2);
+        const Y = k => box.y + 6 + (k - 1) / (n - 1) * (box.h - 12);
+        el('line', {x1: GUTTER, x2: sc.X(toS + 1), y1: box.y + box.h, y2: box.y + box.h, class: 'base'}, svg);
+        el('text', {x: GUTTER - 6, y: Y(1) + 4, 'text-anchor': 'end', class: 'scale'}, svg, '#1');
+        el('text', {x: GUTTER - 6, y: Y(n) + 4, 'text-anchor': 'end', class: 'scale'}, svg, `#${n}`);
+        for (let k = 1; k <= n; k++) {
+            el('line', {x1: GUTTER, x2: sc.X(toS + 1), y1: Y(k), y2: Y(k), class: 'stairgrid'}, g);
+        }
+        for (const s of series) {
+            const d = stairPath(s.values, {fromS, X: sc.X, Y});
+            if (d) {
+                titled(el('path', {d, class: `stair ${s.cls}`}, g), s.name);
+            }
+        }
+    },
     missing(g, lane, box, sc, fromS, toS) {
         el('rect', {x: GUTTER, y: box.y + 1, width: sc.X(toS + 1) - GUTTER, height: box.h - 2, class: 'missing'}, g);
         el('text', {x: GUTTER + 6, y: box.y + box.h / 2 + 4, class: 'missinglab'}, g, 'not in this run');
@@ -198,6 +241,10 @@ const DRAW = {
 // A lane's value at race second s of the window that starts at fromS: who, value and flag their value there (null
 // outside the window), band the sections over s (toS exclusive), missing null.
 export function valueAt(lane, s, fromS) {
+    if (lane.kind === 'stair') {
+        const i = s - fromS;
+        return (lane.series ?? []).map(x => ({name: x.name, k: i >= 0 && i < (x.values?.length ?? 0) ? x.values[i] ?? null : null}));
+    }
     if (lane.kind === 'band') {
         return (lane.sections ?? []).filter(x => x.fromS <= s && s < x.toS);
     }
@@ -221,6 +268,8 @@ export function laneText(lane, s, fromS) {
         return v ? 'on' : 'off';
     case 'band':
         return v.length ? v.map(x => `${x.label ?? x.kind}${x.muted ? ' (flags)' : ''}`).join(', ') : '–';
+    case 'stair':
+        return v.map(x => `${x.name} ${Number.isInteger(x.k) && x.k > 0 ? `#${x.k}` : '–'}`).join(' · ');
     default:
         return 'not in this run';
     }

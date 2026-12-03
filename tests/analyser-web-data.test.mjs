@@ -13,6 +13,7 @@ import zlib from 'node:zlib';
 import {DatabaseSync} from 'node:sqlite';
 import {PAGE_ELEMENTS, RACES_UNREADABLE, withStores, metaData, startData, elementData, terrainOf} from '../tools/analyser/web/data.mjs';
 import {viewCheckPairs} from '../tools/analyser/query.mjs';
+import {alignLadder} from '../tools/race-ref/ladder.mjs';
 import {importAll, openInputs, listViews} from '../tools/analyser/inputs.mjs';
 import {RUNS_FILE, runIdentity, readOutput, openRuns} from '../tools/analyser/runs.mjs';
 import {makeDataDir, NAMES, REC_A} from './fixtures/analyser/data.mjs';
@@ -103,11 +104,11 @@ const opts = {dataDir, repo};
 
 test('PAGE_ELEMENTS: the elements of the pages with their outputs, reference keys and inputs', () => {
     assert.deepEqual(Object.keys(PAGE_ELEMENTS), ['countdown', 'line', 'gap', 'groups', 'signals', 'terrain', 'finish', 'rider']);
-    assert.deepEqual(PAGE_ELEMENTS.countdown, {out: ['pul', 'prov', 'mine', 'toMy', 'el', 'chaos'], ref: ['front', 'turns', 'myCountdown'], inputs: null});
+    assert.deepEqual(PAGE_ELEMENTS.countdown, {out: ['pul', 'prov', 'mine', 'toMy', 'el', 'chaos'], ref: ['ladderDue', 'front', 'turns', 'myCountdown'], inputs: null});
     assert.deepEqual(PAGE_ELEMENTS.line, {out: ['line', 'below', 'hang', 'x.cut'], ref: ['traffic'], inputs: {who: 'all', cols: ['gap_m']}});
     assert.deepEqual(PAGE_ELEMENTS.gap, {out: ['gap', 'gv', 'left', 'drops'], ref: ['drops'], inputs: {who: 'all', cols: ['gap_m', 'power', 'draft']}});
     assert.deepEqual(PAGE_ELEMENTS.groups, {out: ['grp', 'refN', 'timeP', 'outside', 'groups'], ref: [], inputs: {who: 'all', cols: ['gap_m']}});
-    assert.deepEqual(PAGE_ELEMENTS.signals, {out: ['pul', 'x.sig'], ref: ['front', 'turns'], inputs: null});
+    assert.deepEqual(PAGE_ELEMENTS.signals, {out: ['pul', 'x.sig', 'x.chg'], ref: ['ladderDue', 'front', 'turns'], inputs: null});
     assert.deepEqual(PAGE_ELEMENTS.terrain, {out: ['disp', 'x.terr'], ref: ['hills', 'ctx'], inputs: {who: 'self', cols: ['grade', 'altitude']}});
     assert.deepEqual(PAGE_ELEMENTS.finish, {out: ['fin', 'x.fin', 'left'], ref: ['raceS'], inputs: {who: 'self', cols: ['event_m']}});
     assert.deepEqual(PAGE_ELEMENTS.rider, {out: [], ref: [], inputs: {who: 'all', cols: ['power', 'draft', 'speed', 'gap_m', 'event_m', 'grade']}});
@@ -170,7 +171,13 @@ test('elementData countdown: both sides, cut to the window, differ over the whol
     assert.ok(Array.isArray(d.differ));
     assert.deepEqual([d.element, d.race, d.view, d.N, d.fromS, d.toS], ['countdown', 'X1', 'X1a', N, 100, 159]);
     assert.deepEqual(Object.keys(d.A.out), PAGE_ELEMENTS.countdown.out);
-    assert.deepEqual(Object.keys(d.ref), ['front', 'turns', 'myCountdown']);
+    assert.deepEqual(Object.keys(d.ref), ['ladderDue', 'front', 'turns', 'myCountdown']);
+    // The ladder: the ladder page's due over the window (alignLadder of the reference), positions only.
+    const inputsDb = openInputs(dataDir);
+    const fullRef = JSON.parse(inputsDb.prepare('SELECT json FROM refs WHERE race = ?').get('X1').json);
+    inputsDb.close();
+    assert.deepEqual(d.ref.ladderDue, alignLadder(fullRef).due.slice(d.fromS, d.toS + 1));
+    assert.ok(d.ref.ladderDue.every(k => Number.isInteger(k) && k >= 0));
     // The window is the stored arrays' seconds 100..159, the reference's too, and the turns list whole.
     withRuns(db => {
         const full = readOutput(db, 1, 'X1a', ['pul', 'toMy', 'x.km']);

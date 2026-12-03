@@ -117,7 +117,8 @@ export function tableStarted(st, {reason}) {
 // is true), who hangs and who sits out.
 export function turnDet(st) {
     const c = st.change;
-    return {change: c ? {kind: c.kind, ...(c.class ? {class: c.class} : {}), from: c.from, to: c.to} : null,
+    return {change: c ? {kind: c.kind, ...(c.class ? {class: c.class} : {}), ...(c.via ? {via: c.via} : {}), from: c.from, to: c.to}
+        : null,
             disp: st.disp ? {why: st.disp.why, at: st.disp.at, ...(afterHill(st) ? {quiet: true} : {})} : null,
             hanging: [...(st.hanging || [])],
             out: Object.keys(st.out || {}),

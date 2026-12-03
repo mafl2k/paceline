@@ -11,6 +11,8 @@ export const FIGURE_COLUMNS = [
     {key: 'pullerFlat', label: 'puller right flat %'},
     {key: 'pullerRest', label: 'on climbs %'},
     {key: 'stalls', label: 'stalls'},
+    {key: 'changes.wrong', label: 'wrong changes'},
+    {key: 'changes.ways.fallback.wrong', label: 'wrong by fallback'},
     {key: 'lostS', label: 'lost s'},
     {key: 'cdJumps', label: 'countdown jumps'},
     {key: 'cdVsRef', label: 'countdown vs ref'},
@@ -20,7 +22,8 @@ export const FIGURE_COLUMNS = [
     {key: 'dropLag.med', label: 'drop warning s (median)'},
 ];
 // The figures a totals row has (the others are a median or a second, which has no total) and those a kind row has.
-const TOTAL_KEYS = ['pullerFlat', 'pullerRest', 'stalls', 'lostS', 'cdJumps', 'dispHill', 'gapAll.full'];
+const TOTAL_KEYS = ['pullerFlat', 'pullerRest', 'stalls', 'changes.wrong', 'changes.ways.fallback.wrong', 'lostS', 'cdJumps', 'dispHill',
+                    'gapAll.full'];
 const KIND_KEYS = ['pullerFlat', 'pullerRest', 'stalls', 'cdJumps'];
 const KINDS = ['plain', 'chaos', 'hill', 'downhill', 'wrongPuller'];
 const GROUPS = [['tuned', 'tuned races'], ['held', 'held-back races']];

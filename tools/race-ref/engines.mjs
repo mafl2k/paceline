@@ -196,10 +196,13 @@ const quiet = N => ({pul: new Array(N).fill(0), toMy: new Array(N).fill(null), m
 // inline.mjs), null as a whole for a checkout without it (no `inline` in its turn state). drops the known drops
 // [{s, p}] (DROP_M and its siblings: from the recorded rows, the same for every checkout), by start second. The old
 // adapter has none of the three keys.
-// extras (the new adapter): false (default) changes nothing, there is no `x` key. true adds out.x = {km, sig, terr, fin, cut},
+// extras (the new adapter): false (default) changes nothing, there is no `x` key. true adds out.x = {km, sig, chg, terr, fin, cut},
 // each an array of N (the second's last tick): km my eventDistance in km (3 decimals, null none); sig {p, on} while a
 // change waits for its signals (turnDet's `wait`: p the waited-for rider's plan position, 0 when not in the plan; on the
-// four signals), else null; terr = terrainDet(st) and fin = finDet(st) (numbers, arrays of numbers and short strings: no
+// four signals), else null; chg the owner change of the second's last tick that had one (turnDet's `change`): {k: kind,
+// v: how it was decided, turns.mjs st.go 'signals' | 'fallback' | 'nodata' | 'rule', null for the other kinds and for a
+// checkout that does not say, f and t the plan positions it went from and to (0 none or not in the plan)}, else null;
+// terr = terrainDet(st) and fin = finDet(st) (numbers, arrays of numbers and short strings: no
 // rider id), null where the engine has none; cut the plan position of the rider whose gap cut him off the line
 // (turnDet's `line.id`), 0 none. A checkout without turnDet / terrainDet / finDet gives null for those keys throughout.
 // The old adapter gives out.x = null. For the analyser's element pages.
@@ -405,7 +408,8 @@ async function runTurns(dir, ride, {N, t0, pos, plan: given, filter, route, segm
                  // second (plan positions) and the known drops: null again below for a checkout without gapView / inline.
                  gv: new Array(N).fill(null), line: new Array(N).fill(null), drops: []};
     // The analyser's extras (runEngine's `extras`): arrays of N, each null again below when the checkout lacks its function.
-    const x = extras ? {km: new Array(N).fill(null), sig: new Array(N).fill(null), terr: new Array(N).fill(null),
+    const x = extras ? {km: new Array(N).fill(null), sig: new Array(N).fill(null), chg: new Array(N).fill(null),
+                        terr: new Array(N).fill(null),
                         fin: new Array(N).fill(null), cut: new Array(N).fill(0)} : null;
     const xHas = {sig: typeof T.turnDet === 'function', terr: typeof T.terrainDet === 'function',
                   fin: typeof T.finDet === 'function'};
@@ -477,6 +481,10 @@ async function runTurns(dir, ride, {N, t0, pos, plan: given, filter, route, segm
             if (xHas.sig) {
                 const det = T.turnDet(st);
                 x.sig[s] = det.wait ? {p: pos[String(det.wait.id)] ?? 0, on: [...det.wait.on]} : null;
+                if (det.change) {
+                    const c = det.change;
+                    x.chg[s] = {k: c.kind, v: c.via ?? null, f: pos[String(c.from)] ?? 0, t: pos[String(c.to)] ?? 0};
+                }
                 x.cut[s] = det.line?.id != null ? pos[String(det.line.id)] ?? 0 : 0;
             }
             x.terr[s] = xHas.terr ? T.terrainDet(st) : null;

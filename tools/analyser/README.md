@@ -131,8 +131,8 @@ run of `next` yet, the view not in it) is that side's error; the other side stil
 
 | Page | Shows |
 | --- | --- |
-| `countdown` | who really led (reference front) against the puller the windows show, provisional, countdown to my pull beside the reference countdown of my position and their difference (the score's countdown error, every second outside my pull), my pull and its elapsed time, chaos |
-| `signals` | the change signals the turn clocks wait on before a new front rider becomes the puller, beside the front and the puller |
+| `countdown` | the plan ladder (who the plan had due, as on the ladder page) above who really led (reference front) and the puller the windows show, the three also as one staircase (ladder grey, front dashed, puller red: a blip is a red spike off the stairs), provisional, countdown to my pull beside the reference countdown of my position and their difference (the score's countdown error, every second outside my pull), my pull and its elapsed time, chaos |
+| `signals` | the change signals the turn clocks wait on before a new front rider becomes the puller, beside the plan ladder, the front and the puller (and their staircase), and how each owner change was decided (band: signals agreed, the fallback (8 s for the plan's next, 20 s for anyone else), no data so today's rule, signals off or a real hill, or another kind such as a first owner); the start page counts the wrong changes and those of them made by the fallback (judged by the reference turn 5 s on, not on climbs; '–' for an engine from before 2 Dec 2026, which does not say how it decided) |
 | `line` | who the engine takes out of the line, shows below it or hanging, who a gap cut off, the reference's traffic, my gap to the wheel, each rider's gap |
 | `gap` | the gap warning (stage, the rider behind the gap, his gap, power and draft), the reference's drops, each rider's gap |
 | `groups` | the road groups the engine sees, the reference group, the time rider, each rider's group |

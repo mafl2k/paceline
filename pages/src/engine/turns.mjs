@@ -167,7 +167,7 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
         throw new Error('turnsStep: finishOpts and params.finish both set the finish options; give one');
     }
     const lineOnM = P.line?.LINE_ON_M ?? LINE_ON_M;
-    const st = {...prev, out: {...prev.out}, change: null, wait: null, reset: false};
+    const st = {...prev, out: {...prev.out}, change: null, wait: null, reset: false, go: null};
     // 1. Sensors. The change signals' history is the sensors' (stepped every step, also standing still and in the
     // start lock, on this step's `now`, the clock of front.since).
     const {hist, drafts, sampleT} = ownPower(sensors);
@@ -357,11 +357,10 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
     // The change signals (`signals`, spec docs/superpowers/specs/2026-11-26-paceline-change-signals-
     // design.md), off the real hill, for a front rider who is not the first owner nor the last one back:
     // after NEXT_HOLD_MS he owns once the signals agree (signals.mjs changeSignals: s1 and s4 and (s2 or
-    // s3), user, 27 Nov 2026); computable but never ok, after the fallback (fallbackMs, SIG_FALLBACK_MS, for
-    // the plan's next, OTHER_HOLD_MS for anyone else); not computable, today's rule. Meanwhile st.wait shows why he waits. Why (26 Nov 2026): a
-    // rider beside the puller, still in his draft, was made owner after 3 s (20 s off plan) although
-    // nothing had changed hands. User (26 Nov 2026): "erstmal die Wechsel-Uhr stabilisieren"; a later
-    // change costs nothing on the countdown, since the clock starts at his real front start (st.fr.since).
+    // s3), user, 27 Nov 2026); computable but never ok, after the fallback (fallbackMs, SIG_FALLBACK_MS, for the plan's
+    // next, OTHER_HOLD_MS else); not computable, today's rule. st.wait: why he waits; st.go: how he took over (the change's
+    // `via`, 2 Dec 2026). Why (26 Nov 2026): a rider beside the puller, still in his draft, became owner after 3 s (20 s
+    // off plan) though nothing changed hands; a later change costs the countdown nothing (clock from st.fr.since).
     if (!st.disp && !st.change) {
         const useFilter = filter && !signals;
         const stint = x => x?.id === f && x.since === st.fr.since;
@@ -372,6 +371,7 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
         // Whether the front rider f (not the owner) takes over now.
         const takes = () => {
             if (!signals || real) {
+                st.go = 'rule';
                 return held >= (isNext(f) ? nextHold : OTHER_HOLD_MS);
             }
             if (held < NEXT_HOLD_MS) {
@@ -383,8 +383,8 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
             const go = sg.computable ?
                 sg.ok || held >= (isNext(f) ? opts.fallbackMs ?? P.signals?.SIG_FALLBACK_MS ?? SIG_FALLBACK_MS : OTHER_HOLD_MS) :
                 held >= (isNext(f) ? NEXT_HOLD_MS : OTHER_HOLD_MS);
-            // obs: watts and speed of the change, observed only (signals.mjs changeObs), never read here. User
-            // (26 Nov 2026): "dazunehmen aber nur zum beobachten".
+            st.go = !go ? null : !sg.computable ? 'nodata' : sg.ok ? 'signals' : 'fallback';
+            // obs: the change's watts and speed, observed only (changeObs; user, 26 Nov 2026: "nur zum beobachten").
             const planWatts = plan?.riders?.find(r => r.id === f)?.watts;
             st.wait = go ? null : {id: f, on: sg.on, obs: changeObs(sigHist, {now, from: owner, to: f, planWatts, params: P.signals})};
             return go;
@@ -413,7 +413,7 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
             }
             st.prev = {id: owner, since: st.front.since, skipped};
             st.front = {...st.front, puller: f, since: st.fr.since};
-            st.change = {kind, from: owner, to: f};
+            st.change = {kind, from: owner, to: f, via: st.go ?? null};
         }
     }
     // 9. After a display's end, the next owner changes (not a return): a back change within two makes

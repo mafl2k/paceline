@@ -275,7 +275,8 @@ function gapFigures(ref, out) {
 // less for 2 s in a row, the user's ruling of 27 Nov 2026, once until his gap is under 6 m again; the seconds from its start to
 // the first warning on that rider, early or full; missed when none within DROP_FOUND_S = 30 s; med and p90 of those
 // found, null when none). The line against the old `hang` is no figure of one run: Task 7's comparison puts out.line of
-// one checkout beside out.hang of another.
+// one checkout beside out.hang of another. changes (user, 2 Dec 2026: "puller detection is important"): the engine's owner
+// changes by the way they were decided (changeFigures), null without out.x.chg.
 export function score(ref, out, {me}) {
     const T = ref.turns;
     const flat = s => ref.ctx[s] === 'flat';
@@ -432,7 +433,54 @@ export function score(ref, out, {me}) {
             lagMed: lags[lags.length >> 1] ?? null, lagP90: lags[Math.floor(lags.length * 0.9)] ?? null,
             restarts, restartsAt: at.join(' '), lostS, lostDisp, cdVsRef: amed(cdErr), cdJumps, cdN: cdErr.length,
             dispFlatOk, chaosInOrder, dispHill, hillS, belowIn, flick, byCause, displayEnds: ends, hillDisp, dispOffHill,
-            belowLong, ...prov, ...finishFigures(ref, out), ...groupsFigures(ref, out), ...gapFigures(ref, out)};
+            belowLong, ...prov, ...finishFigures(ref, out), ...groupsFigures(ref, out), ...gapFigures(ref, out),
+            changes: changeFigures(ref, out)};
+}
+
+
+// How long after a change its new owner is checked against the reference: the reference turn that holds this second
+// (the turns' own changes need a few seconds to settle), else CHANGE_CHECK_LATE_S.
+export const CHANGE_CHECK_S = 5;
+export const CHANGE_CHECK_LATE_S = 10;
+const CHANGE_WAYS = ['signals', 'fallback', 'nodata', 'rule'];
+
+// The engine's owner changes (out.x.chg, the analyser's extras: {k, v, f, t} in the second of the change) by the way
+// they were decided: {n, wrong, unjudged, ways: {signals, fallback, nodata, rule, other: {n, wrong}}}. A change is
+// judged outside the reference's climbs (ref.ctx 'climb': the reference is noise there, user 2 Dec 2026) when a
+// reference turn holds its second + CHANGE_CHECK_S (else + CHANGE_CHECK_LATE_S); it is wrong when that turn's rider is
+// not the new owner. The race start ('start': plan #1 at the roll-off, a fixed rule, no detection) is unjudged too
+// (user, 2 Dec 2026: "aus der Wertung"; when the team starts with another rider it is right at the first real change,
+// 14 to 29 s on in the recorded races). other: the kinds without a way (first owner, return, my own start, the climb
+// display, the start).
+// Unjudged changes count in n and unjudged only. ways is null when no change carries a way: an engine from before
+// the change path (2 Dec 2026) makes fallback changes too but does not say so, so its ways are unknown, not 0.
+// null without out.x.chg (an old run or no extras).
+export function changeFigures(ref, out) {
+    const chg = out.x?.chg;
+    if (!Array.isArray(chg)) {
+        return null;
+    }
+    const T = ref.turns;
+    const riderAt = s => T.find(t => s >= t.start && s <= t.end)?.who ?? null;
+    const ways = Object.fromEntries([...CHANGE_WAYS, 'other'].map(w => [w, {n: 0, wrong: 0}]));
+    const f = {n: 0, wrong: 0, unjudged: 0, ways};
+    chg.forEach((c, s) => {
+        if (!c || typeof c !== 'object') {
+            return;
+        }
+        const way = ways[CHANGE_WAYS.includes(c.v) ? c.v : 'other'];
+        f.n++;
+        way.n++;
+        const due = ref.ctx?.[s] === 'climb' || c.k === 'start' ? null
+            : riderAt(s + CHANGE_CHECK_S) ?? riderAt(s + CHANGE_CHECK_LATE_S);
+        if (due === null) {
+            f.unjudged++;
+        } else if (due !== c.t) {
+            f.wrong++;
+            way.wrong++;
+        }
+    });
+    return chg.some(c => c && CHANGE_WAYS.includes(c.v)) ? f : {...f, ways: null};
 }
 
 

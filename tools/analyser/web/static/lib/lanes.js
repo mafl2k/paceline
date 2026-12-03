@@ -134,3 +134,23 @@ export function terrainLanes(terrain, len) {
     return [{kind: 'band', label: 'hills (reference)', sections: hillSections(terrain?.hills)},
             valueLane('altitude m', terrain?.alt ?? new Array(len).fill(null), {unit: 'm'})];
 }
+
+// The staircase every rotation page draws (user, 3 Dec 2026: "Treppe als Grafik zusätzlich"): the plan ladder (who the
+// plan had due, ref.ladderDue) as thick grey steps, the reference front dashed over it and the side's puller in red
+// on top, all as plan positions on one scale (#1 on top). A blip is a red spike off the grey stairs. The ladder and
+// the front are the same on both sides; the scale's lowest position is the highest of the ladder and the front, so it
+// does not change when A and B are flipped. Missing when the reference has no ladder (an answer without ladderDue).
+export function stairLane(data, side) {
+    const ladder = data?.ref?.ladderDue ?? null;
+    if (!ladder) {
+        return missing('ladder stair');
+    }
+    const front = data.ref?.front ?? null;
+    const pul = side ? field(data, side, 'pul') : null;
+    const n = Math.max(2, ...ladder.filter(Number.isInteger), ...(front ?? []).filter(Number.isInteger));
+    return {kind: 'stair', label: 'ladder stair', n, series: [
+        {name: 'ladder', values: ladder, cls: 's-ladder'},
+        ...(front ? [{name: 'front', values: front, cls: 's-ref'}] : []),
+        ...(pul ? [{name: 'puller', values: pul, cls: 's-engine'}] : []),
+    ]};
+}

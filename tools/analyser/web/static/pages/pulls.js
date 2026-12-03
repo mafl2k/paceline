@@ -90,7 +90,9 @@ const COLS = [['power', 'power W', 'W'], ['draft', 'draft W', 'W'], ['gap_m', 'g
 // - hills (reference), altitude m: the terrain every page draws (lib/lanes.js terrainLanes)
 // - pull (reference)       band: the turn's seconds, `#k pull`
 // - front (reference)      who: the reference's fused front rider (-1, the views disagree: empty)
-// - puller (engine), change waits (engine), new front (waiting), s1..s4: the signals page's lanes (pages/signals.js)
+// - ladder (due)          who: the plan ladder over the window (lanes.due, as on the signals page)
+// - puller (engine), change way (engine), change waits (engine), new front (waiting), s1..s4: the signals page's lanes
+//                          (pages/signals.js)
 //                          over the window's pul and x.sig of the side; missing where its run did not store the field;
 //                          left out for a side that cannot be had (sideError says why)
 // - #k power W             value per rider involved (the answer's road order), his plan watts dashed; then
@@ -101,10 +103,13 @@ export function windowLanes(win, side) {
     const len = win.toS - win.fromS + 1;
     const t = win.turn;
     const pull = {kind: 'band', label: 'pull (reference)', sections: [{kind: 'pull', fromS: t.start, toS: t.end + 1, label: `#${t.who} pull`}]};
-    const data = {ref: {front: win.lanes?.front ?? null},
-                  [side]: {out: {pul: win.lanes?.[`pul${side}`] ?? null, 'x.sig': win.lanes?.[`sig${side}`] ?? null}}};
+    const data = {ref: {ladderDue: win.lanes?.due ?? null, front: win.lanes?.front ?? null},
+                  fromS: win.fromS, toS: win.toS,
+                  [side]: {out: {pul: win.lanes?.[`pul${side}`] ?? null, 'x.sig': win.lanes?.[`sig${side}`] ?? null,
+                                 'x.chg': win.lanes?.[`chg${side}`] ?? null}}};
     const engine = signalLanes(data, side);
-    const top = has(win, side) ? engine : engine.slice(0, 1);
+    // A side that cannot be had: the reference's lanes only (the ladder, the front and the stair without a puller).
+    const top = has(win, side) ? engine : engine.filter(l => !/engine|waiting|^s\d/.test(l.label));
     const riders = win.riders ?? [];
     const column = ([col, text, unit]) => {
         const list = riders.map(r => {

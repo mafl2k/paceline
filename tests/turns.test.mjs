@@ -160,7 +160,7 @@ test('owner change: the plan\'s next holds 3 s and owns from when he came to the
     const r = at(rows, 43);
     assert.equal(r.owner, 'Ben');
     assert.equal(r.since, 40);
-    assert.deepEqual(r.st.change, {kind: 'next', from: ID.Ann, to: ID.Ben});
+    assert.deepEqual(r.st.change, {kind: 'next', from: ID.Ann, to: ID.Ben, via: 'rule'});   // signals off: today's rule
     assert.deepEqual(r.st.prev, {id: ID.Ann, since: T0, skipped: []});
     assert.equal(r.v.elapsedS, 3);
 });
@@ -696,6 +696,7 @@ test('side by side: no change while the next stays in the draft; change at the f
     }
     const r = at(rows, 20 + fbS(mid));
     assert.deepEqual([r.owner, r.since, r.change], ['Ben', 20, 'next']);
+    assert.equal(r.st.change.via, 'fallback', 'the signals never agreed: the fallback took him over');
     const def = ride(sideBySide, {dur: 45, signals: true});
     for (let s = 23; s < 20 + fbS(true); s++) {
         assert.equal(at(def, s).owner, 'Ann', `s ${s}`);
@@ -717,6 +718,7 @@ test('textbook crossing: change when the signals agree, clock from his front sta
     const r = at(rows, 23);
     assert.deepEqual([r.owner, r.since, r.change], ['Ben', 20, 'next']);
     assert.equal(r.st.wait, null);
+    assert.equal(r.st.change.via, 'signals', 'the way the change took (turnDet via)');
     // The rule (user, 27 Nov 2026: "Yes, s2 or s3"): s1 and s4 and (s2 or s3).
     // Ann gets the draft only at 26: signal 3 is off until then, but she was in the wind on her pull (s2 on),
     // so the change comes at 3 s all the same.
@@ -779,7 +781,10 @@ test('no draft data: today\'s rule', () => {
                       {dur: 30, signals: true});
     assert.equal(at(rows, 22).owner, 'Ann');
     assert.deepEqual([at(rows, 23).owner, at(rows, 23).since, at(rows, 23).change], ['Ben', 20, 'next']);
+    assert.equal(at(rows, 23).st.change.via, 'nodata', 'not computable: today\'s rule, marked as such');
     assert.ok(rows.every(r => r.st.wait === null));
+    // st.go is the step's own: the next step starts it over.
+    assert.equal(at(rows, 24).st.go, null);
 });
 
 test('real hill: today\'s rule', () => {
@@ -1892,7 +1897,7 @@ test('tableStarted: the owner, or the road in pieces mid-ride; never standing st
 
 test('turnDet: the change only in its step; disp with its trigger; hanging and out', () => {
     const rows = ride(line([[0, 0], [1, 40]]), {dur: 50});
-    assert.deepEqual(T.turnDet(at(rows, 43).st).change, {kind: 'next', from: ID.Ann, to: ID.Ben});
+    assert.deepEqual(T.turnDet(at(rows, 43).st).change, {kind: 'next', via: 'rule', from: ID.Ann, to: ID.Ben});
     assert.equal(T.turnDet(at(rows, 44).st).change, null);
     assert.equal(T.turnDet(at(rows, 3).st).change.kind, 'first');
     assert.deepEqual(T.turnDet(at(rows, 3).st).change, {kind: 'first', from: null, to: ID.Ann});
@@ -2884,7 +2889,7 @@ test('front group keeps its rotation while I am outside: the plan\'s next owns a
     const r = at(rows, 63);
     assert.equal(r.owner, 'Ben');
     assert.equal(r.since, 60);
-    assert.deepEqual(r.st.change, {kind: 'next', from: ID.Ann, to: ID.Ben});
+    assert.deepEqual(r.st.change, {kind: 'next', from: ID.Ann, to: ID.Ben, via: 'rule'});
     assert.equal(r.reason, 'outside');
     // My own pull never starts out here: I am not the owner nor pending.
     assert.ok(rows.every(x => x.st.front.puller !== '107' && !x.st.front.pending), 'no pull of mine');

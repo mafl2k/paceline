@@ -1,8 +1,16 @@
 // The signals page (/e/signals): the change signals the turn clocks wait on before a new front rider becomes the
 // puller (signals.mjs changeSignals, turns.mjs st.wait), beside who really led and who the engine shows. Lanes, top to
 // bottom:
+// - ladder (due)          who: the plan's ladder warped onto the real changes (ref.ladderDue, as on the ladder page)
 // - front (reference)     who: the reference's fused front rider (ref.front; -1 where the views disagree, drawn empty)
 // - puller (engine)       who: the puller the windows show (out.pul; 0 none)
+// - ladder stair          stair: the three lanes above as steps on one scale (lib/lanes.js stairLane): the ladder grey,
+//                         the reference front dashed, the engine's puller red
+// - change way (engine)  band: each owner change of the window (out['x.chg']) from its second to the next one: how it
+//                         was decided (turns.mjs st.go: signals agreed, the fallback, no data so today's rule, signals
+//                         off or a real hill so today's rule) or, for the other kinds (first owner, return, my own
+//                         start, the climb display), the kind; labelled `#from→#to way` (user, 2 Dec 2026: "puller
+//                         detection is important"). Missing when the run did not store x.chg.
 // - change waits (engine) flag: a change waits for its signals (out['x.sig'][s] is {p, on}, not null). Its own lane,
 //                         because the waiting rider can be outside the plan (p 0), whose who lane is then empty.
 // - new front (waiting)   who: the front rider the change waits on (x.sig.p, his plan position; 0 not in the plan)
@@ -16,15 +24,43 @@
 // x.sig is null in every second where nothing waits: a window of nulls is all off, not missing; only x.sig null as a
 // whole (a run that did not store it) gives missing lanes. The reference is the same on both sides; ref.turns is sent
 // but not drawn (the front lane shows the turns).
-import {field, flagLane, whoLane} from '../lib/lanes.js';
+import {field, flagLane, missing, stairLane, whoLane} from '../lib/lanes.js';
 
 const SIGNALS = ['s1 new front in wind', 's2 old was in wind', 's3 old now in draft', 's4 new ahead of old'];
 
+// The way names of turns.mjs st.go as the band shows them, and the band kinds (style.css .band.k-chg-*).
+const WAYS = {signals: 'signals', fallback: 'fallback', nodata: 'no data', rule: 'rule'};
+
+// The owner changes of the window as band sections (race seconds, toS exclusive): each from its second to the next
+// change or the window's end; kind chg-<way> for a decided way, chg-other for the other kinds. null: not stored.
+export function changeSections(data, side) {
+    const chg = field(data, side, 'x.chg');
+    if (!chg) {
+        return null;
+    }
+    const at = [];
+    chg.forEach((c, i) => {
+        if (c && typeof c === 'object') {
+            at.push({s: data.fromS + i, c});
+        }
+    });
+    return at.map(({s, c}, j) => {
+        const way = Object.hasOwn(WAYS, c.v) ? c.v : null;
+        const who = `#${c.f || '?'}→#${c.t || '?'}`;
+        return {kind: way ? `chg-${way}` : 'chg-other', fromS: s, toS: at[j + 1]?.s ?? data.toS + 1,
+                label: `${who} ${way ? WAYS[way] : c.k}`};
+    });
+}
+
 export function lanes(data, side) {
     const sig = field(data, side, 'x.sig');
+    const ways = changeSections(data, side);
     return [
+        whoLane('ladder (due)', data.ref?.ladderDue ?? null),
         whoLane('front (reference)', data.ref?.front ?? null),
         whoLane('puller (engine)', field(data, side, 'pul')),
+        stairLane(data, side),
+        ways ? {kind: 'band', label: 'change way (engine)', sections: ways} : missing('change way (engine)'),
         flagLane('change waits (engine)', sig, w => w !== null && typeof w === 'object'),
         whoLane('new front (waiting)', sig, w => w?.p ?? 0),
         ...SIGNALS.map((label, i) => flagLane(label, sig, w => Array.isArray(w?.on) && w.on[i] === true)),

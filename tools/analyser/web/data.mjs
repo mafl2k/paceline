@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
+import {alignLadder} from '../../race-ref/ladder.mjs';
 import {effectiveSections, readRaces} from '../flags.mjs';
 import {parseIdentity} from '../identity.mjs';
 import {POSITIONS_FILE, listViews, openInputs} from '../inputs.mjs';
@@ -19,11 +20,11 @@ import {figuresTable, isCounted, raceContext, resolveRun, stretchesOf, viewCheck
 // per-second rider columns of race-positions.sqlite (who: the view's own position or all positions; null: none).
 // rider draws the inputs only and asks for no run.
 export const PAGE_ELEMENTS = {
-    countdown: {out: ['pul', 'prov', 'mine', 'toMy', 'el', 'chaos'], ref: ['front', 'turns', 'myCountdown'], inputs: null},
+    countdown: {out: ['pul', 'prov', 'mine', 'toMy', 'el', 'chaos'], ref: ['ladderDue', 'front', 'turns', 'myCountdown'], inputs: null},
     line: {out: ['line', 'below', 'hang', 'x.cut'], ref: ['traffic'], inputs: {who: 'all', cols: ['gap_m']}},
     gap: {out: ['gap', 'gv', 'left', 'drops'], ref: ['drops'], inputs: {who: 'all', cols: ['gap_m', 'power', 'draft']}},
     groups: {out: ['grp', 'refN', 'timeP', 'outside', 'groups'], ref: [], inputs: {who: 'all', cols: ['gap_m']}},
-    signals: {out: ['pul', 'x.sig'], ref: ['front', 'turns'], inputs: null},
+    signals: {out: ['pul', 'x.sig', 'x.chg'], ref: ['ladderDue', 'front', 'turns'], inputs: null},
     terrain: {out: ['disp', 'x.terr'], ref: ['hills', 'ctx'], inputs: {who: 'self', cols: ['grade', 'altitude']}},
     finish: {out: ['fin', 'x.fin', 'left'], ref: ['raceS'], inputs: {who: 'self', cols: ['event_m']}},
     rider: {out: [], ref: [], inputs: {who: 'all', cols: ['power', 'draft', 'speed', 'gap_m', 'event_m', 'grade']}},
@@ -41,6 +42,10 @@ const LISTS = new Set(['drops', 'turns', 'hills']);
 // of the rider the view is seen from), null for a view gone from the input store. Only that row is sent, never another
 // position's.
 const SELF_REF = {myCountdown: 'countdown'};
+// Reference keys computed from the reference: ladderDue is the plan's ladder warped onto the real changes (race-ref
+// ladder.mjs alignLadder `due`, the ladder page's 'ladder (due)'), one plan position per second, 0 before the first pull
+// (user, 3 Dec 2026: the ladder shows best whether a blip is wrong or right).
+const COMPUTED_REF = {ladderDue: ref => alignLadder(ref).due};
 
 // The rider columns as sent: power and draft whole, grade to 3 decimals (Sauce's fraction, 0.034 = 3.4 %: kept a
 // fraction, as recorded), the rest (distances, speed, altitude) to 1 decimal.
@@ -420,6 +425,7 @@ export function elementData({runs, inputs, pos, ctx},
         element, race: raceKey, view, self: known?.pos ?? null, N, fromS: win.fromS, toS: win.toS, km, A, B,
         ref: Object.fromEntries(spec.ref.map(k => [k, Object.hasOwn(SELF_REF, k)
             ? cutRef(k, known ? ref[SELF_REF[k]]?.[known.pos] ?? null : null)
+            : Object.hasOwn(COMPUTED_REF, k) ? cutRef(k, COMPUTED_REF[k](ref))
             : cutRef(k, ref[k] ?? null)])),
         inputs: inputsOut,
         terrain: terrainOf({inputs, pos}, {race: raceKey, known, ref, fromS: win.fromS, toS: win.toS}),

@@ -105,12 +105,22 @@ svg text.poslab.on-p4 { fill: var(--on-p4); }
 svg .flag { fill: var(--silent); }
 svg .line { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
 svg .level { stroke: var(--ink2); stroke-width: 1; stroke-dasharray: 4 3; }
+svg .stairgrid { stroke: var(--grid); stroke-width: 1; }
+svg .stair { fill: none; stroke-linejoin: round; }
+svg .stair.s-ladder { stroke: var(--axis); stroke-width: 7; stroke-opacity: 0.9; }
+svg .stair.s-ref { stroke: var(--ink2); stroke-width: 1.5; stroke-dasharray: 3 2; }
+svg .stair.s-engine { stroke: var(--crit); stroke-width: 2; }
 svg .missing { fill: var(--nj); fill-opacity: 0.5; stroke: var(--grid); stroke-dasharray: 3 3; }
 svg .band { fill: var(--muted); fill-opacity: 0.35; }
 svg .band.k-chaos { fill: var(--crit); }
 svg .band.k-hill { fill: var(--p4); }
 svg .band.k-downhill { fill: var(--p3); }
 svg .band.k-wrongPuller { fill: var(--p7); }
+svg .band.k-chg-signals { fill: var(--p3); fill-opacity: 0.35; }
+svg .band.k-chg-fallback { fill: var(--serious); fill-opacity: 0.55; }
+svg .band.k-chg-nodata { fill: var(--wash); fill-opacity: 0.35; }
+svg .band.k-chg-rule { fill: var(--p1); fill-opacity: 0.3; }
+svg .band.k-chg-other { fill: var(--p7); fill-opacity: 0.3; }
 svg .band.k-unjudged { fill: var(--wash); }
 svg .band.muted { fill: var(--muted); fill-opacity: 0.18; stroke: var(--muted); stroke-opacity: 0.5; stroke-dasharray: 2 2; }
 svg text.bandlab { font-size: 10px; font-weight: 600; fill: var(--ink); pointer-events: none; }

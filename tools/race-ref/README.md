@@ -265,6 +265,16 @@ And three for the finish (null for the old adapter):
   which the windows showed a gap warning (early or full, as `gapView` gives it), critical or with
   riders to spare.
 
+One for the owner changes (2 Dec 2026, "puller detection is important"; null without the analyser's extras,
+`out.x.chg`):
+
+- `changes`: `{n, wrong, unjudged, ways}`, the engine's owner changes; `ways` = `{signals, fallback, nodata, rule,
+  other: {n, wrong}}` by how each was decided (turns.mjs `st.go`; other: first owner, start, return, my own start,
+  the climb display), null for an engine from before 2 Dec 2026 that does not say. A change is wrong when the
+  reference turn holding its second + 5 s (else + 10 s) has another rider; on reference climbs and where no turn
+  holds those seconds it is unjudged, and so is the race start (`start`, plan #1 at the roll-off: a fixed rule,
+  right at the first real change).
+
 And two for the gap warnings over the whole race (null for the old adapter and for a checkout without `gapView`):
 
 - `gapAll`: `{early, full, crit}`, the seconds in which the windows showed a warning, by level (early or

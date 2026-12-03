@@ -105,7 +105,10 @@ test('every page: A and B give the same lanes (kinds and labels) in the same ord
             assert.deepEqual(shape(a), shape(b), name);
             const len = d.toS - d.fromS + 1;
             for (const l of [...a, ...b]) {
-                assert.ok(['who', 'value', 'flag', 'band', 'missing'].includes(l.kind), `${name} ${l.label}`);
+                assert.ok(['who', 'value', 'flag', 'band', 'stair', 'missing'].includes(l.kind), `${name} ${l.label}`);
+                if (l.kind === 'stair') {
+                    assert.ok(l.series.every(x => x.values.length === len), `${name} ${l.label}: one per second`);
+                }
                 assert.ok(typeof l.label === 'string' && l.label.length > 0 && l.label.length <= 22,
                           `${name}: label ${JSON.stringify(l.label)} fits the gutter`);
                 if (['who', 'value', 'flag'].includes(l.kind)) {
@@ -150,7 +153,10 @@ test('every page: a field a run did not store gives a missing lane in its place,
             assert.ok(b.every(l => l.kind !== 'missing'), `${name}: B still has ${f}`);
             // Only that field's lanes changed.
             a.forEach((l, i) => {
-                if (l.kind !== 'missing') {
+                // The stair draws the puller too: without pul it loses that line (and only that line).
+                if (l.kind === 'stair' && f === 'pul') {
+                    assert.deepEqual(l.series.map(x => x.name), ['ladder', 'front'], `${name}: the stair without the puller`);
+                } else if (l.kind !== 'missing') {
                     assert.deepEqual(l, full[i], `${name} ${f}: ${l.label}`);
                 }
             });
@@ -162,7 +168,7 @@ test('every page: a field a run did not store gives a missing lane in its place,
 test('countdown: the reference front, the engine puller, provisional, countdown, my pull, its elapsed time and chaos', () => {
     const d = WHOLE.countdown;
     const a = countdown.lanes(d, 'A');
-    assert.deepEqual(shape(a), [['who', 'front (reference)'], ['who', 'puller (engine)'], ['flag', 'provisional (engine)'],
+    assert.deepEqual(shape(a), [['who', 'ladder (due)'], ['who', 'front (reference)'], ['who', 'puller (engine)'], ['stair', 'ladder stair'], ['flag', 'provisional (engine)'],
                                 ['value', 'countdown s'], ['value', 'countdown (ref) s'], ['value', 'countdown error s'],
                                 ['flag', 'my pull (engine)'], ['value', 'my pull elapsed s'], ['flag', 'chaos (engine)']]);
     // The reference countdown is the same on both sides; the error is the side's countdown minus it, only where both
@@ -212,8 +218,14 @@ test('countdown: the reference front, the engine puller, provisional, countdown,
     // Without the reference front (null): a missing lane in its place on both sides.
     const n = copy(d);
     n.ref.front = null;
-    assert.equal(countdown.lanes(n, 'A')[0].kind, 'missing');
-    assert.equal(countdown.lanes(n, 'B')[0].kind, 'missing');
+    assert.equal(byLabel(countdown.lanes(n, 'A'), 'front (reference)').kind, 'missing');
+    assert.equal(byLabel(countdown.lanes(n, 'B'), 'front (reference)').kind, 'missing');
+    // The plan ladder on top, the same on both sides; without it (null) a missing lane in its place.
+    assert.deepEqual(countdown.lanes(d, 'A')[0], {kind: 'who', label: 'ladder (due)', values: d.ref.ladderDue});
+    assert.deepEqual(countdown.lanes(d, 'B')[0], countdown.lanes(d, 'A')[0]);
+    const nl = copy(d);
+    nl.ref.ladderDue = null;
+    assert.equal(countdown.lanes(nl, 'A')[0].kind, 'missing');
 });
 
 
@@ -490,7 +502,9 @@ const nulls = n => new Array(n).fill(null);
 test('signals: the reference front, the engine puller, the change waiting, the rider it waits on and s1 to s4', () => {
     const d = WHOLE.signals;
     const a = signals.lanes(d, 'A');
-    assert.deepEqual(shape(a), [['who', 'front (reference)'], ['who', 'puller (engine)'], ['flag', 'change waits (engine)'],
+    assert.deepEqual(shape(a), [['who', 'ladder (due)'], ['who', 'front (reference)'], ['who', 'puller (engine)'], ['stair', 'ladder stair'],
+                                ['band', 'change way (engine)'],
+                                ['flag', 'change waits (engine)'],
                                 ['who', 'new front (waiting)'], ['flag', 's1 new front in wind'], ['flag', 's2 old was in wind'],
                                 ['flag', 's3 old now in draft'], ['flag', 's4 new ahead of old']]);
     assert.deepEqual(byLabel(a, 'front (reference)').values, d.ref.front);
@@ -519,12 +533,41 @@ test('signals: the reference front, the engine puller, the change waiting, the r
     const hb = signals.lanes(h, 'B');
     assert.equal(byLabel(hb, 'new front (waiting)').values[10], 0);
     assert.deepEqual(byLabel(hb, 'front (reference)'), byLabel(ha, 'front (reference)'));
-    // x.sig not stored at all (null as a whole): its six lanes are missing, in their places.
+    // x.sig not stored at all (null as a whole): its six lanes are missing, in their places; x.chg likewise its band.
     const n = copy(d);
     n.A.out['x.sig'] = null;
+    n.A.out['x.chg'] = null;
     const na = signals.lanes(n, 'A');
     assert.deepEqual(na.map(l => l.label), a.map(l => l.label));
-    assert.deepEqual(na.map(l => l.kind), ['who', 'who', 'missing', 'missing', 'missing', 'missing', 'missing', 'missing']);
+    assert.deepEqual(na.map(l => l.kind), ['who', 'who', 'who', 'stair', 'missing', 'missing', 'missing', 'missing', 'missing', 'missing', 'missing']);
+});
+
+
+test('signals: the change way band: each change from its second to the next, by how it was decided', () => {
+    const d = copy(WHOLE.signals);
+    // The fixture's engine stores x.chg: an array of the race's seconds, null where nothing changed.
+    assert.ok(Array.isArray(d.A.out['x.chg']) && d.A.out['x.chg'].length === d.N);
+    const c = d.A.out['x.chg'].fill(null);
+    c[10] = {k: 'first', v: null, f: 0, t: 2};
+    c[40] = {k: 'next', v: 'signals', f: 2, t: 3};
+    c[70] = {k: 'next', v: 'fallback', f: 3, t: 4};
+    c[90] = {k: 'skip', v: 'nodata', f: 4, t: 1};
+    c[95] = {k: 'next', v: 'rule', f: 1, t: 2};
+    const band = byLabel(signals.lanes(d, 'A'), 'change way (engine)');
+    assert.equal(band.kind, 'band');
+    assert.deepEqual(band.sections, [
+        {kind: 'chg-other', fromS: 10, toS: 40, label: '#?→#2 first'},
+        {kind: 'chg-signals', fromS: 40, toS: 70, label: '#2→#3 signals'},
+        {kind: 'chg-fallback', fromS: 70, toS: 90, label: '#3→#4 fallback'},
+        {kind: 'chg-nodata', fromS: 90, toS: 95, label: '#4→#1 no data'},
+        {kind: 'chg-rule', fromS: 95, toS: d.N, label: '#1→#2 rule'}]);
+    // A window: race seconds, the last change runs to the window's end.
+    const w = {...d, fromS: 30, toS: 79, A: {...d.A, out: {...d.A.out, 'x.chg': c.slice(30, 80)}}};
+    assert.deepEqual(signals.changeSections(w, 'A').map(s => [s.fromS, s.toS]), [[40, 70], [70, 80]]);
+    // An engine from before the change path (v null): the kind is the label, the band kind chg-other.
+    c.fill(null);
+    c[40] = {k: 'skip', v: null, f: 2, t: 4};
+    assert.deepEqual(signals.changeSections(d, 'A'), [{kind: 'chg-other', fromS: 40, toS: d.N, label: '#2→#4 skip'}]);
 });
 
 
@@ -962,14 +1005,18 @@ test('pulls windowLanes: the pull, the reference front, the engine\'s puller and
     const ks = [2, 3, 4, 1];
     assert.deepEqual(shape(A), [
         ['band', 'sections'], ['band', 'hills (reference)'], ['value', 'altitude m'],
-        ['band', 'pull (reference)'], ['who', 'front (reference)'], ['who', 'puller (engine)'], ['flag', 'change waits (engine)'],
+        ['band', 'pull (reference)'], ['who', 'ladder (due)'], ['who', 'front (reference)'], ['who', 'puller (engine)'], ['stair', 'ladder stair'],
+        ['band', 'change way (engine)'],
+        ['flag', 'change waits (engine)'],
         ['who', 'new front (waiting)'], ['flag', 's1 new front in wind'], ['flag', 's2 old was in wind'],
         ['flag', 's3 old now in draft'], ['flag', 's4 new ahead of old'],
         ...ks.map(k => ['value', `#${k} power W`]), ...ks.map(k => ['value', `#${k} draft W`]),
         ...ks.map(k => ['value', `#${k} gap m`]), ...ks.map(k => ['value', `#${k} to wheel m`])]);
     for (const l of A) {
         assert.ok(l.label.length <= 22, l.label);
-        if (l.kind !== 'band') {
+        if (l.kind === 'stair') {
+            assert.deepEqual(l.series.map(x => [x.name, x.values.length]), [['ladder', len], ['front', len], ['puller', len]]);
+        } else if (l.kind !== 'band') {
             assert.equal(l.values.length, len, l.label);
         }
     }
@@ -1047,7 +1094,9 @@ test('pulls windowLanes: a side that cannot be had draws no engine lanes and say
     const A = pulls.windowLanes(w, 'A');
     const B = pulls.windowLanes(w, 'B');
     assert.ok(!B.some(l => /engine|waiting|^s\d/.test(l.label)), shape(B).join(' '));
-    assert.deepEqual(B, A.filter(l => !/engine|waiting|^s\d/.test(l.label)), 'the reference and the riders as on A');
+    // The stair keeps the ladder and the front; only A's has the puller line.
+    const noPuller = l => (l.kind === 'stair' ? {...l, series: l.series.filter(x => x.name !== 'puller')} : l);
+    assert.deepEqual(B, A.filter(l => !/engine|waiting|^s\d/.test(l.label)).map(noPuller), 'the reference and the riders as on A');
     // A run that did not store x.sig: its signal lanes are missing, with their labels in place.
     const old = structuredClone(PL.win1);
     old.lanes.sigB = null;

@@ -18,14 +18,15 @@ import {RUNS_FILE, figureState, readOutput, runnerHash} from './runs.mjs';
 
 // The output fields of each element (runEngine's out, x's keys as x.km, ...).
 export const ELEMENTS = {countdown: ['toMy', 'mine', 'el'], puller: ['pul'], line: ['line'], gap: ['gap', 'gv'],
-                         groups: ['grp', 'refN', 'timeP', 'outside'], signals: ['x.sig'], terrain: ['disp', 'x.terr'],
+                         groups: ['grp', 'refN', 'timeP', 'outside'], signals: ['x.sig', 'x.chg'], terrain: ['disp', 'x.terr'],
                          finish: ['fin', 'x.fin']};
 // The figures of score() shown per view, a dot for a nested one.
-export const FIGURES = ['pullerFlat', 'pullerRest', 'stalls', 'lostS', 'cdJumps', 'cdVsRef', 'dispHill', 'finishStartS',
+export const FIGURES = ['pullerFlat', 'pullerRest', 'stalls', 'changes.wrong', 'changes.ways.fallback.wrong', 'lostS', 'cdJumps',
+                        'cdVsRef', 'dispHill', 'finishStartS',
                         'gapAll.full', 'dropLag.med'];
 // Those of them that are counts, summed in the totals; pullerFlat and pullerRest are pooled from sections.all; the
 // others (a median, a second) have no total.
-const COUNTS = ['stalls', 'lostS', 'cdJumps', 'dispHill', 'gapAll.full'];
+const COUNTS = ['stalls', 'changes.wrong', 'changes.ways.fallback.wrong', 'lostS', 'cdJumps', 'dispHill', 'gapAll.full'];
 // This checkout: today's runner hash is that of the code that runs.
 const ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 export const WINDOW_MAX_S = 300;
