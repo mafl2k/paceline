@@ -35,6 +35,11 @@ export function renderMarkdown(ref, figures, {names = null} = {}) {
     parts.push('# Rennreferenz', '',
                `${ref.selfPos.length} Aufzeichnung(en), ${ref.n} Fahrer im Plan, Rennen ${dur(ref.raceS)} · Zeiten: Rennzeit ab dem frühesten Rollout (+mm:ss) · ` +
                'Fahrer als Planposition #k (Reihenfolge des zuletzt bekannten Plans)', '');
+    // Live plans (race-ref --live-plans): which plan ran from when, its riders in ladder order.
+    if (Array.isArray(ref.plans) && ref.plans.length) {
+        parts.push('Live-Pläne (Reihenfolge; Fahrer, die nur in einem anderen Plan fahren, hinter denen des Plans der Positionen): ' +
+                   ref.plans.map(p => `ab +${dur(p.fromS)} ${p.sig ?? '–'} (${p.order.map(k => `#${k}`).join(' ')})`).join(' · '), '');
+    }
 
     // 1. Überblick
     const known = count(ref.front, x => x > 0);

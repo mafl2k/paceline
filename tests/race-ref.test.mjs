@@ -1258,7 +1258,7 @@ function raceFolder(fn = () => {}, {text = M.makeRecording()} = {}) {
 const quiet = () => {};
 
 
-test('race-ref parseArgs: folder, files, --plan, --out, --names', () => {
+test('race-ref parseArgs: folder, files, --plan, --out, --names, --live-plans', () => {
     const a = parseArgs(['race', '--plan', 'p2test=plan.json', '--out', 'x', '--names']);
     assert.deepEqual(a.inputs, ['race']);
     assert.deepEqual(a.plans, [{sig: 'P2TEST', path: 'plan.json'}]);
@@ -1270,7 +1270,8 @@ test('race-ref parseArgs: folder, files, --plan, --out, --names', () => {
     assert.equal(b.outDir, 'y');
     assert.equal(b.names, false);
     assert.equal(parseArgs(['-h']).help, true);
-    assert.deepEqual(parseArgs([]), {inputs: [], plans: [], outDir: null, names: false, help: false});
+    assert.deepEqual(parseArgs([]), {inputs: [], plans: [], outDir: null, names: false, livePlans: false, help: false});
+    assert.equal(parseArgs(['race', '--live-plans']).livePlans, true);
     assert.throws(() => parseArgs(['--plan']), /--plan needs/);
     assert.throws(() => parseArgs(['--out']), /--out needs/);
     assert.throws(() => parseArgs(['--nope']), /unknown option/);

@@ -21,6 +21,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {analyse} from '../ride-report/analyse.mjs';
 import {runEngine} from '../race-ref/engines.mjs';
 import {score, sectionFigures} from '../race-ref/score.mjs';
+import {racePositions} from '../race-ref/reference.mjs';
 import {SECTION_KINDS, countsIn, effectiveSections} from './flags.mjs';
 import {canonicalIdentity, isEngineName, parseIdentity, modesToOpts} from './identity.mjs';
 import {openInputs, listViews, loadView, inputsVersion} from './inputs.mjs';
@@ -272,7 +273,8 @@ function engineOf(engine, {dataDir, repo, engineDirOf}) {
 
 
 // One view replayed as score.mjs run does it: the plan the reference was built on, positions by its riders' order,
-// the reference's grid. Returns {race, out, figures, sections}.
+// the reference's grid; a reference on live plans (ref.plans) replays the plan each tick ran, on the race positions
+// (racePositions). Returns {race, out, figures, sections}.
 async function replayView(inputs, viewId, {dir, params, modes, log}) {
     const v = loadView(inputs, viewId);
     const ref = v.ref;
@@ -280,15 +282,18 @@ async function replayView(inputs, viewId, {dir, params, modes, log}) {
     if (!ride) {
         throw new Error(`view ${viewId}: no ticks in the recording`);
     }
-    const plan = ride.plans.get(ref.planSig);
-    if (!plan) {
-        throw new Error(`view ${viewId}: the reference was built on plan ${ref.planSig}, which the recording does not hold`);
+    let placed;
+    try {
+        placed = racePositions(ref, sig => ride.plans.get(sig));
+    } catch (e) {
+        throw new Error(`view ${viewId}: ${e.message}`);
     }
-    const pos = Object.fromEntries(plan.riders.map((r, i) => [String(r.id), i + 1]));
+    const {pos, plan, follow} = placed;
     const t0 = ref.t0 ?? result.overview.rollOff.at;
     const me = pos[String(ride.selfId)] ?? 0;
-    const out = await runEngine(dir, ride, {N: ref.N, t0, pos, plan, route: v.route, params, ...modesToOpts(modes),
-                                            extras: true, warn: log});
+    // follow only when true: the call of a single-plan race stays as it was.
+    const out = await runEngine(dir, ride, {N: ref.N, t0, pos, plan, ...(follow ? {follow} : {}), route: v.route, params,
+                                            ...modesToOpts(modes), extras: true, warn: log});
     return {
         race: v.race.key,
         out,

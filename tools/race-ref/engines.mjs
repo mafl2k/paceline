@@ -34,6 +34,28 @@ function planOf(ride, given) {
 }
 
 
+// The plan per tick: feed(i) -> {plan, swap}. follow false: the one plan of planOf throughout, never a swap. follow true
+// (a race judged on its live plans): each tick's own plan (ride.planAt, the recording's plan code), a tick without one
+// keeping the plan before it, the ticks before the first one the given plan (else planOf's); swap: the plan's code
+// differs from the tick before's, where the mod's loadPlan hands the new plan to the engine (carryRotation, carryTurns,
+// pipelinePlan: whichever the checkout has).
+function planFeed(ride, given, follow) {
+    const fixed = planOf(ride, given);
+    if (!follow) {
+        const same = {plan: fixed, swap: false};
+        return () => same;
+    }
+    let cur = null;
+    return i => {
+        const p = ride.planAt(i);
+        const plan = p && Array.isArray(p.riders) ? p : cur ?? fixed;
+        const swap = cur !== null && plan !== cur && (plan.sig ?? null) !== (cur.sig ?? null);
+        cur = plan;
+        return {plan, swap};
+    };
+}
+
+
 // Sauce-like nearby entries from a tick's rows. My entry carries `remaining` for the finish: the
 // old adapter takes what Sauce said live (det.finish) first, then the distance to the event's end;
 // the new one the distance first (so the end phase has a number to work with), then det.finish.
@@ -151,10 +173,12 @@ const quiet = N => ({pul: new Array(N).fill(0), toMy: new Array(N).fill(null), m
 
 
 // Steps the engine at `dir` (a checkout holding pages/src/engine/) tick by tick over the ride
-// (analyse()'s ride) with one plan throughout (the live mod was fed each tick's own plan; the
-// adapter does not follow a plan switch). {N, t0, pos, plan}: the grid, second = round((tick time -
-// t0) / 1000) for 0..N-1; pos maps a rider's id (string) to his plan position; plan the plan to feed
-// (the one `pos` numbers; default the plan of the recording's last tick that has one).
+// (analyse()'s ride) with one plan throughout, or with follow the plan each tick ran live (planFeed: the recording's
+// plan code per tick, and on a change the checkout's own plan swap, as the mod's loadPlan: carryRotation for the old
+// adapter, pipelinePlan for a pipeline checkout, else carryTurns). {N, t0, pos, plan}: the grid, second = round((tick
+// time - t0) / 1000) for 0..N-1; pos maps a rider's id (string) to his plan position (with follow: his race position,
+// over every plan the ride runs); plan the plan to feed (the one `pos` numbers; default the plan of the recording's
+// last tick that has one; with follow the plan before the first tick that has one).
 // core: which engine adapter. 'auto' (default) takes the new one (turns.mjs, the turn clocks) when
 // the checkout has pages/src/engine/turns.mjs, else today's (rotation.mjs); 'rotation' forces
 // today's, which scores the shadow rotation.mjs of a new checkout; 'turns' the new one. Only the
@@ -221,7 +245,7 @@ const quiet = N => ({pul: new Array(N).fill(0), toMy: new Array(N).fill(null), m
 // present list, take the last tick's value; mine, toMy and el take the last tick that has a view (a
 // tick without one leaves them); disp, chaos and fin are on when any tick turned them on, gap takes the
 // highest, left the last tick's.
-export async function runEngine(dir, ride, {N, t0, pos, plan: given = null, core = 'auto', filter = false,
+export async function runEngine(dir, ride, {N, t0, pos, plan: given = null, follow = false, core = 'auto', filter = false,
                                              route = null, segments = null, provisional = undefined,
                                              signals = undefined, terrainMode = undefined, hillEnd = undefined,
                                              finishRule = undefined, finishOpts = undefined, hand = false,
@@ -236,10 +260,10 @@ export async function runEngine(dir, ride, {N, t0, pos, plan: given = null, core
         if (withOpts) {
             warn('race ref score: --finish-opts not used: the old adapter (rotation.mjs) has no finish score');
         }
-        const old = await runRotation(dir, ride, {N, t0, pos, plan: given});
+        const old = await runRotation(dir, ride, {N, t0, pos, plan: given, follow});
         return extras ? {...old, x: null} : old;
     }
-    const {out, scored} = await runTurns(dir, ride, {N, t0, pos, plan: given, filter, route, segments, provisional, signals,
+    const {out, scored} = await runTurns(dir, ride, {N, t0, pos, plan: given, follow, filter, route, segments, provisional, signals,
                                                      terrainMode, hillEnd, finishRule, finishOpts, hand, settings, extras});
     // The finish score ran when the turn state carried it (turns.mjs st.fin, an object under finishRule 'score').
     if (withOpts && !scored) {
@@ -306,12 +330,13 @@ async function settingsOf(dir, params, {turns, hand, signals, finishRule, terrai
 
 
 // Today's adapter (rotation.mjs, up to 0.3.4): unchanged, so the old versions score as they did.
-async function runRotation(dir, ride, {N, t0, pos, plan: given}) {
+async function runRotation(dir, ride, {N, t0, pos, plan: given, follow = false}) {
     const R = await import(pathToFileURL(`${dir}/pages/src/engine/rotation.mjs`).href);
-    const plan = planOf(ride, given);
+    const feed = planFeed(ride, given, follow);
+    let plan = null;
+    let planIds = null;
+    let riderIds = null;
     const selfId = String(ride.selfId);
-    const planIds = plan.riders.map(r => String(r.id));
-    const riderIds = new Set(planIds);
     const endM = ride.finish.endM;
     // The recorded route hill, as the live mod got it (undefined: the engine uses the live grade).
     const terrainOf = det => {
@@ -327,8 +352,17 @@ async function runRotation(dir, ride, {N, t0, pos, plan: given}) {
     const out = quiet(N);
     let rot = R.initialRotation();
     const power = powerFeed(R);
-    for (const tick of ride.ticks) {
+    for (const [i, tick] of ride.ticks.entries()) {
         const now = tick.ts;
+        const fed = feed(i);
+        if (fed.plan !== plan) {
+            plan = fed.plan;
+            planIds = plan.riders.map(r => String(r.id));
+            riderIds = new Set(planIds);
+        }
+        if (fed.swap && typeof R.carryRotation === 'function') {
+            rot = R.carryRotation(rot, plan);
+        }
         const nearby = nearbyOf(tick, endM);
         const self = nearby.find(e => e.self);
         const sampleT = power.feed(self, now);
@@ -378,15 +412,16 @@ async function runRotation(dir, ride, {N, t0, pos, plan: given}) {
 // from `route`, else the live grade (undefined). `segments` is passed through to buildClimbIndex unused (the index
 // reads route.segments; the --segments flag still works).
 // Returns {out, scored}: runEngine's output and whether any step's state carried the finish score.
-async function runTurns(dir, ride, {N, t0, pos, plan: given, filter, route, segments, provisional, signals, terrainMode, hillEnd,
+async function runTurns(dir, ride, {N, t0, pos, plan: given, follow = false, filter, route, segments, provisional, signals, terrainMode, hillEnd,
                                      finishRule, finishOpts, hand = false, settings = null, extras = false}) {
     const url = f => pathToFileURL(`${dir}/pages/src/engine/${f}.mjs`).href;
     const [R, T, G, Terr] = await Promise.all([import(url('rotation')), import(url('turns')), import(url('gaps')),
                                                import(url('terrain'))]);
-    const plan = planOf(ride, given);
+    const feed = planFeed(ride, given, follow);
+    let plan = null;
+    let planIds = null;
+    let riderIds = null;
     const selfId = String(ride.selfId);
-    const planIds = plan.riders.map(r => String(r.id));
-    const riderIds = new Set(planIds);
     const endM = ride.finish.endM;
     const built = route ? Terr.buildClimbIndex(route, segments ?? [], {laps: ride.event?.laps, endM: ride.event?.endDistance})?.items ?? null : null;
     let items = built;
@@ -398,7 +433,7 @@ async function runTurns(dir, ride, {N, t0, pos, plan: given, filter, route, segm
                       ...(typeof hillEnd === 'boolean' ? {hillEnd} : {}),
                       ...(finishRule === 'score' || finishRule === 'fixed' ? {finishRule} : {}),
                       ...(finishOpts && typeof finishOpts === 'object' ? {finishOpts} : {})};
-    const ctx = {R, T, G, plan, selfId, rideSelfId: ride.selfId, riderIds, turnOpts, params: settings?.tree ?? null};
+    const ctx = {R, T, G, selfId, rideSelfId: ride.selfId, turnOpts, params: settings?.tree ?? null};
     const step = stepperOf(dir, {hand}) === 'pipeline' ?
         pipelineStepper(await import(url('pipeline')), ctx) :
         handStepper(fs.existsSync(`${dir}/pages/src/engine/sensors.mjs`) ? await import(url('sensors')) : null, ctx);
@@ -424,6 +459,15 @@ async function runTurns(dir, ride, {N, t0, pos, plan: given, filter, route, segm
     let scored = false;             // a step's state carried the finish score (st.fin): runEngine's finishOpts note
     for (const [i, tick] of ride.ticks.entries()) {
         const now = tick.ts;
+        const fed = feed(i);
+        if (fed.plan !== plan) {
+            plan = fed.plan;
+            planIds = plan.riders.map(r => String(r.id));
+            riderIds = new Set(planIds);
+        }
+        if (fed.swap) {
+            step.swap(plan);
+        }
         if (Array.isArray(tick.climbs?.items)) {
             items = tick.climbs.items;
         }
@@ -438,7 +482,7 @@ async function runTurns(dir, ride, {N, t0, pos, plan: given, filter, route, segm
         const live = R.selfLive(nearby, ride.selfId);
         const rows = Object.fromEntries(tick.riders.filter(x => x.self === true || riderIds.has(String(x.id)))
             .map(x => [String(x.id), {speed: x.speed, power: x.power, age: x.age ?? 0, draft: x.draft}]));
-        const {st, gaps} = step({now, nearby, self, positions, grade, terrain, live, rows});
+        const {st, gaps} = step({now, plan, riderIds, nearby, self, positions, grade, terrain, live, rows});
         scored ||= !!st.fin && typeof st.fin === 'object';
         // The key only when the caller forces it: else the checkout's own default (an old one has no such option).
         const view = T.turnsStatus(st, {now, plan, selfId: ride.selfId, live,
@@ -555,10 +599,11 @@ export function stepperOf(dir, {hand = false} = {}) {
 // checkout runs as it always did). The adapter has a plan and is never muted; my own power is fed inside the step
 // with KEEP_MS (as the hand stepper's split path); no shadow, no wheel cue (the runner has no windows). A gap warning
 // that threw (the step's sideError; the mod keeps the last one and goes on) is thrown here, so a replay never scores
-// a warning frozen by an error.
-function pipelineStepper(Pl, {plan, selfId, riderIds, turnOpts, params}) {
+// a warning frozen by an error. The plan and its rider ids come with each tick; swap(plan) is the mod's plan swap
+// (pipelinePlan; nothing for a checkout without it).
+function pipelineStepper(Pl, {selfId, turnOpts, params}) {
     let p = Pl.initialPipeline();
-    return ({now, nearby, grade, terrain}) => {
+    const step = ({now, plan, riderIds, nearby, grade, terrain}) => {
         p = Pl.pipelineStep(p, {now, plan, riderIds, selfId, nearby, grade, terrain, muted: false, turnOpts,
                                 ownKeepMs: KEEP_MS, shadowStep: null, withCue: false, ...(params ? {params} : {})});
         if (p.sideError) {
@@ -566,6 +611,12 @@ function pipelineStepper(Pl, {plan, selfId, riderIds, turnOpts, params}) {
         }
         return {st: p.rot, gaps: p.gaps};
     };
+    step.swap = plan => {
+        if (typeof Pl.pipelinePlan === 'function') {
+            p = Pl.pipelinePlan(p, plan);
+        }
+    };
+    return step;
 }
 
 
@@ -577,15 +628,16 @@ function pipelineStepper(Pl, {plan, selfId, riderIds, turnOpts, params}) {
 // sampleT passed), and the puller stamped after it, before gapStep. Without stampPull (the first sensors) after
 // turnsStep with its puller, turnsStep getting those of the tick before and my power from powerFeed, as a checkout
 // without the sensors. gapStep still gets `riders` and `puller`: a checkout that reads the sensors ignores them, an
-// older one reads them as before.
-function handStepper(Sn, {R, T, G, plan, selfId, rideSelfId, riderIds, turnOpts}) {
-    const needed = plan.minimumFinishers > 0 ? plan.minimumFinishers : G.GAP_FINISHERS;
+// older one reads them as before. The plan and its rider ids come with each tick; swap(plan) is the mod's plan swap of
+// that time (carryTurns; nothing for a checkout without it).
+function handStepper(Sn, {R, T, G, selfId, rideSelfId, turnOpts}) {
     let st = T.initialTurns();
     let gaps = G.initialGaps();
     let sensors = Sn ? Sn.initialSensors() : undefined;
     const split = typeof Sn?.stampPull === 'function';
     const power = split ? null : powerFeed(R);
-    return ({now, nearby, self, positions, grade, terrain, live, rows}) => {
+    const step = ({now, plan, riderIds, nearby, self, positions, grade, terrain, live, rows}) => {
+        const needed = plan.minimumFinishers > 0 ? plan.minimumFinishers : G.GAP_FINISHERS;
         // My own power once a tick with KEEP_MS, as powerFeed. Exact for finite world times only (powerFeed takes a null
         // after a null as the same sample, the sensors as a new one, as samplePower); the recording always has them.
         if (split) {
@@ -614,4 +666,10 @@ function handStepper(Sn, {R, T, G, plan, selfId, rideSelfId, riderIds, turnOpts}
                                 hill: st.hill?.mode === 'pause', needed, riders: rows, puller, sensors, ...flags});
         return {st, gaps};
     };
+    step.swap = plan => {
+        if (typeof T.carryTurns === 'function') {
+            st = T.carryTurns(st, plan);
+        }
+    };
+    return step;
 }

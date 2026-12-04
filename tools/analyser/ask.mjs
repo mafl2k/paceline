@@ -40,7 +40,7 @@ const USAGE = `usage: node tools/analyser/ask.mjs <command> [--data <dir>] [--li
   changes <run> [--races <key>,<key>...]
   wrong-changes <run> --out <file.html> [--races <key>,<key>...]
   sql "<SELECT or WITH query>"
-  add-race --key <K> --recordings <file> [<file> ...] --plans <SIG>=<file> [<SIG>=<file> ...] [--route <file>]
+  add-race --key <K> --recordings <file> [<file> ...] --plans <SIG>=<file> [<SIG>=<file> ...] [--route <file>] [--live-plans]
   refs [--dry]
   cleanup [--yes]
 A run <A>, <B>: #<id>, next, a name of races.json's references, or an identity (v0.3.7|gaps.GAP_ON_M=12).
@@ -63,17 +63,17 @@ const COMMANDS = {
     changes: {args: 1, opts: ['races']},
     'wrong-changes': {args: 1, opts: ['out', 'races'], need: ['out']},
     sql: {args: 1, opts: []},
-    'add-race': {args: 0, opts: ['key', 'recordings', 'plans', 'route'], need: ['key', 'recordings', 'plans']},
+    'add-race': {args: 0, opts: ['key', 'recordings', 'plans', 'route', 'live-plans'], need: ['key', 'recordings', 'plans']},
     refs: {args: 0, opts: ['dry']},
     cleanup: {args: 0, opts: ['yes']},
 };
 const COMMON = ['data', 'limit', 'json'];
-const FLAG_OPTS = ['json', 'kinds', 'dry', 'yes'];
+const FLAG_OPTS = ['json', 'kinds', 'dry', 'yes', 'live-plans'];
 const MULTI_OPTS = ['set', 'mode'];
 // Options that take every following word up to the next option (--recordings a b c), and may be given again.
 const LIST_OPTS = ['recordings', 'plans'];
 // An option is --name or --name=value; anything else is a positional argument (a query may start with "-- comment").
-const OPTION = /^--([a-z]+)(?:=(.*))?$/s;
+const OPTION = /^--([a-z]+(?:-[a-z]+)*)(?:=(.*))?$/s;
 
 
 function parseArgs(argv) {
@@ -513,7 +513,8 @@ function cmdAddRace(o, {dataDir}) {
         }
         return {sig: text.slice(0, eq), file: text.slice(eq + 1)};
     });
-    const race = addRace({dataDir, key: o.key, recordings: o.recordings, plans, route: o.route ?? null});
+    const race = addRace({dataDir, key: o.key, recordings: o.recordings, plans, route: o.route ?? null,
+                          livePlans: o['live-plans'] === true});
     // The import ran inside addRace; its counts are read from the input store.
     const imported = withDb(() => openInputs(dataDir), inputs => ({
         races: inputs.prepare('SELECT COUNT(*) AS n FROM races').get().n,

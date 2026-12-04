@@ -30,14 +30,15 @@ The rules in short (all of them, with the reasons, are in the design for the tur
   happened up to then, in the line of the riders in the group without those who sit out after a skip
   until they pull.
 
-Riders are plan positions `#k` (the order of the last known plan), never names or ids. `--names`
+Riders are plan positions `#k` (the order of the last known plan; with `--live-plans` the riders of the other plans
+after them, see below), never names or ids. `--names`
 adds the plan's names to `reference.md` only; `reference.json` never has them.
 
 ## Build a reference
 
 ```
 node tools/race-ref/race-ref.mjs <race folder | recording.jsonl[.gz] ...> [--plan <SIG>=<plan.json> ...]
-                                 [--out <dir>] [--names]
+                                 [--out <dir>] [--names] [--live-plans]
 ```
 
 - A **race folder** is what the plan server's **Download race** tar gives (`/admin`, a club's
@@ -49,6 +50,27 @@ node tools/race-ref/race-ref.mjs <race folder | recording.jsonl[.gz] ...> [--pla
   line adds to those of a folder.
 - `--out`: where `reference.json` and `reference.md` go (default: `<folder>-reference` next to the
   folder, or `<recording name>-reference` next to the first recording).
+- `--live-plans`: for a race whose plan the captain replaced mid-race (a rider dropped, a new plan
+  uploaded). Without it the whole race is judged on the one plan of `planSig`, so a rider who is only
+  in the earlier plan has no position and his turns go missing (front seconds of nobody). With it the
+  reference follows the plans the recordings ran (their plan code per tick): a new plan starts at the
+  first second any recording shows it (the mods pick an upload up some seconds apart: the earliest
+  counts); a later recording reaching the same plan, a way back to an earlier plan and ticks without a
+  plan start none, and ticks before the roll-off count at second 0. The positions are race positions:
+  the riders of the plan the reference is built on (`planSig`: the first recording's last plan, as
+  without the option) `#1..#n`, then the riders of the other plans in the order they first come up. The line order, the change classes, the interjections, each turn's plan
+  pull and watts, the reference countdown (only for the riders of the plan live at that second) and
+  the ladder's due rider then use the plan live at each second. `reference.json` gains `plans`, the
+  stretches `[{fromS, sig, order, planS, planW}]` (`order`: the race positions in that plan's ladder
+  order; `planS` / `planW` by race position, 0 for a rider not in that plan), and `reference.md` a
+  line naming them. Without the option `reference.json` is exactly as before. Use it only for a real
+  switch: a recording that ran a wrong plan for a while (another team's) is no plan the team rode.
+  The recordings' plan changes count in the order of their tick times. A recording going back to an
+  earlier plan starts a stretch only when it ran the live plan itself since that stretch began (a
+  mistaken upload corrected); a recording that only catches up starts none, so its replay may run an
+  older plan for a few seconds where the reference is on the new one. A plan code that ran without a
+  plan file is named in a note (`Hinweis`): its seconds stay on the plan before, so give every plan.
+  The option is not kept anywhere but in `reference.json` (`plans`): a rebuild by hand needs it again.
 - `reference.md` (German) has the overview with coverage and agreement, the changes by order and
   context, the interjections, the riders who dropped, the team and traffic marks and a table with
   the figures of every rider. `reference.json` is the same per second, with `t0` and `tEnd` of the

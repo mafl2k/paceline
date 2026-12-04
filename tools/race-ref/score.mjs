@@ -12,7 +12,7 @@ import {analyse} from '../ride-report/analyse.mjs';
 import {parsePlanArg} from '../ride-report/load.mjs';
 import {readRecording} from '../ride-report/report.mjs';
 import {runEngine, paramsModuleOf} from './engines.mjs';
-import {START_S, TRAFFIC_BEFORE_S} from './reference.mjs';
+import {START_S, TRAFFIC_BEFORE_S, racePositions} from './reference.mjs';
 
 const CHANGES_IN_ORDER = ['next', 'skip', 'same'];        // change classes of a line in order
 const IN_ORDER = ['first', ...CHANGES_IN_ORDER];          // reference labels in order
@@ -763,18 +763,19 @@ export async function run(argv, {log = console.log, warn = line => console.error
         throw new Error('no ticks in the recording');
     }
     // The riders are numbered by the plan the reference was built on (planSig), not by the plan the
-    // recording ends on: those can differ (a plan switch, or a plan the recording does not hold).
-    if (ref.planSig === undefined) {
-        throw new Error('the reference has no planSig (made by an older race-ref): build it again');
+    // recording ends on: those can differ (a plan switch, or a plan the recording does not hold). A reference on live
+    // plans numbers them by race position and the replay follows the plan each tick ran (racePositions).
+    let placed;
+    try {
+        placed = racePositions(ref, sig => ride.plans.get(sig));
+    } catch (e) {
+        const sig = /built on plan (\S+), which the recording does not hold$/.exec(e.message)?.[1];
+        throw new Error(sig ? `${e.message} (pass --plan ${sig}=<plan.json>)` : e.message);
     }
-    const plan = ride.plans.get(ref.planSig);
-    if (!plan) {
-        throw new Error(`the reference was built on plan ${ref.planSig}, which the recording does not hold (pass --plan ${ref.planSig}=<plan.json>)`);
-    }
-    const pos = Object.fromEntries(plan.riders.map((r, i) => [String(r.id), i + 1]));
+    const {pos, plan, follow} = placed;
     const t0 = ref.t0 ?? result.overview.rollOff.at;
     const me = pos[String(ride.selfId)] ?? 0;
-    const out = await runEngine(dir, ride, {N: ref.N, t0, pos, plan, ...opts, warn});
+    const out = await runEngine(dir, ride, {N: ref.N, t0, pos, plan, ...(follow ? {follow} : {}), ...opts, warn});
     if (outJson) {
         fs.writeFileSync(outJson, JSON.stringify(out));
     }

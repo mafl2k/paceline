@@ -9,9 +9,16 @@
 // 'score' given or, without the option, the default `scoreDefault`; null: none at all (a checkout without it).
 // `groups`: the road groups state (groups.mjs shape: {groups: [{ids, ghost}], ref, timeId, outside, ...}) the state
 // carries, or a function of the step number n (1-based) giving it; null: no `groups` key (a checkout without road groups).
+// `carried`: every plan swap (carryTurns) as {n, sig}.
 export const stub = {puller: null, onlyFiltered: false, disp: false, present: [0, 1, 2], hanging: [], view: null, calls: [],
                      prov: null, status: [], endGaps: null, endGapsFrom: 0, scoreFinish: null, scoreDefault: 'fixed',
-                     groups: null};
+                     groups: null, carried: []};
+
+// The mod's plan swap (paceline.mjs loadPlan before the pipeline): kept in `stub.carried` as {n: the steps so far, sig}.
+export function carryTurns(st, plan) {
+    stub.carried.push({n: st.n, sig: plan.sig});
+    return st;
+}
 
 export function initialTurns() {
     return {n: 0, front: {puller: null}, present: [], hanging: [], disp: null, hill: {mode: null}};

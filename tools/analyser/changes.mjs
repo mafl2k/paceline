@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {alignLadder} from '../race-ref/ladder.mjs';
 import {CHANGE_CHECK_S, CHANGE_CHECK_LATE_S} from '../race-ref/score.mjs';
+import {planAt, planValueAt} from '../race-ref/reference.mjs';
 import {referenceOf} from './web/data.mjs';
 import {listViews} from './inputs.mjs';
 import {readOutput} from './runs.mjs';
@@ -38,11 +39,13 @@ const whole = v => (v === null ? null : Math.round(v));
 
 // How far the new owner t is from the old one f in the line of the riders present (plan order, f and t themselves
 // always in it): 'next' (the next present rider), 'next+1', 'next+2', 'back' (the one before the old owner: the line
-// went round) and 'far' (anything else). present[k][s] is the reference's presence of plan position k = 1..n.
-export function lineDistance(present, n, s, f, t) {
+// went round) and 'far' (anything else). present[k][s] is the reference's presence of plan position k = 1..n. order:
+// the plan's ladder order at s (planAt; a race on live plans), default 1..n; f or t outside it go after it.
+export function lineDistance(present, n, s, f, t, order = null) {
     const line = [];
-    for (let k = 1; k <= n; k++) {
-        if (k === f || k === t || present?.[k]?.[s]) {
+    const seq = order ?? Array.from({length: n}, (_, i) => i + 1);
+    for (const k of [...seq, ...[f, t].filter((k, i, a) => k > 0 && !seq.includes(k) && a.indexOf(k) === i).sort((a, b) => a - b)]) {
+        if (k === f || k === t || (seq.includes(k) && present?.[k]?.[s])) {
             line.push(k);
         }
     }
@@ -109,7 +112,7 @@ function judgeChanges(chg, {race, rec, ref, lad, pos}) {
         const next = all[j + 1];
         const rows = q.all(race, rec, c.t, c.f || -1, s - POWER_BEFORE_S, s);
         const of = (k, col) => rows.filter(r => r.pos === k && r[col] !== null);
-        const planW = ref.planW?.[c.t] ?? null;
+        const planW = ref.planW ? planValueAt(ref, s, c.t, 'planW') : null;
         const power = mean(of(c.t, 'power').map(r => r.power));
         const gapF = of(c.f, 'gap_m');
         const ahead = of(c.t, 'gap_m').map(r => {
@@ -118,7 +121,7 @@ function judgeChanges(chg, {race, rec, ref, lad, pos}) {
         }).filter(x => x !== null);
         out.push({
             s, f: c.f, t: c.t, kind: c.k, way: c.v ?? null,
-            dist: lineDistance(ref.present, ref.n, s, c.f, c.t),
+            dist: lineDistance(ref.present, ref.n, s, c.f, c.t, planAt(ref, s).order),
             cls, ref: due, lad: lad.due[Math.min(ref.N - 1, s + CHANGE_CHECK_S)] || null,
             heldS: (next ?? ref.N) - s, backToOld: next !== undefined && chg[next].t === c.f,
             powerPct: planW && power !== null ? Math.round(100 * power / planW) : null,

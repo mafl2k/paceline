@@ -44,6 +44,26 @@ No output of `ask.mjs` holds a rider name or a Zwift id: riders are plan positio
 - `web/`: the local pages (below): `serve.mjs` the server, `data.mjs`, `pulls.mjs` and `ladder.mjs` what it answers,
   `static/` the pages.
 
+## A plan replaced mid-race
+
+A race whose captain replaced the plan mid-race (a rider dropped, a plan with the others uploaded) is judged on the
+plan that was live at each second only when its reference is built on the live plans: `race-ref.mjs --live-plans`, or
+`add-race --live-plans` (see `tools/race-ref/README.md`). Such a reference holds `plans`, its plan stretches; the
+replay (`runs.mjs`) then feeds each tick of a view the plan its own recording ran then (the recording's plan code, as
+the recorder's mod had it, so two recordings may switch a few seconds apart), and on a change the engine's own plan
+swap as the mod's `loadPlan` does it (`carryRotation` for v0.2.13 to v0.3.4, `carryTurns` before the engine pipeline,
+`pipelinePlan` since). Without `plans` a race is replayed on the reference's one plan as before.
+
+Positions stay plan positions: the riders of the plan the reference is built on (`planSig`, the first recording's last
+plan) are `#1..#n` as always; a rider who is only in another plan comes after them (`#n+1`, ...), on every page, in `ask.mjs`, in `race-positions.sqlite` and as a made-up view of his
+own. His lanes show only while he rode; after the switch he is in no plan, has no reference countdown and is never
+listed below the line. The change distance (`changes`), the plan watts of the Pull page and the ladder's due rider use
+the plan live at that second; the Countdown page's staircase still draws the positions on a 1..n scale, so in a
+stretch whose ladder order is not 1..n the grey ladder jumps. A recording that catches up late on a plan swap runs its
+own (older) plan for those seconds in its replay while the reference is already on the new one. A rebuilt reference changes the race's views' fingerprints: their figures are stale and
+`run` replays them. Use it only for a real switch: a recording that ran a wrong plan for a while (another team's, as
+`wrongPlanUntilS` marks it) would be replayed on that wrong plan.
+
 ## Stale and gone figures
 
 Each view's figures are stored with the view's fingerprint at import time: the sha256 over its recording's bytes, the
@@ -75,7 +95,7 @@ name of the `references` in `races.json`, or an identity. Elements: `countdown`,
 | `propose`: the ladder aligner's section proposals for a race (stored, never confirmed) | `ask.mjs propose --race T22` |
 | `sections`: a race's confirmed sections and those its flags imply | `ask.mjs sections --race T22` |
 | `viewcheck`: for a race with two recordings, each recorder's made-up view built from the other recording against his own view: the share of equal seconds per field, the median countdown difference over all seconds, and `differ n / med / p90` over the seconds where the countdowns differ | `ask.mjs viewcheck --race T22 --run next` |
-| `add-race`: a new race into `races.json` (a backup copy first) and the input store; builds its reference from the recordings and plans | `ask.mjs add-race --key T30 --recordings a.jsonl b.jsonl.gz --plans P1ABC=plans/P1ABC.json [--route route.json]` |
+| `add-race`: a new race into `races.json` (a backup copy first) and the input store; builds its reference from the recordings and plans (`--live-plans`: on the plan live at each second, see above) | `ask.mjs add-race --key T30 --recordings a.jsonl b.jsonl.gz --plans P1ABC=plans/P1ABC.json [--route route.json] [--live-plans]` |
 | `refs`: the runs kept for good (v0.2.13, every v0.3.x, next's head, the named `references`) and their state: `present`, `stale` (another runner, or counted views missing or stale), `missing`; without `--dry` it runs the missing and stale ones | `ask.mjs refs --dry` |
 | `cleanup`: the trial runs to delete (older than 14 days, or their branch was merged into next or deleted; never a reference); deleted only with `--yes`, with their outputs, the unused engine folders and old `.tmp-*` folders | `ask.mjs cleanup --yes` |
 | `changes`: a run's owner changes (kinds next, skip, back) by distinct situation: the tally of right, wrong and unjudged against the new owner's distance in the line, kind and way, and the change account's abreast stretches (`--races K,K` to count those races only) | `ask.mjs changes next --races T22,F12` |

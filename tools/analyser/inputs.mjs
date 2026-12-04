@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {parseRecording, readPlan} from '../ride-report/load.mjs';
+import {racePositions} from '../race-ref/reference.mjs';
 import {readRecording} from '../ride-report/report.mjs';
 import {readRaces, viewId} from './flags.mjs';
 import {VIEW_VERSION, stripNames, rebase, toText} from './views.mjs';
@@ -239,13 +240,17 @@ export function importAll({dataDir}) {
             const plans = Object.fromEntries(Object.entries(race.plans).map(([sig, file]) => [sig, wrap(`plan ${sig}`, () => readOnePlan(file, sig))]));
             const recs = race.recordings.map(r => wrap(`recording ${r.view}`, () => readOneRecording(r.file)));
             // The positions are those of the plan the reference was built on (score.mjs numbers them the
-            // same way): a plan file of the race first, else the plan a recording's head holds.
-            const plan = plans[ref.json.planSig] ?? recs.map(r => r.head)
-                .find(h => Array.isArray(h.plan?.riders) && (h.plan.sig ?? h.planSig ?? null) === ref.json.planSig)?.plan;
-            if (!plan) {
-                throw new Error(`race ${key}: the reference was built on plan ${ref.json.planSig}, which neither the race's plans nor a recording holds`);
+            // same way), or with live plans the race positions over every plan it ran (racePositions): a plan file of
+            // the race first, else the plan a recording's head holds. By position, so the views keep their order.
+            const planOfSig = sig => plans[sig] ?? recs.map(r => r.head)
+                .find(h => Array.isArray(h.plan?.riders) && (h.plan.sig ?? h.planSig ?? null) === sig)?.plan ?? null;
+            let placed;
+            try {
+                placed = racePositions(ref.json, planOfSig);
+            } catch (e) {
+                throw new Error(`race ${key}: ${e.message.replace('which the recording does not hold', 'which neither the race\'s plans nor a recording holds')}`);
             }
-            const posOf = new Map(plan.riders.map((r, i) => [String(r.id), i + 1]));
+            const posOf = new Map(Object.entries(placed.pos).sort((a, b) => a[1] - b[1]));
             const route = race.route ? wrap('route', () => JSON.parse(fs.readFileSync(race.route, 'utf8'))) : null;
 
             inRace(key, JSON.stringify(pathFree(race)));

@@ -216,9 +216,10 @@ function isFile(p) {
 // {races, references}, kept in its form with its indent, default one space, and its trailing newline) gets the entry
 // {key, recordings, reference, plans, route?, role: '', train: false} with absolute paths after a backup copy
 // races.json.bak-<yyyymmdd-hhmmss> (racesfile.mjs updateRacesFile), then the input store is rebuilt. recordings: files;
-// plans: [{sig, file}]; route: a file or null. A key races.json has is refused. Returns the new race as flags.mjs reads
-// it. If the import fails the new entry stays in races.json (fix the files, run `import`), and the error says so.
-export function addRace({dataDir, key, recordings, plans, route = null}) {
+// plans: [{sig, file}]; route: a file or null; livePlans: the reference judges each second on the plan the recordings
+// ran then (race-ref --live-plans: a plan replaced mid-race). A key races.json has is refused. Returns the new race as
+// flags.mjs reads it. If the import fails the new entry stays in races.json (fix the files, run `import`), and the error says so.
+export function addRace({dataDir, key, recordings, plans, route = null, livePlans = false}) {
     if (typeof key !== 'string' || !KEY_RE.test(key)) {
         throw new Error('add-race: the key must be letters, digits, - and _ (starting with a letter or digit)');
     }
@@ -277,7 +278,8 @@ export function addRace({dataDir, key, recordings, plans, route = null}) {
     readRaces(next, {base: dataDir});
 
     try {
-        buildReference([...recFiles, ...Object.entries(planFiles).flatMap(([sig, f]) => ['--plan', `${sig}=${f}`]), '--out', refDir],
+        buildReference([...recFiles, ...Object.entries(planFiles).flatMap(([sig, f]) => ['--plan', `${sig}=${f}`]), '--out', refDir,
+                        ...(livePlans ? ['--live-plans'] : [])],
                        {log: () => {}});
     } catch (e) {
         throw new Error(`race ${key}: reference: ${shortReason(e, {paths: [...recFiles, ...Object.values(planFiles)], dataDir})}`);

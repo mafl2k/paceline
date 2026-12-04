@@ -414,6 +414,22 @@ test('turnsStep reads my power from the sensors', () => {
                       at(notInSensors, 28).self], ['Ann', 'Ben', 27, 'draftStart']);
 });
 
+test('my start: no draft because I lost the wheel is no start (race of 3 Dec 2026)', () => {
+    // Ann (due) pulls; from 22 s she rides dx m ahead of me with the others behind me, my draft 0. 12 m and 8 m behind
+    // her: off the back, no start (also not with a power jump, which then reverts); 5 m: within DRAFT_LEAD_M, I lead.
+    const off = (dx, jump) => ride(s => ({order: s < 22 ? range(6) : [1, 2, 3, 4, 5], extra: s < 22 ? [] : [{idx: 0, dx}],
+                                          me: {power: jump ? (s < 25 ? 100 : 300) : 200, draft: s < 22 ? 80 : 0}}),
+                                     {selfIdx: 1, dur: 50});
+    for (const [dx, jump] of [[12, false], [12, true], [8, true]]) {
+        const rows = off(dx, jump);
+        assert.ok(rows.filter(r => r.s >= 5).every(r => r.owner === 'Ann' && r.self !== 'draftStart' && r.self !== 'start'),
+                  `dx ${dx} jump ${jump}`);
+    }
+    const near = off(5, false);
+    assert.ok(near.some(r => r.self === 'draftStart'), 'within 6 m: my start');
+});
+
+
 test('my start: a draft run makes me the owner from its first sample', () => {
     // No power jump; draft 0 from 22 s (the mean of 3 is ~0 at 24), I lead from 24 (the position rule
     // alone would make me the owner at 27).

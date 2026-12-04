@@ -114,6 +114,10 @@ export const DRAFT_FRONT_W = 5;        // my draft (W) at most this, averaged ov
 export const DRAFT_N = 3;
 export const DRAFT_RUN_N = 2;          // draft-only start after this many samples in a row
 export const BEHIND_MAX_AGE_MS = 2000; // a teammate behind me this fresh confirms my draft
+export const DRAFT_LEAD_M = 6;         // ... and no teammate more than this far ahead of me (race of 3 Dec 2026: a
+                                       // rider who lost the wheel had no draft 12-15 m behind the front and was
+                                       // taken as pulling; real own starts across ten races: the front at most 3 m
+                                       // ahead, the wrong ones 12-20 m)
 export const PRESENT_GRACE_MS = 20000;
 export const SUSTAIN_S = 8;
 export const SUSTAIN_TARGET_FRAC = 0.85;
@@ -614,10 +618,18 @@ export function draftMean(drafts) {
 }
 
 
-// My draft says I lead: draft ~0 and a fresh teammate behind me.
+// My draft says I lead: draft ~0, a fresh teammate behind me and none more than DRAFT_LEAD_M ahead of me (no draft
+// because I lost the wheel is no lead). A chain without road positions (x) is not checked for that.
 export function draftFront({drafts, chain, selfId}) {
     const m = draftMean(drafts);
-    return m !== null && m <= DRAFT_FRONT_W && teammateBehind(chain, selfId, BEHIND_MAX_AGE_MS);
+    return m !== null && m <= DRAFT_FRONT_W && teammateBehind(chain, selfId, BEHIND_MAX_AGE_MS) && !leftBehind(chain, selfId);
+}
+
+
+// A teammate in my chain is more than DRAFT_LEAD_M ahead of me on the road.
+function leftBehind(chain, selfId) {
+    const me = (chain || []).find(c => c.id === selfId);
+    return Number.isFinite(me?.x) && (chain || []).some(c => c.id !== selfId && Number.isFinite(c.x) && c.x - me.x > DRAFT_LEAD_M);
 }
 
 

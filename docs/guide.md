@@ -743,7 +743,8 @@ Nothing is tracked while you stand still (below 2 km/h, e.g. in the start pen).
 Your own pull is also picked up from your riding, on the flat, once you are the next rider and the
 rider in front is due (10 seconds or less of his pull left) or gone (nobody of the team ahead of
 you). It starts when you jump up in power and your draft drops to zero, or as soon as your draft is
-zero with a teammate behind you. It ends when the next rider has taken over, not when you ease off
+zero with a teammate behind you. Either way no teammate may be more than 6 m ahead of you: a draft of
+zero because you lost the wheel is not your pull. It ends when the next rider has taken over, not when you ease off
 early (see "The puller comes back"). Once you are a clear puller, waiting for riders behind never
 restarts your clock.
 

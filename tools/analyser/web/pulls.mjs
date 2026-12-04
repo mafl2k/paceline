@@ -5,7 +5,7 @@
 // STALL_S seconds on it is also a stall. Judged against the turn's rider, as score.mjs judges the puller. Answers hold
 // plan positions and view ids only; a side whose run cannot be had is {run: null, error} and its false pulls null.
 import {alignLadder} from '../../race-ref/ladder.mjs';
-import {CHANGE_ALLOWANCE_S, RUN_ON_S} from '../../race-ref/reference.mjs';
+import {CHANGE_ALLOWANCE_S, RUN_ON_S, planValueAt} from '../../race-ref/reference.mjs';
 import {STALL_S} from '../../race-ref/score.mjs';
 import {effectiveSections} from '../flags.mjs';
 import {DEFAULT_RUNS, accountOf, pickView, referenceOf, resolveSide, runSide, terrainOf} from './data.mjs';
@@ -249,7 +249,7 @@ export function pullWindow(stores, {race, view, a = DEFAULT_RUNS.a, b = DEFAULT_
         for (const k of listed) {
             const c = cols.get(k);
             const blank = () => new Array(len).fill(null);
-            riders.push({pos: k, role: roles.has(k) ? roles.get(k).join(' ') : near.get(k), planW: p.ref.planW?.[k] ?? null,
+            riders.push({pos: k, role: roles.has(k) ? roles.get(k).join(' ') : near.get(k), planW: p.ref.planW ? planValueAt(p.ref, t.start, k, 'planW') : null,
                          power: c ? c.power.map(whole) : blank(), draft: c ? c.draft.map(whole) : blank(),
                          gap_m: c ? c.gap_m.map(tenth) : blank(),
                          gapAhead: c ? c.gap_m.map((v, j) => aheadGap(k, j)) : blank()});

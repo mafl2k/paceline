@@ -2,6 +2,7 @@
 // turns of a race reference and proposes sections where the race left the ladder: chaos, a hill, a
 // downhill, a wrong puller. Pure (reference in, proposals out), no files. Hindsight is allowed; the
 // user confirms or rejects every proposal later and nothing here counts until then.
+import {planAt} from './reference.mjs';
 
 export const LADDER_VERSION = 2;  // changes when the aligner's rules change (a stored proposal names the version);
                                   // 2: a proposal's toS is exclusive (1 had the last pull's inclusive end)
@@ -16,7 +17,8 @@ export const HILL_SHARE = 0.5;    // a stretch with at least this share inside a
 // ref: a reference as reference.json holds it: {n, N, planS[k], present[k][s]?, turns[], interjections[],
 // hills[]}. pulls[i] describes ref.turns[i]: {i, who, due, start, end, s, planS, stretch, inOrder, misfit}:
 // due = who the plan has next (the first position after the previous puller, in plan order and wrapping,
-// that was in the group at the pull's start; the puller itself for the first pull or when nobody was),
+// that was in the group at the pull's start; the puller itself for the first pull or when nobody was; with live plans
+// the order of the plan live at the pull's start, from its first rider when the previous puller is not in it),
 // stretch = s / planS (null without a plan length), misfit = 'back' (out of order), 'interjection' (one
 // lies inside the pull), 'short' (stretch <= SHORT_STRETCH) or null. due[s]: the due rider at second s,
 // 0 before the first pull. proposals: [{kind: 'chaos' | 'hill' | 'downhill' | 'wrongPuller', fromS, toS,
@@ -24,7 +26,7 @@ export const HILL_SHARE = 0.5;    // a stretch with at least this share inside a
 // fromS <= s < toS (toS exclusive, as a section's: the first misfit pull's start to the second after the last one's
 // end; a turn's and a hill's end are inclusive).
 export function alignLadder(ref) {
-    const {n, N} = ref;
+    const {N} = ref;
     const turns = ref.turns ?? [];
     const interjections = ref.interjections ?? [];
     const pulls = [];
@@ -35,7 +37,7 @@ export function alignLadder(ref) {
         const stretch = planS > 0 ? Math.round(100 * s / planS) / 100 : null;
         const inOrder = t.kind !== 'back';
         pulls.push({
-            i, who: t.who, due: dueOf(ref, n, pulls.at(-1), t), start: t.start, end: t.end, s, planS,
+            i, who: t.who, due: dueOf(ref, pulls.at(-1), t), start: t.start, end: t.end, s, planS,
             stretch, inOrder,
             misfit: !inOrder ? 'back'
                 : interjections.some(x => x.at >= t.start && x.at <= t.end) ? 'interjection'
@@ -56,12 +58,15 @@ export function alignLadder(ref) {
 }
 
 
-function dueOf(ref, n, prev, turn) {
+function dueOf(ref, prev, turn) {
     if (!prev) {
         return turn.who;
     }
-    for (let j = 1; j <= n; j++) {
-        const k = (prev.who - 1 + j) % n + 1;
+    const order = planAt(ref, turn.start).order;
+    const m = order.length;
+    const from = order.indexOf(prev.who);
+    for (let j = 1; j <= m; j++) {
+        const k = order[(from + j) % m];
         const here = ref.present?.[k]?.[turn.start];
         if (here === undefined || here) {          // no information on this rider: counts as in the group
             return k;
