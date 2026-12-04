@@ -8,7 +8,7 @@ import {alignLadder} from '../../race-ref/ladder.mjs';
 import {CHANGE_ALLOWANCE_S, RUN_ON_S} from '../../race-ref/reference.mjs';
 import {STALL_S} from '../../race-ref/score.mjs';
 import {effectiveSections} from '../flags.mjs';
-import {DEFAULT_RUNS, pickView, referenceOf, resolveSide, runSide, terrainOf} from './data.mjs';
+import {DEFAULT_RUNS, accountOf, pickView, referenceOf, resolveSide, runSide, terrainOf} from './data.mjs';
 import {gapAhead} from './static/lib/gapahead.js';
 
 export const FALSE_MIN_S = 3;                    // a wrong shown puller this many seconds in a row is a false pull
@@ -177,7 +177,9 @@ function pullersOf(x, turn, turns) {
 // window (power and draft whole, gap_m and gapAhead to 1 decimal, null where the recording has no row). role: the
 // rider's roles joined by a space (e.g. 'due pulA pulB'). gapAhead: its gap_m minus that of the rider next ahead of
 // it on the road at that second (any rider of the recording; null in front). riders is [] for a view gone from the
-// input store. lanes: {due (the plan ladder, alignLadder), front, pulA, pulB, sigA, sigB, chgA, chgB} over the window, a side's lane null when the side
+// input store. A and B: {run, state, account} (account: data.mjs accountOf, the side's run has the change account) or
+// {run: null, error}. lanes: {due (the plan ladder, alignLadder), front, pulA, pulB, sigA, sigB, chgA, chgB} over the
+// window, a side's lane null when the side
 // cannot be had or its run did not store the field (x.sig, x.chg: an old engine). terrain: data.mjs terrainOf over the window. sections:
 // as elementData's, {confirmed: the race's
 // sections, flags: those its flags imply}, whole (the page draws them over its window).
@@ -255,9 +257,12 @@ export function pullWindow(stores, {race, view, a = DEFAULT_RUNS.a, b = DEFAULT_
     }
 
     const field = (side, f) => cut(p.sides[side].stored?.[f]);
+    // A side that can be had also says whether its run has the change account (data.mjs accountOf, the whole view).
+    const sent = side => (p.sides[side].side.run ? {...p.sides[side].side, account: accountOf(p.sides[side].stored)}
+        : p.sides[side].side);
     return {race, view: p.view, N, i,
             turn: {who: t.who, start: t.start, end: t.end, s: t.s, planS: t.planS, planW: t.planW},
-            fromS, toS, A: p.sides.A.side, B: p.sides.B.side, riders,
+            fromS, toS, A: sent('A'), B: sent('B'), riders,
             lanes: {due: cut(alignLadder(p.ref).due), front: cut(p.ref.front), pulA: field('A', 'pul'), pulB: field('B', 'pul'),
                     sigA: field('A', 'x.sig'), sigB: field('B', 'x.sig'), chgA: field('A', 'x.chg'), chgB: field('B', 'x.chg')},
             terrain: terrainOf(stores, {race, known: p.known, ref: p.ref, fromS, toS}),

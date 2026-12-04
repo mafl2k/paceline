@@ -12,7 +12,7 @@ import {execFileSync} from 'node:child_process';
 import {deflateRawSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
-import {run} from '../tools/analyser/ask.mjs';
+import {run, show} from '../tools/analyser/ask.mjs';
 import {ELEMENTS, resolveRun, diffStretches, windowRows, viewCheck} from '../tools/analyser/query.mjs';
 import {importAll, openInputs, INPUTS_FILE} from '../tools/analyser/inputs.mjs';
 import {openRuns, runIdentity, readFigures, readOutput} from '../tools/analyser/runs.mjs';
@@ -677,4 +677,14 @@ test('ask: unknown command or element → usage and exit code 2', async () => {
         assert.equal(code, 2, argv.join(' '));
         assert.match(err.join('\n'), /usage/);
     }
+});
+
+
+test('ask show: x.sig as the waiting rider and the four signals, with the change account its score over the threshold', () => {
+    assert.equal(show('x.sig', {p: 3, on: [true, false, null, true]}), '#3 [true,false,null,true]');
+    assert.equal(show('x.sig', {p: 3, on: [true, false, null, true], sc: 7.5, th: 10, tm: new Array(12).fill(0)}),
+                 '#3 [true,false,null,true] 7.5/10');
+    assert.equal(show('x.sig', {p: 0, on: [false, false, false, false], sc: 0, th: 10, tm: new Array(12).fill(0)}),
+                 '#0 [false,false,false,false] 0/10', 'a score of 0 is shown');
+    assert.equal(show('x.sig', null), '–');
 });

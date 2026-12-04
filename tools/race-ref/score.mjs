@@ -442,10 +442,10 @@ export function score(ref, out, {me}) {
 // (the turns' own changes need a few seconds to settle), else CHANGE_CHECK_LATE_S.
 export const CHANGE_CHECK_S = 5;
 export const CHANGE_CHECK_LATE_S = 10;
-const CHANGE_WAYS = ['signals', 'fallback', 'nodata', 'rule'];
+const CHANGE_WAYS = ['signals', 'fallback', 'nodata', 'rule', 'score'];
 
 // The engine's owner changes (out.x.chg, the analyser's extras: {k, v, f, t} in the second of the change) by the way
-// they were decided: {n, wrong, unjudged, ways: {signals, fallback, nodata, rule, other: {n, wrong}}}. A change is
+// they were decided: {n, wrong, unjudged, ways: {signals, fallback, nodata, rule, score, other: {n, wrong}}}. A change is
 // judged outside the reference's climbs (ref.ctx 'climb': the reference is noise there, user 2 Dec 2026) when a
 // reference turn holds its second + CHANGE_CHECK_S (else + CHANGE_CHECK_LATE_S); it is wrong when that turn's rider is
 // not the new owner. The race start ('start': plan #1 at the roll-off, a fixed rule, no detection) is unjudged too

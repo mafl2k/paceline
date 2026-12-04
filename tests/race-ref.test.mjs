@@ -721,7 +721,7 @@ test('changeFigures: the changes by way, judged by the reference turn a few seco
     chg[160] = {k: 'next', v: 'fallback', f: 4, t: 5};   // on a climb: unjudged
     const f = changeFigures(ref, {x: {chg}});
     assert.deepEqual(f, {n: 7, wrong: 2, unjudged: 1, ways: {signals: {n: 1, wrong: 0}, fallback: {n: 3, wrong: 1},
-                                                            nodata: {n: 1, wrong: 0}, rule: {n: 1, wrong: 1}, other: {n: 1, wrong: 0}}});
+                                                            nodata: {n: 1, wrong: 0}, rule: {n: 1, wrong: 1}, score: {n: 0, wrong: 0}, other: {n: 1, wrong: 0}}});
     assert.equal(CHANGE_CHECK_S, 5);
     // The turn's own first and last second: at 35 (+5 = 40, #2's first second) and 94 (+5 = 99, #2's last).
     const edge = new Array(200).fill(null);
@@ -732,10 +732,21 @@ test('changeFigures: the changes by way, judged by the reference turn a few seco
     const gap = new Array(200).fill(null);
     gap[95] = {k: 'next', v: 'rule', f: 2, t: 3};
     assert.deepEqual(changeFigures(ref, {x: {chg: gap}}), {n: 1, wrong: 0, unjudged: 1, ways: {signals: {n: 0, wrong: 0},
-        fallback: {n: 0, wrong: 0}, nodata: {n: 0, wrong: 0}, rule: {n: 1, wrong: 0}, other: {n: 0, wrong: 0}}});
+        fallback: {n: 0, wrong: 0}, nodata: {n: 0, wrong: 0}, rule: {n: 1, wrong: 0}, score: {n: 0, wrong: 0}, other: {n: 0, wrong: 0}}});
     // An engine from before the change path: changes without a way. Counted and judged, but its ways are unknown.
     const old = chg.map(c => (c ? {...c, v: null} : null));
     assert.deepEqual(changeFigures(ref, {x: {chg: old}}), {n: 7, wrong: 2, unjudged: 1, ways: null});
+    // The account's own way: a change it made carries v 'score' and is counted under ways.score, not under other.
+    const sc = new Array(200).fill(null);
+    sc[40] = {k: 'next', v: 'score', f: 1, t: 2};        // right
+    sc[60] = {k: 'next', v: 'score', f: 2, t: 3};        // wrong: #2's turn runs on
+    sc[20] = {k: 'next', v: 'signals', f: 1, t: 2};      // mixed runs count each way
+    const byScore = changeFigures(ref, {x: {chg: sc}});
+    assert.deepEqual(byScore, {n: 3, wrong: 2, unjudged: 0, ways: {signals: {n: 1, wrong: 1}, fallback: {n: 0, wrong: 0},
+        nodata: {n: 0, wrong: 0}, rule: {n: 0, wrong: 0}, score: {n: 2, wrong: 1}, other: {n: 0, wrong: 0}}});
+    const onlyScore = new Array(200).fill(null);
+    onlyScore[40] = {k: 'next', v: 'score', f: 1, t: 2};
+    assert.equal(changeFigures(ref, {x: {chg: onlyScore}}).ways.score.n, 1, 'a run of score changes alone still has its ways');
     // The race start (plan #1 at the roll-off, a fixed rule) is never judged, right or wrong.
     const start = new Array(200).fill(null);
     start[3] = {k: 'start', v: null, f: 0, t: 2};
@@ -1488,7 +1499,9 @@ test('runEngine extras: off changes nothing', async () => {
 
 
 test('runEngine extras: on adds x of length N and no ids', async () => {
-    const {ride, opts} = engineInput();
+    const {ride, opts: given} = engineInput();
+    // Today's rule (change.CHG_ON 0; the account is the engine's default since 3 Dec 2026): sig and chg as they were.
+    const opts = {...given, params: {change: {CHG_ON: 0}}};
     const plain = await runEngine(REPO, ride, opts);
     const out = await runEngine(REPO, ride, {...opts, extras: true});
     assert.deepEqual(Object.keys(out.x).sort(), ['chg', 'cut', 'fin', 'km', 'sig', 'terr']);
@@ -1527,6 +1540,34 @@ test('runEngine extras: on adds x of length N and no ids', async () => {
     assert.ok(out.x.terr.every(t => t === null || (Array.isArray(t.score) && t.score.length === 2)));
     assert.ok(out.x.fin.every(f => f === null || (Number.isFinite(f.score) && Array.isArray(f.ind))));
     assert.ok(out.x.terr.some(t => t !== null) && out.x.fin.some(f => f !== null), 'the current engine has both details');
+});
+
+
+test('runEngine extras: x.sig carries the account when the run sets change.CHG_ON 1', async () => {
+    const {ride, opts} = engineInput();
+    // With today's rule (change.CHG_ON 0) a waiting second is {p, on} exactly as before: no score keys.
+    const plain = await runEngine(REPO, ride, {...opts, extras: true, params: {change: {CHG_ON: 0}}});
+    for (const e of plain.x.sig.filter(e => e !== null)) {
+        assert.deepEqual(Object.keys(e).sort(), ['on', 'p']);
+    }
+    assert.ok(plain.x.chg.every(c => c === null || c.v !== 'score'), 'no change by the score without the account');
+    // With it: the score (0.1), its threshold and the terms as 0/1 (changescore.mjs TERMS, 12 of them).
+    const out = await runEngine(REPO, ride, {...opts, extras: true, params: {change: {CHG_ON: 1}}});
+    const waits = out.x.sig.filter(e => e !== null);
+    assert.ok(waits.length > 0, 'a change waits for the account in the made-up ride');
+    for (const e of waits) {
+        assert.deepEqual(Object.keys(e).sort(), ['on', 'p', 'sc', 'th', 'tm']);
+        assert.ok(Number.isFinite(e.sc) && e.sc === Math.round(e.sc * 10) / 10, 'the score in 0.1');
+        assert.equal(e.th, 10, 'the default threshold');
+        assert.equal(e.tm.length, 12);
+        assert.ok(e.tm.every(v => v === 0 || v === 1));
+        assert.equal(e.on.length, 4);
+    }
+    assert.ok(out.x.chg.some(c => c?.v === 'score'), 'the changes it makes say so');
+    assert.ok(!JSON.stringify(out.x).includes(String(M.IDS.cleo)), 'no Zwift id in x');
+    // The engine's default since 3 Dec 2026 is the account: no settings give the same run as change.CHG_ON 1.
+    const def = await runEngine(REPO, ride, {...opts, extras: true});
+    assert.equal(JSON.stringify(def), JSON.stringify(out));
 });
 
 
@@ -3063,13 +3104,23 @@ test('score: --out-json writes runEngine\'s out', async () => {
 // A checkout whose engine files are this repository's, its pipeline.mjs counting the steps (globalThis.racerefParamSteps).
 // `withParams` false: a checkout with the pipeline but without params.mjs (as next at d31afac). `marker` false: one that
 // has params.mjs but whose pipeline.mjs does not export PIPELINE_PARAMS (a commit between params.mjs and the wiring).
-function countingCheckout(fn, {withParams = true, marker = true} = {}) {
+// `withChange` false: its params.mjs resolves no `change` module, as every engine before the change score (3 Dec 2026).
+function countingCheckout(fn, {withParams = true, marker = true, withChange = true} = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'race-ref-params-'));
     const eng = path.join(root, 'pages', 'src', 'engine');
     fs.mkdirSync(eng, {recursive: true});
     const href = f => pathToFileURL(path.join(REPO, 'pages', 'src', 'engine', `${f}.mjs`)).href;
     for (const f of ['rotation', 'turns', 'gaps', 'terrain', 'sensors', ...(withParams ? ['params'] : [])]) {
         fs.writeFileSync(path.join(eng, `${f}.mjs`), `export * from '${href(f)}';\n`);
+    }
+    if (withParams && !withChange) {
+        fs.writeFileSync(path.join(eng, 'params.mjs'),
+            `import * as P from '${href('params')}';\n` +
+            `export * from '${href('params')}';\n` +
+            'export function resolveParams(tree) {\n' +
+            '    const {change, ...rest} = P.resolveParams(tree);\n' +
+            '    return rest;\n' +
+            '}\n');
     }
     fs.writeFileSync(path.join(eng, 'pipeline.mjs'),
         `import * as P from '${href('pipeline')}';\n` +
@@ -3160,6 +3211,19 @@ test('runEngine: params on a checkout whose pipeline has no PIPELINE_PARAMS is a
 });
 
 
+test('runEngine: a checkout whose params.mjs has no change module runs with signals off and a gaps setting', async () => {
+    // An engine before the change score: the refusal of change.* with --no-signals finds no `change` part, and that is
+    // no setting, not an error.
+    const {ride, opts} = engineInput();
+    await countingCheckout(async root => {
+        const P = await import(pathToFileURL(path.join(root, 'pages', 'src', 'engine', 'params.mjs')).href);
+        assert.ok(!('change' in P.resolveParams({gaps: {GAP_ON_M: 12}})), 'the checkout resolves no change module');
+        await runEngine(root, ride, {...opts, signals: false, params: {gaps: {GAP_ON_M: 12}}});
+        assert.equal(globalThis.racerefParamSteps, ride.ticks.length);
+    }, {withChange: false});
+});
+
+
 test('runEngine: one tree object reused and changed between runs gives each run its own values', async () => {
     // The checkout memoises a resolved tree by its identity; runEngine hands it a copy, so a changed object is read anew.
     const {ride, opts} = engineInput();
@@ -3208,6 +3272,7 @@ test('runEngine: params for a part the run switches off are an error', async () 
     const {ride, opts} = engineInput();
     await countingCheckout(async root => {
         for (const [extra, params, part] of [[{signals: false}, {signals: {SIG_POS_M: 3}}, 'signals'],
+                                             [{signals: false}, {change: {CHG_ON: 1}}, 'change'],
                                              [{finishRule: 'fixed'}, {finish: {FIN_FAR_M: 1500}}, 'finish'],
                                              [{terrainMode: 'profile'}, {terrain: {SCORE_IN: 14}}, 'terrain']]) {
             await assert.rejects(runEngine(root, ride, {...opts, ...extra, params}), new RegExp(`params\\.${part}`), part);

@@ -1,8 +1,8 @@
-// The engine settings tree: every decision constant of seven engine modules, settable per run.
+// The engine settings tree: every decision constant of eight engine modules, settable per run.
 //   {line: {LINE_ON_M: 8}, gaps: {GAP_ON_M: 12}}
 // Modules: line (inline.mjs), signals (signals.mjs), gaps (gaps.mjs), groups (groups.mjs), terrain (terrainlive.mjs,
-// plus the derived SCORE_MAX), finish (finishscore.mjs) and own (ownpull.mjs). Inside each, the constants' own names. A misspelt module or
-// key, or a value that is not a finite number, is an error: a run never quietly falls back to the defaults.
+// plus the derived SCORE_MAX), finish (finishscore.mjs), own (ownpull.mjs) and change (changescore.mjs). Inside each,
+// the constants' own names. A misspelt module or key, or a value that is not a finite number, is an error: a run never quietly falls back to the defaults.
 // Imported by pipeline.mjs and tools only, never by the main chain (turns.mjs and what it imports; tests walk that).
 // Pure logic (no DOM, no Sauce imports).
 import {DEFAULTS as LINE} from './inline.mjs';
@@ -12,10 +12,11 @@ import {DEFAULTS as GROUPS} from './groups.mjs';
 import {DEFAULTS as TERRAIN} from './terrainlive.mjs';
 import {DEFAULTS as FINISH} from './finishscore.mjs';
 import {DEFAULTS as OWN, OWN_KEEP} from './ownpull.mjs';
+import {DEFAULTS as CHANGE} from './changescore.mjs';
 import {SENSOR_KEEP_N, SENSOR_KEEP_MS} from './sensors.mjs';
 
 export const PARAM_DEFAULTS = Object.freeze({
-    line: LINE, signals: SIGNALS, gaps: GAPS, groups: GROUPS, terrain: TERRAIN, finish: FINISH, own: OWN,
+    line: LINE, signals: SIGNALS, gaps: GAPS, groups: GROUPS, terrain: TERRAIN, finish: FINISH, own: OWN, change: CHANGE,
 });
 
 const MODULES = Object.keys(PARAM_DEFAULTS);
@@ -72,6 +73,11 @@ export function checkParams(tree) {
     if (n !== undefined && !(Number.isInteger(n) && n >= 2 && n <= OWN_KEEP)) {
         throw new Error(`params: own.OWN_N must be a whole number from 2 to ${OWN_KEEP}, not ${n}`);
     }
+    // The switch is a switch: 1 (the account decides the change) or 0 (today's rule), never a weight in between.
+    const on = tree.change?.CHG_ON;
+    if (on !== undefined && on !== 0 && on !== 1) {
+        throw new Error(`params: change.CHG_ON must be 0 or 1, not ${on}`);
+    }
     return tree;
 }
 
@@ -79,7 +85,7 @@ export function checkParams(tree) {
 const resolved = new WeakMap();
 const EMPTY = Object.freeze(Object.fromEntries(MODULES.map(m => [m, Object.freeze({})])));
 
-// {line, signals, gaps, groups, terrain, finish, own}: each a frozen object of only the given keys (empty when none).
+// {line, signals, gaps, groups, terrain, finish, own, change}: each a frozen object of only the given keys (empty when none).
 // Memoised by the tree object, so a runner can pass the same tree every step.
 export function resolveParams(tree) {
     if (tree === null || tree === undefined) return EMPTY;

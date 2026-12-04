@@ -344,10 +344,21 @@ function windowOf(fromS, toS, N) {
 }
 
 
+// Whether a run's engine ran the change score's account (changescore.mjs), from its stored fields over the whole view
+// (never the window): any second of x.sig with a score, or any change of x.chg made by it (v 'score'). Not the
+// identity: an engine with the account on by default (since 3 Dec 2026) has no change.CHG_ON in it.
+export function accountOf(stored) {
+    const sig = stored?.['x.sig'];
+    const chg = stored?.['x.chg'];
+    return (Array.isArray(sig) && sig.some(w => Number.isFinite(w?.sc)))
+        || (Array.isArray(chg) && chg.some(c => c?.v === 'score'));
+}
+
 // One element page's data: {element, race, view, self, N, fromS, toS, km, A, B, ref, inputs, sections, differ}. self: the
 // view's own position (the plan position of the rider it is seen from, never an id; null for a view gone from the input
 // store). A and B:
-// {run, state, out: {field: values}} or {run: null, error} (rider: both null, no run asked for); out the element's
+// {run, state, out: {field: values}} (the signals page also `account`: accountOf the side's whole stored run) or
+// {run: null, error} (rider: both null, no run asked for); out the element's
 // fields, per-second arrays cut to [fromS, toS], a list (drops) whole, a field the run did not store null. km: my
 // distance per second of the window (x.km of A, else B, taken only from an array of the race's N seconds; null when
 // neither has one). A run made on another N (a stale run) is cut by its seconds all the same, so it draws where its
@@ -394,13 +405,14 @@ export function elementData({runs, inputs, pos, ctx},
             km = slice(stored['x.km']);
         }
         return {run: r.run, state: r.state, stored,
-                out: Object.fromEntries(spec.out.map(f => [f, cutOut(f, stored[f])]))};
+                out: Object.fromEntries(spec.out.map(f => [f, cutOut(f, stored[f])])),
+                ...(spec.out.includes('x.sig') ? {account: accountOf(stored)} : {})};
     };
     const readA = sides ? side(sides.A) : null;
     const readB = sides ? side(sides.B) : null;
     const differ = readA?.run && readB?.run
         ? stretchesOf(readA.stored, readB.stored, spec.out.filter(f => !LISTS.has(f))) : [];
-    const sent = r => (r?.run ? {run: r.run, state: r.state, out: r.out} : r);
+    const sent = r => (r?.run ? {run: r.run, state: r.state, out: r.out, ...('account' in r ? {account: r.account} : {})} : r);
     const A = sent(readA);
     const B = sent(readB);
 

@@ -199,8 +199,9 @@ const quiet = N => ({pul: new Array(N).fill(0), toMy: new Array(N).fill(null), m
 // extras (the new adapter): false (default) changes nothing, there is no `x` key. true adds out.x = {km, sig, chg, terr, fin, cut},
 // each an array of N (the second's last tick): km my eventDistance in km (3 decimals, null none); sig {p, on} while a
 // change waits for its signals (turnDet's `wait`: p the waited-for rider's plan position, 0 when not in the plan; on the
-// four signals), else null; chg the owner change of the second's last tick that had one (turnDet's `change`): {k: kind,
-// v: how it was decided, turns.mjs st.go 'signals' | 'fallback' | 'nodata' | 'rule', null for the other kinds and for a
+// four signals), with change.CHG_ON 1 also sc, th, tm (the change account: its score to 0.1, its THRESHOLD, its terms
+// in changescore.mjs TERMS order as 0/1), else null; chg the owner change of the second's last tick that had one (turnDet's `change`): {k: kind,
+// v: how it was decided, turns.mjs st.go 'signals' | 'fallback' | 'nodata' | 'rule' | 'score', null for the other kinds and for a
 // checkout that does not say, f and t the plan positions it went from and to (0 none or not in the plan)}, else null;
 // terr = terrainDet(st) and fin = finDet(st) (numbers, arrays of numbers and short strings: no
 // rider id), null where the engine has none; cut the plan position of the rider whose gap cut him off the line
@@ -214,8 +215,8 @@ const quiet = N => ({pul: new Array(N).fill(0), toMy: new Array(N).fill(null), m
 // gapView (out.gv and out.gap show the warning the run's own thresholds make). Refused before the first tick, so a run
 // never quietly runs the defaults: a checkout without params.mjs (v0.2.13, v0.3.x, anything before engine settings),
 // hand, the old adapter (core 'rotation'), a tree the checkout's checkParams refuses, and a non-empty part for what
-// the run switches off (signals false: params.signals; finishRule 'fixed': params.finish; terrainMode 'profile':
-// params.terrain).
+// the run switches off (signals false: params.signals and params.change; finishRule 'fixed': params.finish;
+// terrainMode 'profile': params.terrain).
 // With several ticks in one second, as in the spike: pul, and below (hang) when the engine has a
 // present list, take the last tick's value; mine, toMy and el take the last tick that has a view (a
 // tick without one leaves them); disp, chaos and fin are on when any tick turned them on, gap takes the
@@ -292,9 +293,11 @@ async function settingsOf(dir, params, {turns, hand, signals, finishRule, terrai
     }
     const R = P.resolveParams(tree);
     for (const [part, off, flag] of [['signals', signals === false, '--no-signals'],
+                                     ['change', signals === false, '--no-signals'],
                                      ['finish', finishRule === 'fixed', '--finish=fixed'],
                                      ['terrain', terrainMode === 'profile', '--terrain=profile']]) {
-        if (off && Object.keys(R[part]).length > 0) {
+        // R[part] ?? {}: an engine before a module (params.mjs without `change`, before 3 Dec 2026) resolves none.
+        if (off && Object.keys(R[part] ?? {}).length > 0) {
             throw new Error(`params.${part}: the run switches ${part} off (${flag}), nothing would read them`);
         }
     }
@@ -480,7 +483,11 @@ async function runTurns(dir, ride, {N, t0, pos, plan: given, filter, route, segm
             x.km[s] = Number.isFinite(ed) ? Math.round(ed) / 1000 : null;
             if (xHas.sig) {
                 const det = T.turnDet(st);
-                x.sig[s] = det.wait ? {p: pos[String(det.wait.id)] ?? 0, on: [...det.wait.on]} : null;
+                // The change score's account (changescore.mjs; change.CHG_ON 1) only when the engine gave it: score,
+                // threshold and the terms as 0/1. Without it the entry is {p, on} exactly as before.
+                x.sig[s] = det.wait ? {p: pos[String(det.wait.id)] ?? 0, on: [...det.wait.on],
+                                       ...(Number.isFinite(det.wait.sc) ? {sc: det.wait.sc, th: det.wait.th, tm: [...det.wait.tm]} : {})}
+                    : null;
                 if (det.change) {
                     const c = det.change;
                     x.chg[s] = {k: c.kind, v: c.via ?? null, f: pos[String(c.from)] ?? 0, t: pos[String(c.to)] ?? 0};

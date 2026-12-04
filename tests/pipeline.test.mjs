@@ -437,6 +437,19 @@ test('pipeline: params.own reaches the clocks: own.OWN_ON 0 counts no own pull t
 });
 
 
+test('pipeline: params.change reaches the clocks', t => {
+    const {plan, updates} = demoUpdates(t, {seed: 7});
+    const off = ridePipe(updates, plan, {change: {CHG_ON: 0}});
+    const on = ridePipe(updates, plan, {change: {CHG_ON: 1}});
+    const via = states => states.map(p => p.rot.change?.via ?? null);
+    assert.ok(!via(off).includes('score'), 'today\'s rule with CHG_ON 0');
+    assert.ok(via(on).includes('score'), `the account made a change: ${JSON.stringify(via(on).filter(Boolean))}`);
+    assert.ok(on.some((p, i) => !isDeepStrictEqual(p.rot, off[i].rot)), 'another ride');
+    // CHG_ON 1 is the default ride (the user's pick, 3 Dec 2026).
+    ridePipe(updates, plan).forEach((p, i) => assert.deepEqual(p, on[i], `update ${i}`));
+});
+
+
 test('pipeline: a bad tree throws from the step', t => {
     const {plan, updates} = demoUpdates(t, {seed: 7});
     const u = updates[0];

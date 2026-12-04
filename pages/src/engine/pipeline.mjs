@@ -68,9 +68,10 @@ export function pipelinePlan(p, plan) {
 //   is false and the error is returned as shadowError for the caller to log once.
 // - `withCue`: whether the wheel cue steps (the mod: true; the runner has no windows: false, the cue passed on).
 // - `params`: the engine settings tree (params.mjs, e.g. {gaps: {GAP_ON_M: 12}}; null = the defaults, which the mod
-//   always runs): checked here, a bad tree throws from the step. The clocks get their six parts (line, signals,
-//   groups, terrain, finish, own), after turnOpts so turnOpts can never replace them; the gap warning its `gaps` part and
-//   its GAP_FINISHERS as `needed` when the plan gives none. The cue reads no setting (cutBehind has no threshold).
+//   always runs): checked here, a bad tree throws from the step. The clocks get their seven parts (line, signals,
+//   groups, terrain, finish, own, change), after turnOpts so turnOpts can never replace them; the gap warning its
+//   `gaps` part and its GAP_FINISHERS as `needed` when the plan gives none. The cue reads no setting (cutBehind has no
+//   threshold).
 // The gap warning and the wheel cue are side modules: a throw in either keeps its state of the last step (p.gaps,
 // p.cue) and stops nothing else (the clocks, the sensors and `self` are this step's, as the mod's tick had them at
 // 847ad81); the first error comes back as sideError.
@@ -152,14 +153,14 @@ export function pipelineStep(p, {now, plan, riderIds, selfId, nearby, grade, ter
 }
 
 
-// turnsStep's `params` of a resolved tree: its six parts, one object per tree (resolveParams is memoised, so a run
+// turnsStep's `params` of a resolved tree: its seven parts, one object per tree (resolveParams is memoised, so a run
 // passing the same tree every step gets the same object).
 const turnPartsOf = new WeakMap();
 function turnParts(R) {
     let parts = turnPartsOf.get(R);
     if (!parts) {
         parts = Object.freeze({line: R.line, signals: R.signals, groups: R.groups, terrain: R.terrain, finish: R.finish,
-                               own: R.own});
+                               own: R.own, change: R.change});
         turnPartsOf.set(R, parts);
     }
     return parts;

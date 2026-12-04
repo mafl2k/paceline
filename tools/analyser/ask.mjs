@@ -14,6 +14,8 @@ import {formatIdentity} from './identity.mjs';
 import {INPUTS_FILE, importAll, openInputs, listViews} from './inputs.mjs';
 import {resolveEngine} from './engines.mjs';
 import {RUNS_FILE, openRuns, runIdentity, listRuns, rescore} from './runs.mjs';
+import {CLASSES, DISTANCES, WAYS, changeSituations, pageTarget, tallyBy, wrongChangesPage} from './changes.mjs';
+import {withStores} from './web/data.mjs';
 import {referenceList, referenceStates, cleanupList, cleanup, addRace} from './refs.mjs';
 import {ELEMENTS, FIGURES, VIEWCHECK_FIELDS, raceContext, isCounted, resolveRun, figuresTable, diffStretches,
         windowRows, viewCheck, viewCheckPairs, viewState, propose, sqlQuery} from './query.mjs';
@@ -35,6 +37,8 @@ const USAGE = `usage: node tools/analyser/ask.mjs <command> [--data <dir>] [--li
   propose --race <r>
   sections --race <r>
   viewcheck --race <r> [--run <A>]
+  changes <run> [--races <key>,<key>...]
+  wrong-changes <run> --out <file.html> [--races <key>,<key>...]
   sql "<SELECT or WITH query>"
   add-race --key <K> --recordings <file> [<file> ...] --plans <SIG>=<file> [<SIG>=<file> ...] [--route <file>]
   refs [--dry]
@@ -56,6 +60,8 @@ const COMMANDS = {
     propose: {args: 0, opts: ['race'], need: ['race']},
     sections: {args: 0, opts: ['race'], need: ['race']},
     viewcheck: {args: 0, opts: ['race', 'run'], need: ['race']},
+    changes: {args: 1, opts: ['races']},
+    'wrong-changes': {args: 1, opts: ['out', 'races'], need: ['out']},
     sql: {args: 1, opts: []},
     'add-race': {args: 0, opts: ['key', 'recordings', 'plans', 'route'], need: ['key', 'recordings', 'plans']},
     refs: {args: 0, opts: ['dry']},
@@ -167,7 +173,7 @@ function limited(head, rows, limit) {
 
 // One output value for the text tables: riders as #k, the gap warning and the waited-for signals shortly, the rest as
 // JSON (cut at 40 characters; --json has it all).
-function show(field, v) {
+export function show(field, v) {
     if (v === null || v === undefined) {
         return '–';
     }
@@ -181,7 +187,8 @@ function show(field, v) {
         return `${v.lv}${v.c ? ' crit' : ''} #${v.p} ${v.m}m`;
     }
     if (field === 'x.sig') {
-        return `#${v.p} ${JSON.stringify(v.on)}`;
+        // With the change account (change.CHG_ON 1) the score over its threshold: `#3 [..] 7.5/10`.
+        return `#${v.p} ${JSON.stringify(v.on)}${Number.isFinite(v.sc) ? ` ${v.sc}/${v.th}` : ''}`;
     }
     const text = JSON.stringify(v);
     return text.length > 40 ? `${text.slice(0, 39)}…` : text;
@@ -259,6 +266,18 @@ function viewsOpt(text) {
 }
 
 
+function racesOpt(text) {
+    if (text === undefined) {
+        return null;
+    }
+    const races = text.split(',').map(k => k.trim());
+    if (races.some(k => !k)) {
+        throw new UsageError('--races needs race keys joined by commas');
+    }
+    return races;
+}
+
+
 async function cmdRun(o, {dataDir, repo, engineDirOf, progress}) {
     let json = null;
     if (o.params !== undefined) {
@@ -288,13 +307,7 @@ async function cmdRun(o, {dataDir, repo, engineDirOf, progress}) {
         throw new UsageError('run: --races or --views, not both');
     }
     const views = viewsOpt(o.views);
-    let races = null;
-    if (o.races !== undefined) {
-        races = o.races.split(',').map(k => k.trim());
-        if (races.some(k => !k)) {
-            throw new UsageError('--races needs race keys joined by commas');
-        }
-    }
+    const races = racesOpt(o.races);
     const {engine} = resolveEngine(o.engine, {repo});
     const identity = formatIdentity({engine, params, modes});
     const r = await runIdentity(identity, {dataDir, repo, views, races, note: o.note ?? null, log: progress, engineDirOf});
@@ -434,6 +447,53 @@ function cmdViewcheck(o, {dataDir, repo, limit}) {
 }
 
 
+// The run <spec> and its changes by distinct situation, from the three stores.
+function situationsOf(o, spec, {dataDir, repo}) {
+    return withStores(dataDir, stores => {
+        if (!stores.runs) {
+            throw new Error(`${RUNS_FILE} does not exist: no run was made yet`);
+        }
+        const run = resolveRun(stores.runs, spec, {dataDir, repo});
+        return {run, ...changeSituations(stores, run.id, {races: racesOpt(o.races)})};
+    });
+}
+
+
+// changes: the tally of a run's changes by class against distance, kind and way, and the account's abreast stretches.
+// Every figure counts a situation once, however many views of a recording saw it.
+function cmdChanges(o, [spec], ctx) {
+    const res = situationsOf(o, spec, ctx);
+    const total = tallyBy(res.tally, ['cls']);
+    const by = (axis, keys) => {
+        const t = tallyBy(res.tally, ['cls', axis]);
+        const cols = [...keys, ...new Set(Object.values(t).flatMap(Object.keys))].filter((k, i, all) => all.indexOf(k) === i);
+        const used = cols.filter(k => CLASSES.some(c => t[c]?.[k]));
+        return table([axis, ...used, 'all'], CLASSES.map(c => [c, ...used.map(k => t[c]?.[k] ?? 0), total[c] ?? 0]));
+    };
+    const text = [runLine('run', res.run),
+                  `${plural(res.situations.length, 'situation')} of ${plural(res.views, 'view')} (a situation once: same recording, 5 s, from and to)`,
+                  ...(res.skipped.length ? [`left out: ${res.skipped.map(s => `${s.view} (${s.why})`).join(', ')}`] : []), '',
+                  ...by('dist', DISTANCES), '', ...by('kind', ['next', 'skip', 'back']), '', ...by('way', [...WAYS, 'none']), ''];
+    const a = res.abreast;
+    text.push(a ? `abreast: ${plural(a.stretches, 'stretch', 'stretches')}, ${a.seconds} s, ${a.ended} ended by a change, ${a.endedRight} of them right`
+                : 'abreast: – (the run has no change account)');
+    return {result: res, text};
+}
+
+
+// wrong-changes: the page of the wrong changes (changes.mjs), written inside the data folder only.
+function cmdWrongChanges(o, [spec], ctx) {
+    const target = pageTarget(o.out, ctx.dataDir);
+    const res = situationsOf(o, spec, ctx);
+    const wrong = res.situations.filter(x => x.cls === 'wrong');
+    // O_NOFOLLOW: never through a link, even one made after pageTarget looked.
+    const flag = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW;
+    fs.writeFileSync(target, wrongChangesPage(res.situations, {runId: res.run.id, identity: res.run.identity}), {flag});
+    const result = {run: res.run, out: path.relative(fs.realpathSync(ctx.dataDir), target), wrong: wrong.length, views: wrong.reduce((m, x) => m + x.views, 0)};
+    return {result, text: [runLine('run', res.run), `${plural(result.wrong, 'wrong situation')} (${plural(result.views, 'view')}) written to ${result.out} in the data folder`]};
+}
+
+
 function cmdSql([query], {dataDir, limit}) {
     const res = sqlQuery(dataDir, query);
     const text = [...limited(res.columns, res.rows.map(r => res.columns.map(c => {
@@ -563,6 +623,10 @@ export async function run(argv, {log = console.log, warn = line => console.error
             out = cmdSections(opts, ctx);
         } else if (command === 'viewcheck') {
             out = cmdViewcheck(opts, ctx);
+        } else if (command === 'changes') {
+            out = cmdChanges(opts, args, ctx);
+        } else if (command === 'wrong-changes') {
+            out = cmdWrongChanges(opts, args, ctx);
         } else if (command === 'add-race') {
             out = cmdAddRace(opts, ctx);
         } else if (command === 'refs') {

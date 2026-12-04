@@ -37,6 +37,8 @@ No output of `ask.mjs` holds a rider name or a Zwift id: riders are plan positio
 - `refs.mjs`: the reference runs, the cleanup of trial runs, `add-race`.
 - `racesfile.mjs`: the one writer of `races.json` (`add-race` and the Ladder page's save): its form, indent and
   trailing newline kept, a backup first, written through a temp file and a rename.
+- `changes.mjs`: the engine's owner changes of a run by distinct situation, and the page of the wrong ones (below).
+- `search-change.mjs`: the change score's weight search (below).
 - `query.mjs`: the query functions (`ask.mjs` and the pages share them).
 - `ask.mjs`: the command tool below.
 - `web/`: the local pages (below): `serve.mjs` the server, `data.mjs`, `pulls.mjs` and `ladder.mjs` what it answers,
@@ -76,6 +78,8 @@ name of the `references` in `races.json`, or an identity. Elements: `countdown`,
 | `add-race`: a new race into `races.json` (a backup copy first) and the input store; builds its reference from the recordings and plans | `ask.mjs add-race --key T30 --recordings a.jsonl b.jsonl.gz --plans P1ABC=plans/P1ABC.json [--route route.json]` |
 | `refs`: the runs kept for good (v0.2.13, every v0.3.x, next's head, the named `references`) and their state: `present`, `stale` (another runner, or counted views missing or stale), `missing`; without `--dry` it runs the missing and stale ones | `ask.mjs refs --dry` |
 | `cleanup`: the trial runs to delete (older than 14 days, or their branch was merged into next or deleted; never a reference); deleted only with `--yes`, with their outputs, the unused engine folders and old `.tmp-*` folders | `ask.mjs cleanup --yes` |
+| `changes`: a run's owner changes (kinds next, skip, back) by distinct situation: the tally of right, wrong and unjudged against the new owner's distance in the line, kind and way, and the change account's abreast stretches (`--races K,K` to count those races only) | `ask.mjs changes next --races T22,F12` |
+| `wrong-changes`: the page of the run's wrong changes, grouped by type, each with a link to the signals page around it; written to `--out`, a `.html` file inside the data folder (a relative path is taken from the data folder, not the working folder; its folder must exist; anything else is refused) | `ask.mjs wrong-changes next --out change-score/wrong-next.html` (after a search made `change-score`), `ask.mjs wrong-changes next --out wrong-changes.html` |
 | `sql`: one read-only `SELECT` or `WITH` query; the positions file is attached as `pos` | `ask.mjs sql "SELECT identity, status FROM runs"` |
 
 A run with settings is named by its identity: the engine (a release tag, or the 12 hex of a commit as `runs` lists it,
@@ -87,6 +91,60 @@ gone figures are left out of the totals (see above); a view of a chaos-only reco
 `add-race` names a recording only by race key and index in its messages (a file name holds the recorder's name), and
 keeps `races.json` in its form (array or `{races, references}`), indent and trailing newline. If the import after the
 write fails, the new entry stays in `races.json`: fix the files and run `import`.
+
+**Changes by distinct situation** (`changes`, `wrong-changes`). Many views (a recorder's own and the made-up ones of the
+other riders) replay one recording, so one situation of the race is seen many times. Here a situation is counted once:
+the same race, recording, 5 s bucket of the change second (`round(s / 5)`), from-rider and to-rider; `views` says how many
+views saw it, the first view in the input store's order (the recorder's own) gives its figures and its link. A view of a
+recording that is excluded or only for the chaos check, and one whose figures are stale or gone, is left out (listed as
+`left out`). Each change is judged as the figures' `changes.wrong` do (`score.mjs` `changeFigures`): right when the
+reference turn's rider at the change second + 5 (else + 10) is the new owner, wrong when not, unjudged on a climb and at
+the race start. `dist` is the new owner's place in the line of the riders present, in plan order, seen from the old owner:
+`next`, `next+1`, `next+2`, `far`, or `back` (the rider before the old owner). Per situation also: the ladder's due rider,
+the seconds the change was held and whether the next change went back to the old owner, the new owner's power in percent
+of his plan watts and his metres ahead of the old owner over the 3 s up to the change, and, for a right change, how many
+seconds after the start of the reference turn it came (`lagS`). `abreast` counts the stretches (consecutive seconds with
+the account's abreast term on, `x.sig.tm[8]`; each once), their seconds, how many ended in a change within 2 s and how
+many of those were right; `–` for a run without the account. The page groups the wrong ones by type: `traffic / drafting`
+(traffic ahead by the reference, or the new owner's draft over 30 W), `early` (his real turn follows), `interjection
+followed` (he was in front by the reference for a moment, the engine went back), `interjection followed, then held`,
+`blip without a reference front` and `other`. Its links open the signals page on `http://localhost:8799` (your own
+server: `serve.mjs --port 8799`) with run #id on both sides and side B. The page holds positions and view ids only; like
+everything the tools write it stays inside the data folder.
+
+**The change score's weight search** (`search-change.mjs`, not part of `ask.mjs`).
+`node tools/analyser/search-change.mjs --engine <commit> [--races F12,T12,H12,F19,T22,Z17] [--data <dir>] [--out <dir>]`
+runs the baseline (no settings: the engine's defaults; today's rule only for an engine whose `CHG_ON` default is 0,
+those before 3 Dec 2026) and up to 27 candidate sets of the settings module `change` on the training
+races (by default the six above), each as a full engine run named by its identity,
+`<12 hex>|change.CHG_ON=1|change.W_WEAK=-4` (only the keys that differ from the engine's own defaults are listed), so the
+runs stay in the run store and `figures`, `changes` and the pages can look at any of them. The sets are the defaults with
+`CHG_ON 1`, then one key changed at a time: `P_NEXT1`, `P_NEXT2`, `P_BACK`, `W_FRONT` and `W_POWER` times 0.5 and
+1.5, `P_FAR` -2 and 2, `W_WEAK` -1 and -4, `W_ABREAST` -2 and -5, `W_DRAFTFRONT` -1 and -5, `W_COMPRESS` and `W_FROMBACK` 0 and -1, `THRESHOLD` 8
+and 12, `DECAY` 0.8 and 0.95 (`P_FAR` is 0 by default, where a factor would give the default again, so it takes
+the two values). A value that is the engine's default already is left out (with the defaults since 3 Dec 2026 `W_WEAK` -4 and
+`W_COMPRESS` -1, so 25 sets), and a set whose identity an earlier one has is not run twice: no two sets have the same
+identity. A run that is done is not run again: a search that stopped
+can be started again and only runs what is missing. Expect minutes per set.
+
+Each run's changes are counted by distinct situation (above) over the chosen races: `wrong` (every wrong change),
+`rightNext` (right changes of distance `next`), `rightJump` (right changes of any other distance), `stalls` (`score.mjs`
+`stalls`, summed over the run's counted views), `pullerFlat` (pooled over the same views as the `figures` totals
+pool it) and `lagJump` (the median `lagS` of the right changes that are not `next`). A set **fails** when it has more
+wrong changes of distance `next` than the baseline, when the median `lagS` of its right `next` changes is more than 1 s
+above the baseline's (a set with no right `next` change has no lag to compare), when it has fewer right `next` changes
+than 98 % of the baseline's (rounded down: the plan's next not worse), when it has more `stalls` than the baseline, or
+when the old owner holding the front alone levels its account at or below `THRESHOLD` (`W_FRONT / (1 − DECAY)`, from
+the set over the engine's defaults: the display can stick; known before the run, the set is run all the same). `why`
+names each reason. Passing sets are ranked by `wrong`
+(fewest first), then `pullerFlat` (highest first), then `lagJump` (smallest first), the failing ones follow in the
+order of the list. The search ranks; the user picks the final set.
+
+It writes `search-<YYYYMMDD-HHMM>.json` (the raw figures, tallies and the ranking) and `.md` (the baseline first, then every
+set with pass or fail and why, its figures, its identity and its abreast line) into `change-score/` of the data folder, or
+`--out` (a folder inside the data folder, a relative path taken from the data folder: `--out change-score/try2`; the
+folder is checked before the first run, so a wrong one costs nothing).
+Positions only, like everything the tools write.
 
 ## Pages
 
@@ -132,7 +190,7 @@ run of `next` yet, the view not in it) is that side's error; the other side stil
 | Page | Shows |
 | --- | --- |
 | `countdown` | the plan ladder (who the plan had due, as on the ladder page) above who really led (reference front) and the puller the windows show, the three also as one staircase (ladder grey, front dashed, puller red: a blip is a red spike off the stairs), provisional, countdown to my pull beside the reference countdown of my position and their difference (the score's countdown error, every second outside my pull), my pull and its elapsed time, chaos |
-| `signals` | the change signals the turn clocks wait on before a new front rider becomes the puller, beside the plan ladder, the front and the puller (and their staircase), and how each owner change was decided (band: signals agreed, the fallback (8 s for the plan's next, 20 s for anyone else), no data so today's rule, signals off or a real hill, or another kind such as a first owner); the start page counts the wrong changes and those of them made by the fallback (judged by the reference turn 5 s on, not on climbs; '–' for an engine from before 2 Dec 2026, which does not say how it decided) |
+| `signals` | the change signals the turn clocks wait on before a new front rider becomes the puller, beside the plan ladder, the front and the puller (and their staircase), and how each owner change was decided (band: signals agreed, the fallback (8 s for the plan's next, 20 s for anyone else), no data so today's rule, signals off or a real hill, the change account's points (`score`, a run with `change.CHG_ON` 1), or another kind such as a first owner); for such a run four more lanes, also in a window where nothing waits (empty and off there): `change score` (the account's points while a change waits, its threshold dashed: the one the run stored, else the identity's `change.THRESHOLD`, else the default 10), `weak power`, `draft at front` and `abreast` (its terms on; missing for a run without the account: the server sends per side whether the stored run has a score or a change made by it anywhere in the view, so a run of an engine with the account on by default, whose identity has no `change.CHG_ON`, draws them too; `change.CHG_ON=1` in the identity counts as well); the start page counts the wrong changes and those of them made by the fallback (judged by the reference turn 5 s on, not on climbs; '–' for an engine from before 2 Dec 2026, which does not say how it decided) |
 | `line` | who the engine takes out of the line, shows below it or hanging, who a gap cut off, the reference's traffic, my gap to the wheel, each rider's gap |
 | `gap` | the gap warning (stage, the rider behind the gap, his gap, power and draft), the reference's drops, each rider's gap |
 | `groups` | the road groups the engine sees, the reference group, the time rider, each rider's group |

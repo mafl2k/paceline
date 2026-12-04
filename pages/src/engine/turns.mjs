@@ -21,6 +21,7 @@ export {groupsDet} from './groups.mjs';
 import {afterHill} from './turntable.mjs';
 export {turnTable, tableStarted, turnDet, finDet, terrainDet} from './turntable.mjs';
 import {changeSignals, changeObs, SIG_FALLBACK_MS} from './signals.mjs';
+import {scoreTakes, CHG_ON} from './changescore.mjs';
 import {initialLiveTerrain, liveTerrainStep, groupValues} from './terrainlive.mjs';
 import {initialLead, leadStep, changeRate} from './changerate.mjs';
 export {changeRate, FRONT_HOLD_S, RATE_WIN_S, RATE_MIN_S} from './changerate.mjs';
@@ -63,7 +64,7 @@ export function initialTurns() {
         chain: [], frontId: null, seen: {}, present: [], still: {still: false, since: null}, rolledAt: null,
         startAt: null, locked: false, startFront: null, startFound: false, over: false, finish: false,
         alone: false, climb: initialClimb(), hill: initialHill(), run: {n: 0, at: null},
-        wait: null,                // {id, on, obs}: the front rider waiting on the change signals, else null
+        wait: null,                // {id, on, obs (, sc, th, tm: the change score)}: the front rider waiting, else null
         live: null, lead: initialLead(), fronts: [],    // live terrain (terrainMode 'live'); live front switches
         fin: null, endGaps: {onlyCritical: false, sprint: false},   // finishRule 'score' (finishscore.mjs)
     };
@@ -135,12 +136,11 @@ function done(st, prev, plan, selfId, ownParams = null) {
 // sampleT), the in-line score's drafts and ages, and the step before's power for the power filter and the finish
 // score's group power; `muted` (outside a TTT event) and `planned` (a plan is loaded) gate the in-line score
 // (inline.mjs inlineGate) as they gated the gap state. No gap state: the clocks read no side module. `filter` (the
-// power filter, off; the replay sets it) and
-// `signals` (the change signals, on: true | false | {toOut, fromWind, fromWindShare, fromIn, posM,
-// fallbackMs} to override signals.mjs's values; with it the power filter is not used). On by default like
-// turnsStatus's `provisional`, so the mod (paceline.mjs passes no `signals`) and replays without a flag run
-// them (user, 27 Nov 2026: "Yes, s2 or s3", fallback 8 s; replay over all races, puller right 93.75 ->
-// 95.52 %). false = today's rule (3 s for the plan's next, 20 s for anyone else). `terrainMode` 'live' (27 Nov
+// power filter, off; the replay sets it) and `signals` (the change signals, on: true | false | {toOut, fromWind,
+// fromWindShare, fromIn, posM, fallbackMs} to override signals.mjs's values; with it the power filter is not used). On
+// by default like turnsStatus's `provisional`, so the mod (paceline.mjs passes no `signals`) and replays without a flag
+// run them (user, 27 Nov 2026: "Yes, s2 or s3", fallback 8 s; replay over all races, puller right 93.75 -> 95.52 %).
+// false = today's rule (3 s for the plan's next, 20 s for anyone else). `terrainMode` 'live' (27 Nov
 // 2026: "live signals primary"): the hill from terrainlive.mjs; 'profile' = the route profile's hill (the old
 // rule). `hillEnd`: the climb display can end on the hill once the change rate is back (climbdisplay.mjs);
 // false = the display stays to the hill's end. Both on by default like `signals`, so the mod (paceline.mjs
@@ -155,9 +155,9 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
                                  planned = plan != null, sensors = null, filter = false, signals = true,
                                  terrainMode = 'live', hillEnd = true, finishRule = 'score', finishOpts = null,
                                  params = null}) {
-    // `params` (engine settings, params.mjs): {line, signals, groups, terrain, finish, own}, each part this run's values by
-    // constant name (not validated here: pipelineStep does). The old `signals` object and `finishOpts` set the same
-    // things; both forms for one part is an error, but only for a non-empty part (pipelineStep passes all six).
+    // `params` (engine settings, params.mjs): {line, signals, groups, terrain, finish, own, change}, each part this run's
+    // values by constant name (not validated here: pipelineStep does). The old `signals` object and `finishOpts` set the
+    // same things; both forms for one part is an error, but only for a non-empty part (pipelineStep passes all seven).
     const P = params ?? {};
     const given = o => !!o && Object.keys(o).length > 0;
     if (given(P.signals) && signals && typeof signals === 'object') {
@@ -286,8 +286,7 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
     if (locked) {
         return done(st, prev, plan, selfId, P.own);
     }
-    // How long he holds the front, for the holds: not the time in the start lock (his clock still runs from
-    // his real since).
+    // How long he holds the front, for the holds: not the time in the start lock (his clock still runs from his real since).
     const unlock = st.startAt == null ? -Infinity : st.startAt + START_LOCK_MS;
     const held = f == null ? 0 : now - Math.max(st.fr.since, unlock);
     const owner = st.front.puller;
@@ -351,16 +350,15 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
     const rate = hillEnd && real ? changeRate(st, plan, {now, startAt: st.startAt ?? st.rolledAt}) : null;
     Object.assign(st, climbStep(st, {now, plan, f, holds: held >= NEXT_HOLD_MS, held, clearNeed: clearMs(plan, f),
                                      owner, isNext, returning, real, late, presentIds: avail(st), hillEnd, rate}));
-    // 8. Owner rules (not during the climb display, nor right after my own start). The power filter
-    // (switchable, off): the plan's next is decided once per front stint at FILTER_AT_MS, and a soft
-    // next (softNext) waits OTHER_HOLD_MS.
-    // The change signals (`signals`, spec docs/superpowers/specs/2026-11-26-paceline-change-signals-
-    // design.md), off the real hill, for a front rider who is not the first owner nor the last one back:
-    // after NEXT_HOLD_MS he owns once the signals agree (signals.mjs changeSignals: s1 and s4 and (s2 or
-    // s3), user, 27 Nov 2026); computable but never ok, after the fallback (fallbackMs, SIG_FALLBACK_MS, for the plan's
-    // next, OTHER_HOLD_MS else); not computable, today's rule. st.wait: why he waits; st.go: how he took over (the change's
-    // `via`, 2 Dec 2026). Why (26 Nov 2026): a rider beside the puller, still in his draft, became owner after 3 s (20 s
-    // off plan) though nothing changed hands; a later change costs the countdown nothing (clock from st.fr.since).
+    // 8. Owner rules (not during the climb display, nor right after my own start). The power filter (switchable, off):
+    // the plan's next is decided once per front stint at FILTER_AT_MS, and a soft next (softNext) waits OTHER_HOLD_MS.
+    // The change signals (`signals`, spec docs/superpowers/specs/2026-11-26-paceline-change-signals-design.md), off the
+    // real hill, for a front rider who is not the first owner nor the last one back: after NEXT_HOLD_MS he owns once the
+    // signals agree (signals.mjs changeSignals: s1 and s4 and (s2 or s3), user, 27 Nov 2026); computable but never ok,
+    // after the fallback (fallbackMs, SIG_FALLBACK_MS, for the plan's next, OTHER_HOLD_MS else); not computable, today's
+    // rule. st.wait: why he waits; st.go: how he took over (the change's `via`, 2 Dec 2026). Why (26 Nov 2026): a rider
+    // beside the puller, still in his draft, became owner after 3 s (20 s off plan) though nothing changed hands; a later
+    // change costs the countdown nothing (clock from st.fr.since).
     if (!st.disp && !st.change) {
         const useFilter = filter && !signals;
         const stint = x => x?.id === f && x.since === st.fr.since;
@@ -368,7 +366,7 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
             st.soft = {id: f, since: st.fr.since, v: softNext(sensors, plan, f, owner, now)};
         }
         const nextHold = !useFilter ? NEXT_HOLD_MS : stint(st.soft) && st.soft.v ? OTHER_HOLD_MS : FILTER_AT_MS;
-        // Whether the front rider f (not the owner) takes over now.
+        // Whether the front rider f (not the owner) takes over now; with change.CHG_ON 1 the account decides (st.chg).
         const takes = () => {
             if (!signals || real) {
                 st.go = 'rule';
@@ -377,16 +375,18 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
             if (held < NEXT_HOLD_MS) {
                 return false;
             }
-            const opts = signals === true ? {} : signals;
-            const sigHist = freshHistory(sensors, {now});
+            const opts = signals === true ? {} : signals, sigHist = freshHistory(sensors, {now});
             const sg = changeSignals(sigHist, {now, from: owner, to: f, fromSince: st.front.since, opts, params: P.signals});
-            const go = sg.computable ?
+            const planWatts = plan?.riders?.find(r => r.id === f)?.watts;
+            const acc = (P.change?.CHG_ON ?? CHG_ON) !== 1 ? null : scoreTakes(st.chg, {hist: sigHist, now, plan, from: owner,
+                to: f, since: st.fr.since, sig: sg, planWatts, presentIds: avail(st), out: st.out, params: P.change});
+            const go = acc ? acc.go : sg.computable ?
                 sg.ok || held >= (isNext(f) ? opts.fallbackMs ?? P.signals?.SIG_FALLBACK_MS ?? SIG_FALLBACK_MS : OTHER_HOLD_MS) :
                 held >= (isNext(f) ? NEXT_HOLD_MS : OTHER_HOLD_MS);
-            st.go = !go ? null : !sg.computable ? 'nodata' : sg.ok ? 'signals' : 'fallback';
+            st.go = !go ? null : acc ? 'score' : !sg.computable ? 'nodata' : sg.ok ? 'signals' : 'fallback';
+            Object.assign(st, acc && {chg: acc.chg});
             // obs: the change's watts and speed, observed only (changeObs; user, 26 Nov 2026: "nur zum beobachten").
-            const planWatts = plan?.riders?.find(r => r.id === f)?.watts;
-            st.wait = go ? null : {id: f, on: sg.on, obs: changeObs(sigHist, {now, from: owner, to: f, planWatts, params: P.signals})};
+            st.wait = go ? null : {id: f, on: sg.on, obs: changeObs(sigHist, {now, from: owner, to: f, planWatts, params: P.signals}), ...acc?.wait};
             return go;
         };
         if (owner == null) {

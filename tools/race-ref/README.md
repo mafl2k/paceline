@@ -146,11 +146,14 @@ node tools/race-ref/score.mjs . <reference.json> <recording.jsonl[.gz]> [--plan 
   default is `fixed`, a checkout without the score, or the old adapter), one line on stderr says
   the options were not used and why.
 - `--set <module>.<KEY>=<number>` (repeatable) and `--params=<json>`: the engine settings, one
-  tree of every decision constant of seven engine modules (`pages/src/engine/params.mjs`): `line`
+  tree of every decision constant of eight engine modules (`pages/src/engine/params.mjs`): `line`
   (`inline.mjs`, the main chain's own line), `signals` (`signals.mjs`), `gaps` (`gaps.mjs`, the
   gap warning), `groups` (`groups.mjs`), `terrain` (`terrainlive.mjs`, plus `SCORE_MAX`),
-  `finish` (`finishscore.mjs`) and `own` (`ownpull.mjs`, the own pull time; `own.OWN_ON=0` gives the
-  plan's countdown, `own.OWN_N` is a whole number from 2 to 5), each keyed by the constants' own names, for example
+  `finish` (`finishscore.mjs`), `own` (`ownpull.mjs`, the own pull time; `own.OWN_ON=0` gives the
+  plan's countdown, `own.OWN_N` is a whole number from 2 to 5) and `change` (`changescore.mjs`, the
+  change account; it decides owner changes by default since 3 Dec 2026, `change.CHG_ON=0` gives the
+  rule before it back),
+  each keyed by the constants' own names, for example
   `--set gaps.GAP_ON_M=12 --set line.LINE_ON_M=8` or
   `--params='{"gaps":{"GAP_ON_M":12},"line":{"LINE_ON_M":8}}'`. A key left out keeps its default;
   derived values follow (`FIN_MAX` from `FIN_SCORE`, `SCORE_MAX` from `SCORE_IN`). A `--set` value
@@ -167,14 +170,14 @@ node tools/race-ref/score.mjs . <reference.json> <recording.jsonl[.gz]> [--plan 
   `pipeline.mjs` exports `PIPELINE_PARAMS` takes them, through its engine pipeline: an older
   checkout (v0.2.13, v0.3.x, anything before), a commit that has `params.mjs` but does not read it
   yet, `--hand` and `--core rotation` refuse them, and so does a part the run switches off
-  (`signals.*` with `--no-signals`, `finish.*` with `--finish=fixed`, `terrain.*` with
+  (`signals.*` and `change.*` with `--no-signals`, `finish.*` with `--finish=fixed`, `terrain.*` with
   `--terrain=profile`). The run works on a copy of the tree, so one object changed between two
   runs gives each run its own values.
   Things to know when choosing settings: `line.LINE_FINISHERS` is also the road groups' time-rider
   count (the time rider is the `needed`-th of the team); `line.LINE_FINISHERS` and
   `gaps.GAP_FINISHERS` count only when the plan gives no minimum finishers (the plan's number wins);
   `GAP_CLOSE_STEPS` of 4 or more at 1 Hz exceeds `GAP_CLOSE_SPAN_MS` (3200), so set both; and
-  constants outside the seven modules do not follow their twins: `TURN_CHAIN_M` and
+  constants outside the eight modules do not follow their twins: `TURN_CHAIN_M` and
   `TURN_PRESENT_MS` (turns.mjs, the twins of `GROUP_LINK_M` and `GROUP_HOLD_MS`), `CLIMB_GAP_M`
   (climbdisplay.mjs, the twin of `LINE_HILL_ON_M`) and climbdisplay's own `RATE_MAX` (the twin of
   `finish.RATE_MAX`).
@@ -269,8 +272,9 @@ One for the owner changes (2 Dec 2026, "puller detection is important"; null wit
 `out.x.chg`):
 
 - `changes`: `{n, wrong, unjudged, ways}`, the engine's owner changes; `ways` = `{signals, fallback, nodata, rule,
-  other: {n, wrong}}` by how each was decided (turns.mjs `st.go`; other: first owner, start, return, my own start,
-  the climb display), null for an engine from before 2 Dec 2026 that does not say. A change is wrong when the
+  score, other: {n, wrong}}` by how each was decided (turns.mjs `st.go`; `score`: the change account of
+  `changescore.mjs`, a run with `change.CHG_ON` 1; other: first owner, start, return, my own start, the climb
+  display), null for an engine from before 2 Dec 2026 that does not say. A change is wrong when the
   reference turn holding its second + 5 s (else + 10 s) has another rider; on reference climbs and where no turn
   holds those seconds it is unjudged, and so is the race start (`start`, plan #1 at the roll-off: a fixed rule,
   right at the first real change).

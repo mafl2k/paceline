@@ -120,6 +120,7 @@ svg .band.k-chg-signals { fill: var(--p3); fill-opacity: 0.35; }
 svg .band.k-chg-fallback { fill: var(--serious); fill-opacity: 0.55; }
 svg .band.k-chg-nodata { fill: var(--wash); fill-opacity: 0.35; }
 svg .band.k-chg-rule { fill: var(--p1); fill-opacity: 0.3; }
+svg .band.k-chg-score { fill: var(--p4); fill-opacity: 0.35; }
 svg .band.k-chg-other { fill: var(--p7); fill-opacity: 0.3; }
 svg .band.k-unjudged { fill: var(--wash); }
 svg .band.muted { fill: var(--muted); fill-opacity: 0.18; stroke: var(--muted); stroke-opacity: 0.5; stroke-dasharray: 2 2; }

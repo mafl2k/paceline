@@ -1,4 +1,4 @@
-// The engine settings tree (pages/src/engine/params.mjs) and the DEFAULTS of the seven modules it covers.
+// The engine settings tree (pages/src/engine/params.mjs) and the DEFAULTS of the eight modules it covers.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as line from '../pages/src/engine/inline.mjs';
@@ -8,10 +8,11 @@ import * as groups from '../pages/src/engine/groups.mjs';
 import * as terrain from '../pages/src/engine/terrainlive.mjs';
 import * as finish from '../pages/src/engine/finishscore.mjs';
 import * as own from '../pages/src/engine/ownpull.mjs';
+import * as change from '../pages/src/engine/changescore.mjs';
 import {RATE_MAX} from '../pages/src/engine/climbdisplay.mjs';
 import {PARAM_DEFAULTS, checkParams, resolveParams} from '../pages/src/engine/params.mjs';
 
-const MODULES = {line, signals, gaps, groups, terrain, finish, own};
+const MODULES = {line, signals, gaps, groups, terrain, finish, own, change};
 
 test('params: every module\'s DEFAULTS equals its exported constants', () => {
     for (const [name, mod] of Object.entries(MODULES)) {
@@ -27,7 +28,7 @@ test('params: every module\'s DEFAULTS equals its exported constants', () => {
             }
         }
     }
-    assert.deepEqual(Object.keys(PARAM_DEFAULTS), ['line', 'signals', 'gaps', 'groups', 'terrain', 'finish', 'own']);
+    assert.deepEqual(Object.keys(PARAM_DEFAULTS), ['line', 'signals', 'gaps', 'groups', 'terrain', 'finish', 'own', 'change']);
 });
 
 test('params: DEFAULTS list what they should', () => {
@@ -96,7 +97,7 @@ test('params: terrain accepts SCORE_MAX', () => {
 });
 
 test('params: an empty or missing tree resolves to empty parts', () => {
-    const empty = {line: {}, signals: {}, gaps: {}, groups: {}, terrain: {}, finish: {}, own: {}};
+    const empty = {line: {}, signals: {}, gaps: {}, groups: {}, terrain: {}, finish: {}, own: {}, change: {}};
     assert.deepEqual(resolveParams(undefined), empty);
     assert.deepEqual(resolveParams(null), empty);
     assert.deepEqual(resolveParams({}), empty);
@@ -159,4 +160,19 @@ test('params: GAP_POWER_MIN above GAP_POWER_N is an error naming both (merged ov
     // another module's tree, or none of the two keys, is not looked at
     assert.deepEqual(checkParams({line: {LINE_ON_M: 8}}), {line: {LINE_ON_M: 8}});
     assert.deepEqual(checkParams({gaps: {GAP_ON_M: 8}}), {gaps: {GAP_ON_M: 8}});
+});
+
+test('params: change.CHG_ON is 0 or 1, never another number', () => {
+    assert.equal(change.CHG_ON, 1, 'on by default (the user\'s pick, 3 Dec 2026)');
+    for (const ok of [0, 1]) {
+        const tree = {change: {CHG_ON: ok}};
+        assert.equal(checkParams(tree), tree);
+    }
+    for (const bad of [2, -1, 0.5]) {
+        assert.throws(() => checkParams({change: {CHG_ON: bad}}), /change\.CHG_ON must be 0 or 1/, String(bad));
+    }
+    assert.throws(() => checkParams({change: {CHG_ON: '1'}}), /change\.CHG_ON/);
+    assert.throws(() => resolveParams({change: {CHG_ON: 2}}), /change\.CHG_ON must be 0 or 1/);
+    assert.deepEqual(resolveParams({change: {THRESHOLD: 8}}).change, {THRESHOLD: 8});
+    assert.throws(() => checkParams({change: {THRESHOLDS: 8}}), /change\.THRESHOLDS/);
 });

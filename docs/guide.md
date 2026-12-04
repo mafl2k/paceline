@@ -614,15 +614,22 @@ When the order breaks, Paceline does not go quiet. Every change at the front is 
 countdown goes on from the new puller. A change that was not the planned one moves the clock once,
 and that is all.
 
-- Who takes over: a rider in front takes over once the road shows a real change, at the earliest
-  after 3 seconds in front. He rides in the wind, the last puller has dropped back behind him (at
-  least 3 m), and the last puller rode in the wind on his pull or sits in the draft now. This holds
-  for anyone, so a change off the plan shows within seconds too. A rider who rolls up beside the
-  puller and stays in his draft does not take over on that alone. When the road never shows the
-  change, the plan's next rider in the line takes over after 8 seconds in front and anyone else
-  after 20 seconds. When the last puller has left the group, the new rider only has to ride in the wind.
-  Without enough draft or position data, and on a real climb or descent (also when the countdown
-  runs there), the plain times count: 3 seconds for the plan's next rider, 20 for anyone else. The new puller's time counts from
+- Who takes over: a rider in front takes over once the signs that he really leads add up, at the
+  earliest after 3 seconds in front. Every second in front counts for him, and more when he rides
+  in the wind ahead of the last puller, when the last puller rode in the wind on his pull, sits in
+  the draft now or has left the group, and when his power is near his plan. The plan's next rider
+  in the line starts with the most in his favour, so a clean change to him usually shows after 3
+  seconds; a rider who skips others in the line, or the one who pulled before the last puller,
+  needs more.
+  Other signs hold a change back: power well below his plan, sitting in the draft of a rider
+  outside the team at the front, riding side by side with the last puller, the group bunching up,
+  or a rider who was far back a moment ago. So a rider who only briefly shows at the front, or
+  rolls up beside the puller, does not take over at once. As long as nothing holds him back, a
+  rider who stays in front long enough still takes over; while he sits in the draft of a rider
+  outside the team, rides beside the last puller, or rides well below his plan, he may not take
+  over at all. Without draft or position data fewer signs count, and the change takes longer.
+  On a real climb or descent (also when the countdown runs there), the plain times count: 3
+  seconds for the plan's next rider, 20 for anyone else. The new puller's time counts from
   when he came to the front. In the first minute after the start nobody takes over. A rider in front
   then needs his time after that minute, but his pull time still counts from when he came to the
   front.

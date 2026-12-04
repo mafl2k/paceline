@@ -32,9 +32,12 @@ import {matchFalse, pullList, pullWindow} from '../tools/analyser/web/pulls.mjs'
 import * as pulls from '../tools/analyser/web/static/pages/pulls.js';
 import {ladderData} from '../tools/analyser/web/ladder.mjs';
 import * as ladder from '../tools/analyser/web/static/pages/ladder.js';
+import {DEFAULTS as CHANGE_DEFAULTS} from '../pages/src/engine/changescore.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PAGES = {countdown, line, gap, groups, signals, terrain, finish};
+// The signals page's lanes of the change score's account (x.sig sc, th, tm), in their order.
+const ACCOUNT_LANES = ['change score', 'weak power', 'draft at front', 'abreast'];
 
 
 test('terrainLanes: the hills band and the altitude, under the sections on every page but the terrain page', () => {
@@ -62,8 +65,10 @@ const WIN = {fromS: 100, toS: 219};
 test.before(async () => {
     importAll({dataDir: data.dir});
     const opts = {dataDir: data.dir, engineDirOf: () => ROOT, views: ['X1a']};
-    assert.equal((await runIdentity('v9.9.9', opts)).id, 1);
-    assert.equal((await runIdentity('v9.9.9|gaps.GAP_ON_M=2', opts)).id, 2);
+    // Both runs on today's rule (change.CHG_ON=0; the account is the engine's default since 3 Dec 2026): the pages'
+    // expected lanes are those of runs without the account.
+    assert.equal((await runIdentity('v9.9.9|change.CHG_ON=0', opts)).id, 1);
+    assert.equal((await runIdentity('v9.9.9|change.CHG_ON=0|gaps.GAP_ON_M=2', opts)).id, 2);
     withStores(data.dir, s => {
         for (const element of Object.keys(PAGES)) {
             const q = {element, race: 'X1', view: 'X1a', a: '#1', b: '#2', dataDir: data.dir, repo: ROOT};
@@ -127,8 +132,10 @@ test('every page: A and B give the same lanes (kinds and labels) in the same ord
             for (const n of NAMES) {
                 assert.ok(!text.includes(n), `${name}: ${n}`);
             }
-            // No lane is missing on the fixture: this checkout stores every field.
-            assert.ok(a.every(l => l.kind !== 'missing'), name);
+            // No lane is missing on the fixture: this checkout stores every field. Except the signals page's four
+            // account lanes: the fixture's runs do not set change.CHG_ON, so no second carries a score (an old run's
+            // shape: `missing`, not a lane of zeros; the signals tests pin them).
+            assert.deepEqual(a.filter(l => l.kind === 'missing').map(l => l.label), name === 'signals' ? ACCOUNT_LANES : [], name);
         }
     }
 });
@@ -150,7 +157,8 @@ test('every page: a field a run did not store gives a missing lane in its place,
             assert.deepEqual(a.map(l => l.label), full.map(l => l.label), `${name} ${f}`);
             const gone = a.filter((l, i) => l.kind === 'missing' && full[i].kind !== 'missing');
             assert.ok(gone.length >= 1, `${name}: ${f} null gives a missing lane`);
-            assert.ok(b.every(l => l.kind !== 'missing'), `${name}: B still has ${f}`);
+            assert.ok(b.every(l => l.kind !== 'missing' || (name === 'signals' && ACCOUNT_LANES.includes(l.label))),
+                      `${name}: B still has ${f}`);
             // Only that field's lanes changed.
             a.forEach((l, i) => {
                 // The stair draws the puller too: without pul it loses that line (and only that line).
@@ -506,7 +514,9 @@ test('signals: the reference front, the engine puller, the change waiting, the r
                                 ['band', 'change way (engine)'],
                                 ['flag', 'change waits (engine)'],
                                 ['who', 'new front (waiting)'], ['flag', 's1 new front in wind'], ['flag', 's2 old was in wind'],
-                                ['flag', 's3 old now in draft'], ['flag', 's4 new ahead of old']]);
+                                ['flag', 's3 old now in draft'], ['flag', 's4 new ahead of old'],
+                                ['missing', 'change score'], ['missing', 'weak power'], ['missing', 'draft at front'],
+                                ['missing', 'abreast']]);
     assert.deepEqual(byLabel(a, 'front (reference)').values, d.ref.front);
     assert.deepEqual(byLabel(a, 'puller (engine)').values, d.A.out.pul);
     // The fixture never waits on the signals: x.sig is null in every second. That is a value (nothing waits), not a
@@ -539,7 +549,88 @@ test('signals: the reference front, the engine puller, the change waiting, the r
     n.A.out['x.chg'] = null;
     const na = signals.lanes(n, 'A');
     assert.deepEqual(na.map(l => l.label), a.map(l => l.label));
-    assert.deepEqual(na.map(l => l.kind), ['who', 'who', 'who', 'stair', 'missing', 'missing', 'missing', 'missing', 'missing', 'missing', 'missing']);
+    assert.deepEqual(na.map(l => l.kind), ['who', 'who', 'who', 'stair', 'missing', 'missing', 'missing', 'missing', 'missing',
+                                           'missing', 'missing', 'missing', 'missing', 'missing', 'missing']);
+});
+
+
+test('signals: the change account: its score, the threshold dashed and the terms weak power, draft at front and abreast', () => {
+    const d = copy(WHOLE.signals);
+    // The fixture's runs set no change.CHG_ON: no second has a score, so the four lanes are missing (an old run), on both sides.
+    for (const side of ['A', 'B']) {
+        const lanes = signals.lanes(d, side);
+        assert.deepEqual(lanes.slice(-4).map(l => [l.kind, l.label]), ACCOUNT_LANES.map(l => ['missing', l]), side);
+    }
+    // x.sig carries {p, on} only: still no account, whatever else it holds.
+    const old = copy(d);
+    old.A.out['x.sig'][10] = {p: 3, on: [true, false, null, true]};
+    assert.deepEqual(signals.lanes(old, 'A').slice(-4).map(l => l.kind), ['missing', 'missing', 'missing', 'missing']);
+    // Hand-made: 10 waits with score 7.5 of 10, only weak on; 11 with 12.3 (the second of the change), draftFront and
+    // abreast on; 12 nothing waits. tm is changescore.mjs TERMS: front s1 s2 s3 s4 power weak draftFront abreast ...
+    const tm = on => ['front', 's1', 's2', 's3', 's4', 'power', 'weak', 'draftFront', 'abreast', 'compress', 'fromBack', 'oldGone']
+        .map(t => (on.includes(t) ? 1 : 0));
+    const h = copy(d);
+    h.A.out['x.sig'][10] = {p: 3, on: [true, false, null, true], sc: 7.5, th: 10, tm: tm(['front', 'weak'])};
+    h.A.out['x.sig'][11] = {p: 0, on: [true, true, true, true], sc: 12.3, th: 10, tm: tm(['front', 'draftFront', 'abreast'])};
+    const a = signals.lanes(h, 'A');
+    assert.deepEqual(shape(a).slice(-4), [['value', 'change score'], ['flag', 'weak power'], ['flag', 'draft at front'], ['flag', 'abreast']]);
+    const score = byLabel(a, 'change score');
+    assert.deepEqual([10, 11, 12, 9].map(s => score.values[s]), [7.5, 12.3, null, null], 'null where nothing waits');
+    assert.equal(score.values.length, d.N);
+    assert.equal(score.dashed, 10, 'the threshold');
+    const at = (label, s) => byLabel(a, label).values[s];
+    assert.deepEqual([10, 11, 12].map(s => at('weak power', s)), [1, 0, 0]);
+    assert.deepEqual([10, 11, 12].map(s => at('draft at front', s)), [0, 1, 0]);
+    assert.deepEqual([10, 11, 12].map(s => at('abreast', s)), [0, 1, 0]);
+    // The other side has no account: its four lanes are missing, in the same places (A and B give the same labels).
+    const b = signals.lanes(h, 'B');
+    assert.deepEqual(shape(b).map(x => x[1]), shape(a).map(x => x[1]));
+    assert.deepEqual(b.slice(-4).map(l => l.kind), ['missing', 'missing', 'missing', 'missing']);
+    // The lanes before them are the same as without the account.
+    assert.deepEqual(a.slice(0, 3), signals.lanes(d, 'A').slice(0, 3));
+    for (const l of a) {
+        assert.ok(l.label.length <= 22, l.label);
+    }
+});
+
+
+test('signals: a run with the account (change.CHG_ON=1 in its identity) gives the four lanes in a window without a wait', () => {
+    const d = copy(WHOLE.signals);
+    // Side A is a run with the account, but nothing waits in the window: no second has a score. A window of nulls is a
+    // value (off, null), not a field the run did not store (ruling of 3 Dec 2026).
+    d.A.run = {...d.A.run, identity: 'v9.9.9|change.CHG_ON=1'};
+    assert.ok(d.A.out['x.sig'].every(v => v === null || !Number.isFinite(v?.sc)));
+    const a = signals.lanes(d, 'A');
+    assert.deepEqual(shape(a).slice(-4), [['value', 'change score'], ['flag', 'weak power'], ['flag', 'draft at front'], ['flag', 'abreast']]);
+    assert.deepEqual(byLabel(a, 'change score').values, new Array(d.N).fill(null));
+    for (const label of ['weak power', 'draft at front', 'abreast']) {
+        assert.deepEqual(byLabel(a, label).values, new Array(d.N).fill(0), label);
+    }
+    // The threshold: none stored in the window, none in the identity: the engine's default.
+    assert.equal(byLabel(a, 'change score').dashed, CHANGE_DEFAULTS.THRESHOLD);
+    assert.equal(byLabel(a, 'change score').dashed, 10);
+    assert.equal(signals.DEFAULT_THRESHOLD, CHANGE_DEFAULTS.THRESHOLD, 'the page\'s copy of the default');
+    // The identity's change.THRESHOLD when no second stores one; a stored th wins over it.
+    const t = copy(d);
+    t.A.run.identity = 'v9.9.9|change.CHG_ON=1|change.DECAY=0.95|change.THRESHOLD=12';
+    assert.equal(byLabel(signals.lanes(t, 'A'), 'change score').dashed, 12);
+    t.A.out['x.sig'][10] = {p: 3, on: [true, false, null, true], sc: 7.5, th: 11, tm: new Array(12).fill(0)};
+    assert.equal(byLabel(signals.lanes(t, 'A'), 'change score').dashed, 11);
+    // Side B is an old run (no change.CHG_ON in its identity, nothing stored): still missing; A and B the same labels.
+    const b = signals.lanes(d, 'B');
+    assert.deepEqual(b.slice(-4).map(l => [l.kind, l.label]), [['missing', 'change score'], ['missing', 'weak power'],
+                                                               ['missing', 'draft at front'], ['missing', 'abreast']]);
+    assert.deepEqual(b.map(l => l.label), a.map(l => l.label));
+    // CHG_ON=0 in the identity is no account; nor is a CHG_ON=10 or a module named otherwise.
+    for (const identity of ['v9.9.9|change.CHG_ON=0', 'v9.9.9|change.CHG_ON=10', 'v9.9.9|xchange.CHG_ON=1']) {
+        const o = copy(d);
+        o.A.run.identity = identity;
+        assert.deepEqual(signals.lanes(o, 'A').slice(-4).map(l => l.kind), ['missing', 'missing', 'missing', 'missing'], identity);
+    }
+    // A run with the account that did not store x.sig at all: missing all the same.
+    const n = copy(d);
+    n.A.out['x.sig'] = null;
+    assert.deepEqual(signals.lanes(n, 'A').slice(-4).map(l => l.kind), ['missing', 'missing', 'missing', 'missing']);
 });
 
 
@@ -553,6 +644,7 @@ test('signals: the change way band: each change from its second to the next, by 
     c[70] = {k: 'next', v: 'fallback', f: 3, t: 4};
     c[90] = {k: 'skip', v: 'nodata', f: 4, t: 1};
     c[95] = {k: 'next', v: 'rule', f: 1, t: 2};
+    c[110] = {k: 'next', v: 'score', f: 2, t: 3};
     const band = byLabel(signals.lanes(d, 'A'), 'change way (engine)');
     assert.equal(band.kind, 'band');
     assert.deepEqual(band.sections, [
@@ -560,7 +652,14 @@ test('signals: the change way band: each change from its second to the next, by 
         {kind: 'chg-signals', fromS: 40, toS: 70, label: '#2→#3 signals'},
         {kind: 'chg-fallback', fromS: 70, toS: 90, label: '#3→#4 fallback'},
         {kind: 'chg-nodata', fromS: 90, toS: 95, label: '#4→#1 no data'},
-        {kind: 'chg-rule', fromS: 95, toS: d.N, label: '#1→#2 rule'}]);
+        {kind: 'chg-rule', fromS: 95, toS: 110, label: '#1→#2 rule'},
+        {kind: 'chg-score', fromS: 110, toS: d.N, label: '#2→#3 score'}]);
+    // Its band kind has its own colour, none of the other chg-* kinds' fill.
+    const css = fs.readFileSync(path.join(ROOT, 'tools/analyser/web/static/style.css'), 'utf8');
+    const fillOf = k => css.match(new RegExp(`svg \\.band\\.k-${k} \\{ fill: ([^;]+);`))?.[1];
+    const kinds = ['signals', 'fallback', 'nodata', 'rule', 'other', 'score'].map(k => fillOf(`chg-${k}`));
+    assert.ok(kinds.every(Boolean), kinds.join());
+    assert.equal(new Set(kinds).size, kinds.length, 'a colour of its own');
     // A window: race seconds, the last change runs to the window's end.
     const w = {...d, fromS: 30, toS: 79, A: {...d.A, out: {...d.A.out, 'x.chg': c.slice(30, 80)}}};
     assert.deepEqual(signals.changeSections(w, 'A').map(s => [s.fromS, s.toS]), [[40, 70], [70, 80]]);
@@ -872,6 +971,72 @@ function answers() {
     return made;
 }
 
+// A data folder of its own: run #1 the engine's default (the account on since 3 Dec 2026: its identity has no
+// change.CHG_ON), run #2 today's rule (change.CHG_ON=0, no account stored).
+const own = makeDataDir();
+test.after(() => own.cleanup());
+let ownAccount = null;
+async function accountRuns() {
+    if (!ownAccount) {
+        importAll({dataDir: own.dir});
+        const opts = {dataDir: own.dir, engineDirOf: () => ROOT, views: ['X1a']};
+        assert.equal((await runIdentity('v9.9.9', opts)).id, 1);
+        assert.equal((await runIdentity('v9.9.9|change.CHG_ON=0', opts)).id, 2);
+        ownAccount = own;
+    }
+    return ownAccount;
+}
+const fourKinds = lanes => lanes.slice(-4).map(l => l.kind);
+
+test('signals: a default-on run (no change.CHG_ON in its identity) gives the four lanes in a window without a wait', async () => {
+    await accountRuns();
+    const q = {element: 'signals', race: 'X1', view: 'X1a', a: '#1', b: '#2', dataDir: own.dir, repo: ROOT};
+    const whole = withStores(own.dir, s => elementData(s, q));
+    assert.equal(whole.A.run.identity, 'v9.9.9');
+    assert.ok(whole.A.out['x.sig'].some(w => Number.isFinite(w?.sc)), 'the default run stored the account');
+    // A window of 10 s where nothing waits in run #1.
+    const sig = whole.A.out['x.sig'];
+    const fromS = sig.findIndex((w, i) => i >= 5 && sig.slice(i, i + 10).length === 10 && sig.slice(i, i + 10).every(x => x === null));
+    assert.ok(fromS >= 0, 'the run has 10 s without a wait');
+    const d = withStores(own.dir, s => elementData(s, {...q, fromS, toS: fromS + 9}));
+    assert.ok(d.A.out['x.sig'].every(w => w === null));
+    // The flag is the whole stored run's, sent per side; A and B the same shape.
+    assert.equal(d.A.account, true);
+    assert.equal(d.B.account, false);
+    assert.deepEqual(Object.keys(d.A), Object.keys(d.B));
+    const a = signals.lanes(d, 'A');
+    const b = signals.lanes(d, 'B');
+    assert.deepEqual(shape(a).slice(-4), [['value', 'change score'], ['flag', 'weak power'], ['flag', 'draft at front'], ['flag', 'abreast']]);
+    assert.deepEqual(byLabel(a, 'change score').values, new Array(10).fill(null));
+    assert.equal(byLabel(a, 'change score').dashed, CHANGE_DEFAULTS.THRESHOLD, 'no th stored in the window: the default');
+    // Today's rule (an old run's answer alike): missing.
+    assert.deepEqual(fourKinds(b), ['missing', 'missing', 'missing', 'missing']);
+    assert.deepEqual(b.map(l => l.label), a.map(l => l.label));
+    // An answer without the flag (an older server) keeps the identity and window checks: here missing for A.
+    const old = copy(d);
+    delete old.A.account;
+    assert.deepEqual(fourKinds(signals.lanes(old, 'A')), ['missing', 'missing', 'missing', 'missing']);
+});
+
+test('pulls: the pull window sends the account flag per side; windowLanes gives the four lanes without a wait', async () => {
+    await accountRuns();
+    const q = {race: 'X1', view: 'X1a', a: '#1', b: '#2', dataDir: own.dir, repo: ROOT};
+    const w = withStores(own.dir, s => pullWindow(s, {...q, i: 1}));
+    assert.equal(w.A.account, true);
+    assert.equal(w.B.account, false);
+    assert.deepEqual(Object.keys(w.A), Object.keys(w.B));
+    // Nothing waits in the window (its seconds blanked by hand): the flag still gives A its four lanes.
+    const blank = copy(w);
+    blank.lanes.sigA = blank.lanes.sigA.map(() => null);
+    blank.lanes.chgA = blank.lanes.chgA.map(() => null);
+    const a = pulls.windowLanes(blank, 'A');
+    const b = pulls.windowLanes(blank, 'B');
+    const acc = lanes => lanes.filter(l => ACCOUNT_LANES.includes(l.label)).map(l => [l.kind, l.label]);
+    assert.deepEqual(acc(a), [['value', 'change score'], ['flag', 'weak power'], ['flag', 'draft at front'], ['flag', 'abreast']]);
+    assert.deepEqual(acc(b).map(([k]) => k), ['missing', 'missing', 'missing', 'missing']);
+    assert.deepEqual(b.map(l => l.label), a.map(l => l.label));
+});
+
 test('pulls listRows: one row per reference turn with its rider, length, plan and false pulls; filter false', () => {
     const PL = answers();
     const fp = PL.all.falsePulls;
@@ -1010,13 +1175,15 @@ test('pulls windowLanes: the pull, the reference front, the engine\'s puller and
         ['flag', 'change waits (engine)'],
         ['who', 'new front (waiting)'], ['flag', 's1 new front in wind'], ['flag', 's2 old was in wind'],
         ['flag', 's3 old now in draft'], ['flag', 's4 new ahead of old'],
+        ['missing', 'change score'], ['missing', 'weak power'], ['missing', 'draft at front'], ['missing', 'abreast'],
         ...ks.map(k => ['value', `#${k} power W`]), ...ks.map(k => ['value', `#${k} draft W`]),
         ...ks.map(k => ['value', `#${k} gap m`]), ...ks.map(k => ['value', `#${k} to wheel m`])]);
     for (const l of A) {
         assert.ok(l.label.length <= 22, l.label);
+        // The fixture's runs have no change account: its four lanes are missing (no values), the rest has one per second.
         if (l.kind === 'stair') {
             assert.deepEqual(l.series.map(x => [x.name, x.values.length]), [['ladder', len], ['front', len], ['puller', len]]);
-        } else if (l.kind !== 'band') {
+        } else if (l.kind !== 'band' && l.kind !== 'missing') {
             assert.equal(l.values.length, len, l.label);
         }
     }
@@ -1060,7 +1227,7 @@ test('pulls windowLanes: the A|B toggle flips the engine lanes only; the plan wa
     w.lanes.pulB = w.lanes.pulB.map((v, j) => (j >= 30 && j < 35 ? 3 : v));
     const len = w.toS - w.fromS + 1;
     w.lanes.sigB = new Array(len).fill(null);
-    w.lanes.sigB[25] = {p: 3, on: [true, false, true, null]};
+    w.lanes.sigB[25] = {p: 3, on: [true, false, true, null], sc: 4.5, th: 10, tm: [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]};
     const A = pulls.windowLanes(w, 'A');
     const B = pulls.windowLanes(w, 'B');
     assert.deepEqual(byLabel(B, 'puller (engine)').values.slice(30, 35), [3, 3, 3, 3, 3]);
@@ -1070,6 +1237,9 @@ test('pulls windowLanes: the A|B toggle flips the engine lanes only; the plan wa
     assert.deepEqual(['s1 new front in wind', 's2 old was in wind', 's3 old now in draft', 's4 new ahead of old']
         .map(l => byLabel(B, l).values[25]), [1, 0, 1, 0]);
     assert.equal(byLabel(A, 'change waits (engine)').values[25], 0);
+    // The account rides along: B's score and flags where it waits, A (no account) missing.
+    assert.deepEqual([byLabel(B, 'change score').values[25], byLabel(B, 'change score').dashed, byLabel(B, 'weak power').values[25]], [4.5, 10, 1]);
+    assert.equal(byLabel(A, 'change score').kind, 'missing');
     for (const l of A.filter(x => x.kind === 'value' || x.label.includes('reference'))) {
         assert.deepEqual(byLabel(B, l.label), l, l.label);
     }
@@ -1093,10 +1263,11 @@ test('pulls windowLanes: a side that cannot be had draws no engine lanes and say
     assert.equal(pulls.sideError(w, 'A'), null);
     const A = pulls.windowLanes(w, 'A');
     const B = pulls.windowLanes(w, 'B');
-    assert.ok(!B.some(l => /engine|waiting|^s\d/.test(l.label)), shape(B).join(' '));
+    const engineLane = /engine|waiting|^s\d|^(change score|weak power|draft at front|abreast)$/;
+    assert.ok(!B.some(l => engineLane.test(l.label)), shape(B).join(' '));
     // The stair keeps the ladder and the front; only A's has the puller line.
     const noPuller = l => (l.kind === 'stair' ? {...l, series: l.series.filter(x => x.name !== 'puller')} : l);
-    assert.deepEqual(B, A.filter(l => !/engine|waiting|^s\d/.test(l.label)).map(noPuller), 'the reference and the riders as on A');
+    assert.deepEqual(B, A.filter(l => !engineLane.test(l.label)).map(noPuller), 'the reference and the riders as on A');
     // A run that did not store x.sig: its signal lanes are missing, with their labels in place.
     const old = structuredClone(PL.win1);
     old.lanes.sigB = null;
@@ -1104,6 +1275,7 @@ test('pulls windowLanes: a side that cannot be had draws no engine lanes and say
     assert.deepEqual(shape(ob).map(x => x[1]), shape(pulls.windowLanes(old, 'A')).map(x => x[1]));
     assert.equal(byLabel(ob, 'change waits (engine)').kind, 'missing');
     assert.equal(byLabel(ob, 's1 new front in wind').kind, 'missing');
+    assert.equal(byLabel(ob, 'change score').kind, 'missing');
     assert.equal(byLabel(ob, 'puller (engine)').kind, 'who');
     // A view gone from the input store: no rider lanes.
     const gone = {...structuredClone(PL.win1), riders: []};

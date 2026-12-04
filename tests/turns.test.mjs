@@ -8,6 +8,7 @@ import {alignedPositions, initialClimb} from '../pages/src/engine/rotation.mjs';
 import {gapStep, gapView, initialGaps} from '../pages/src/engine/gaps.mjs';
 import {initialSensors, sensorsStep, stampPull, freshHistory, sampleOwn, consumeOwn, ownPower} from '../pages/src/engine/sensors.mjs';
 import {SIG_FALLBACK_MS} from '../pages/src/engine/signals.mjs';
+import * as CS from '../pages/src/engine/changescore.mjs';
 import * as P0 from './fixtures/before/samplepower.mjs';
 import {powerFeed, KEEP_MS} from './fixtures/before/powerfeed.mjs';
 import {leftGroup} from '../pages/src/engine/finishscore.mjs';
@@ -52,7 +53,10 @@ const names = ids => (ids || []).map(id => NAME[id]);
 // me.altitude (m) is my own row's altitude (left out unless given). `finishRule` (the finish by chaos signals,
 // 'score' by default in the engine since 27 Nov 2026): 'fixed' (the last 500 m) here unless the test gives it, so
 // the tests of the 500 m rule keep pinning it; ENGINE_DEFAULT leaves the key out. `finishOpts` is passed only when
-// given, likewise `params` (the engine settings). `wiring(st)`: gapStep's active and end-gap options from the turn
+// given, likewise `params` (the engine settings). `change` (params.change, the change score; the account is on by
+// default in the engine since 3 Dec 2026): {CHG_ON: 0} (today's rule) here unless the test gives it, merged under
+// `params.change` (the test's keys win), so the tests of today's rule keep pinning it; ENGINE_DEFAULT passes `params`
+// as the test gives it. `wiring(st)`: gapStep's active and end-gap options from the turn
 // state; by default always active, MOD_WIRING as paceline.mjs rotate() passes them. `sensorList(list, s)`: the list the
 // sensors step from (default this step's nearby list; turnsStep gets that list whatever). `flags(s)`: more turnsStep
 // inputs for step s (muted, planned). `gapsOn` false: no gapStep at all (rows' gaps null); turnsStep never reads it.
@@ -64,10 +68,11 @@ const MOD_WIRING = st => ({active: !st.locked && !st.finish && !st.still?.still,
                            quiet: !!st.endGaps?.sprint, onlyCritical: !!st.endGaps?.onlyCritical});
 function ride(script, {plan = mkPlan(), selfIdx = 5, dur = 60, from = 0, terrain = () => undefined, filter = false,
                        init = T.initialTurns, provisional, signals = false, terrainMode = 'profile',
-                       hillEnd = false, finishRule = 'fixed', finishOpts, params, wiring = () => ({active: true}),
-                       sensorList = list => list, flags = () => ({}), gapsOn = true, modWire = false} = {}) {
+                       hillEnd = false, finishRule = 'fixed', finishOpts, params, change = {CHG_ON: 0},
+                       wiring = () => ({active: true}), sensorList = list => list, flags = () => ({}), gapsOn = true, modWire = false} = {}) {
     const riderIds = new Set(plan.riders.map(r => r.id));
     const selfId = plan.riders[selfIdx].id;
+    const P = change === ENGINE_DEFAULT ? params : {...params, change: {...change, ...params?.change}};
     let st = init(T0), gaps = null, sensors = initialSensors(), gapSensors = initialSensors();
     const rows = [];
     for (let s = from; s < from + dur; s++) {
@@ -101,7 +106,7 @@ function ride(script, {plan = mkPlan(), selfIdx = 5, dur = 60, from = 0, terrain
                                    ...(hillEnd === ENGINE_DEFAULT ? {} : {hillEnd}),
                                    ...(finishRule === ENGINE_DEFAULT ? {} : {finishRule}),
                                    ...(finishOpts === undefined ? {} : {finishOpts}),
-                                   ...(params === undefined ? {} : {params})});
+                                   ...(P === undefined ? {} : {params: P})});
         st = r.state;
         const read = sensors;
         sensors = stampPull(sensors, st.front.puller ?? null, now);
@@ -3200,7 +3205,8 @@ const ALL_EMPTY = Object.freeze({line: Object.freeze({}), signals: Object.freeze
 
 test('turnsStep: params: {} gives the same states as no params (also all six parts empty), on an existing ride', () => {
     const script = ending(END_CHAOS, 2500);
-    const opts = {dur: 300, finishRule: 'score', signals: ENGINE_DEFAULT, terrainMode: ENGINE_DEFAULT, hillEnd: ENGINE_DEFAULT};
+    const opts = {dur: 300, finishRule: 'score', signals: ENGINE_DEFAULT, terrainMode: ENGINE_DEFAULT, hillEnd: ENGINE_DEFAULT,
+                  change: ENGINE_DEFAULT};
     const base = ride(script, opts);
     assert.ok(base.some(r => r.st.finish) && base.some(r => r.change));
     sameRows(ride(script, {...opts, params: {}}), base);
@@ -3346,4 +3352,138 @@ test('turnsStep: params.groups reach the road groups (a 21 m gap behind Cleo spl
     const early = o => at(ride(script, {selfIdx: 0, dur: 30, ...o}), 29).st.groups.groups.length;
     assert.equal(early({params: {groups: {GROUP_LINK_M: 20}}}), 1);
     assert.equal(early({params: {groups: {GROUP_LINK_M: 20, GROUP_HOLD_MS: 10000}}}), 2);
+});
+
+
+// ---------- the change score (params.change, changescore.mjs) ----------
+
+const SCORE = Object.freeze({change: Object.freeze({CHG_ON: 1})});
+// The weights by term, in TERMS order (changescore.mjs DEFAULTS).
+const TERM_W = [CS.W_FRONT, CS.W_S1, CS.W_S2, CS.W_S3, CS.W_S4, CS.W_POWER, CS.W_WEAK, CS.W_DRAFTFRONT, CS.W_ABREAST,
+                CS.W_COMPRESS, CS.W_FROMBACK, CS.W_OLDGONE];
+const termSum = tm => tm.reduce((sum, on, i) => sum + on * TERM_W[i], 0);
+// Side by side as the design means it: Ann owns from 0 in the wind; Ben, the plan's next, comes to the front at 20, 2 m
+// ahead of her, and both ride in the wind (draft 0); Ben at his plan watts (300 W). The harness's `sideBySide` keeps
+// Ben in the draft, where neither s1 nor "abreast" is on.
+const abreast = s => ({...line([[0, 0], [1, 20]])(s), draft: {0: 0, 1: 0}, power: {1: 300}});
+// A ride with the three cases: the textbook crossing to Ben at 20 (at his plan watts), Cleo 2 m ahead of Ben from 60
+// (both in the wind), Eve in the wind in front from 100 with Cleo 4 m behind her (a skip of Dan).
+const threeCases = s => (s < 60 ? {...crossing()(s), power: {1: 300}} :
+    s < 100 ? {order: [2, 1, 3, 4, 0, 5], draft: {1: 0, 2: 0}, power: {2: 300}} :
+        {order: [4, 1, 3, 0, 5], extra: [{idx: 2, dx: 4}], draft: {2: 0, 4: 0}});
+
+test('change score off: the rows are those of today', () => {
+    const def = ride(threeCases, {dur: 140, signals: true});
+    // The ride has all three: the clean change by the signals, the one beside by the fallback, and a skip.
+    assert.deepEqual(def.filter(r => r.change && r.s > 5).map(r => [r.s, r.owner, r.change, r.st.change.via]),
+                     [[23, 'Ben', 'next', 'signals'], [68, 'Cleo', 'next', 'fallback'], [103, 'Eve', 'skip', 'signals']]);
+    // As the test gives them (ENGINE_DEFAULT: the harness adds no CHG_ON 0): CHG_ON 0 is today's rule; an empty part is
+    // the engine's default, the account (since 3 Dec 2026).
+    sameRows(ride(threeCases, {dur: 140, signals: true, change: ENGINE_DEFAULT, params: {change: {CHG_ON: 0}}}), def);
+    sameRows(ride(threeCases, {dur: 140, signals: true, change: ENGINE_DEFAULT, params: {change: {}}}),
+             ride(threeCases, {dur: 140, signals: true, params: SCORE}));
+    assert.ok(def.every(r => !('chg' in r.st)), 'no account in the state');
+    // On, it is another ride: the test above would pass on an engine that ignores the setting otherwise.
+    assert.ok(JSON.stringify(ride(threeCases, {dur: 140, signals: true, params: SCORE})) !== JSON.stringify(def));
+});
+
+test('change score on: the clean next changes at 3 s by score', () => {
+    const rows = ride(s => ({...crossing()(s), power: {1: 300}}), {dur: 40, signals: true, params: SCORE});
+    assert.equal(at(rows, 22).owner, 'Ann');
+    const r = at(rows, 23);
+    assert.deepEqual([r.owner, r.since, r.change], ['Ben', 20, 'next']);
+    assert.equal(r.st.change.via, 'score');
+    assert.equal(T.turnDet(r.st).change.via, 'score');
+    assert.equal(r.st.wait, null);
+    assert.equal(r.st.chg.key, `${ID.Ben}|${T0 + 20000}|${ID.Ann}`);
+    assert.ok(r.st.chg.score >= CS.THRESHOLD, String(r.st.chg.score));
+});
+
+test('change score: on by default (user, 3 Dec 2026): the engine default changes owners via \'score\'', () => {
+    // Everything at the engine's default (signals on, no params): the clean next changes at 3 s by the account.
+    const clean = s => ({...crossing()(s), power: {1: 300}});
+    const rows = ride(clean, {dur: 40, signals: ENGINE_DEFAULT, change: ENGINE_DEFAULT});
+    assert.equal(at(rows, 22).owner, 'Ann');
+    const r = at(rows, 23);
+    assert.deepEqual([r.owner, r.since, r.change, r.st.change.via], ['Ben', 20, 'next', 'score']);
+    assert.ok(r.st.chg.score >= CS.THRESHOLD, String(r.st.chg.score));
+    // The default is the account (CHG_ON 1), not today's rule (CHG_ON 0), on the ride with all three cases.
+    const def = ride(threeCases, {dur: 140, signals: true, change: ENGINE_DEFAULT});
+    sameRows(def, ride(threeCases, {dur: 140, signals: true, params: SCORE}));
+    assert.ok(JSON.stringify(def) !== JSON.stringify(ride(threeCases, {dur: 140, signals: true})), 'not today\'s rows');
+    assert.ok(def.some(x => x.st.change?.via === 'score'));
+    assert.ok(!def.some(x => ['signals', 'fallback'].includes(x.st.change?.via)), 'no change by today\'s rule');
+});
+
+test('change score on: side by side changes later than the fallback', () => {
+    const fb = 20 + fbS(true);
+    // Today: the fallback (the signals never agree: Ben is not 3 m ahead).
+    const today = ride(abreast, {dur: 45, signals: true});
+    assert.deepEqual([at(today, fb).owner, at(today, fb).st.change.via], ['Ben', 'fallback']);
+    // The account: front + s1 + s2 + power - abreast = 1.2 a sample from the prior 6: the 11th sample (20 + 13 s).
+    const rows = ride(abreast, {dur: 45, signals: true, params: SCORE});
+    for (let s = 20; s < 33; s++) {
+        assert.equal(at(rows, s).owner, 'Ann', `s ${s}`);
+    }
+    assert.equal(at(rows, fb).owner, 'Ann');
+    assert.deepEqual(at(rows, 25).st.wait.tm, [1, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0], 'front, s1, s2, power, abreast');
+    const r = at(rows, 33);
+    assert.deepEqual([r.owner, r.since, r.change, r.st.change.via], ['Ben', 20, 'next', 'score']);
+});
+
+test('change score on: stint change resets', () => {
+    // Ann owns in the wind; Dan (two riders passed over: prior P_NEXT2) holds the front from 20, Eve (three: P_FAR)
+    // from 27, Dan again from 34. Both in the draft: no change.
+    const rows = ride(line([[0, 0], [3, 20], [4, 27], [3, 34]]), {dur: 42, signals: true, params: SCORE});
+    assert.ok(rows.every(r => r.owner === null || r.owner === 'Ann'));
+    const key = (who, since) => `${ID[who]}|${T0 + since * 1000}|${ID.Ann}`;
+    // The first sample of each stint (3 s in) starts at its prior; the next one goes on from there.
+    for (const [s, who, since, prior] of [[23, 'Dan', 20, CS.P_NEXT2], [30, 'Eve', 27, CS.P_FAR], [37, 'Dan', 34, CS.P_NEXT2]]) {
+        const {chg, wait} = at(rows, s).st;
+        assert.equal(chg.key, key(who, since), `s ${s}`);
+        assert.ok(Math.abs(chg.score - (prior * CS.DECAY + termSum(wait.tm))) < 1e-9, `s ${s}: ${chg.score}`);
+        const next = at(rows, s + 1).st;
+        assert.equal(next.chg.key, key(who, since), `s ${s + 1}`);
+        assert.ok(Math.abs(next.chg.score - (chg.score * CS.DECAY + termSum(next.wait.tm))) < 1e-9, `s ${s + 1}`);
+    }
+    // Before 3 s in a stint the account does not move (the floor): the last stint's account is kept unchanged.
+    assert.deepEqual(at(rows, 28).st.chg, at(rows, 26).st.chg);
+});
+
+test('change score on: real hill keeps the rule', () => {
+    // Side by side on a real climb (pause): Ben owns at 3 s by the rule; the account never runs.
+    const script = s => ({...line([[0, 0], [1, 120]])(s), draft: {0: 0}});
+    const rows = ride(script, {dur: 130, terrain: CLIMB, signals: true, params: SCORE});
+    assert.equal(at(rows, 121).st.hill.mode, 'pause');
+    assert.equal(at(rows, 122).owner, 'Ann');
+    const r = at(rows, 123);
+    assert.deepEqual([r.owner, r.since, r.change, r.st.change.via], ['Ben', 120, 'next', 'rule']);
+    assert.ok(rows.every(x => x.st.wait === null && !('chg' in x.st)));
+});
+
+test('change score on: wait shows the score', () => {
+    const rows = ride(abreast, {dur: 40, signals: true, params: SCORE});
+    for (let s = 23; s < 33; s++) {
+        const {wait, chg} = at(rows, s).st;
+        assert.equal(wait.id, ID.Ben, `s ${s}`);
+        assert.equal(typeof wait.sc, 'number', `s ${s}`);
+        assert.equal(wait.sc, Math.round(chg.score * 10) / 10, `s ${s}`);
+        assert.equal(wait.th, 10);
+        assert.equal(wait.tm.length, 12);
+        assert.ok(wait.tm.every(x => x === 0 || x === 1), `s ${s}`);
+        // What the recording keeps (det.turn): the score, threshold and terms with the signals.
+        const det = T.turnDet(at(rows, s).st).wait;
+        assert.deepEqual({sc: det.sc, th: det.th, tm: det.tm}, {sc: wait.sc, th: 10, tm: wait.tm}, `s ${s}`);
+        assert.deepEqual(det.on, wait.on);
+    }
+    assert.equal(at(rows, 32).st.wait.sc, 9.9);     // the last sample under the threshold
+    assert.equal(at(rows, 23).st.wait.sc, 6.6);     // 6 x 0.9 + 1.2 (front + s1 + s2 + power - abreast)
+    assert.equal(at(rows, 33).st.wait, null);
+    // Off: no score in the wait nor in det.
+    const off = ride(abreast, {dur: 30, signals: true});
+    assert.ok(off.filter(r => r.st.wait).length > 0);
+    for (const r of off.filter(x => x.st.wait)) {
+        assert.deepEqual(Object.keys(r.st.wait), ['id', 'on', 'obs']);
+        assert.deepEqual(Object.keys(T.turnDet(r.st).wait), ['id', 'on', 'obs']);
+    }
 });

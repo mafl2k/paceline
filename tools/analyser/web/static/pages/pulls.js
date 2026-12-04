@@ -105,11 +105,14 @@ export function windowLanes(win, side) {
     const pull = {kind: 'band', label: 'pull (reference)', sections: [{kind: 'pull', fromS: t.start, toS: t.end + 1, label: `#${t.who} pull`}]};
     const data = {ref: {ladderDue: win.lanes?.due ?? null, front: win.lanes?.front ?? null},
                   fromS: win.fromS, toS: win.toS,
-                  [side]: {out: {pul: win.lanes?.[`pul${side}`] ?? null, 'x.sig': win.lanes?.[`sig${side}`] ?? null,
+                  [side]: {run: win[side]?.run ?? null, account: win[side]?.account,
+                           out: {pul: win.lanes?.[`pul${side}`] ?? null, 'x.sig': win.lanes?.[`sig${side}`] ?? null,
                                  'x.chg': win.lanes?.[`chg${side}`] ?? null}}};
     const engine = signalLanes(data, side);
-    // A side that cannot be had: the reference's lanes only (the ladder, the front and the stair without a puller).
-    const top = has(win, side) ? engine : engine.filter(l => !/engine|waiting|^s\d/.test(l.label));
+    // A side that cannot be had: the reference's lanes only (the ladder, the front and the stair without a puller), no
+    // engine lanes (the change account's four lanes are the engine's too).
+    const top = has(win, side) ? engine
+        : engine.filter(l => !/engine|waiting|^s\d|^(change score|weak power|draft at front|abreast)$/.test(l.label));
     const riders = win.riders ?? [];
     const column = ([col, text, unit]) => {
         const list = riders.map(r => {

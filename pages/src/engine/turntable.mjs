@@ -125,7 +125,10 @@ export function turnDet(st) {
             // The in-line score (inline.mjs): who is out of the line and `id`, the rider whose gap cut them off this step
             // (`id`: an ID key anywhere for the server's Remove a rider, server/logs.mjs ID_KEYS).
             line: {out: [...(st.hanging || [])], id: st.cut?.id ?? null},
-            ...(st.wait ? {wait: {id: st.wait.id, on: [...st.wait.on], ...(st.wait.obs ? {obs: {...st.wait.obs}} : {})}} : {})};
+            // The waiting rider: his signals and observed values; with the change score (params.change) its score, threshold
+            // and terms (changescore.mjs scoreTakes).
+            ...(st.wait ? {wait: {id: st.wait.id, on: [...st.wait.on], ...(st.wait.obs ? {obs: {...st.wait.obs}} : {}),
+                                  ...(st.wait.tm ? {sc: st.wait.sc, th: st.wait.th, tm: [...st.wait.tm]} : {})}} : {})};
 }
 
 // What the recording keeps of the finish score (det.fin): score, need, ind, obs of the last sample; why = the
