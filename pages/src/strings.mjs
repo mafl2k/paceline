@@ -131,7 +131,8 @@ export const S = {
 
     showNextLabel: 'Captain mode: show the next rider',
     showRotationLabel: 'and keep the whole rotation listed during the ride',
-    showNextHelp: 'Adds a "Next" line under Front in the Info window: who pulls next, their pull time and target, to call it out. The second box keeps the whole rotation listed during the ride too, the rider pulling on top (everyone sees that list before the start). Make the Info window taller for them; the text grows with the window.',
+    showPullerDiffLabel: 'and the puller\u2019s last 10 s against his plan in front of his time (\u22120.5@60s)',
+    showNextHelp: 'Adds a "Next" line under Front in the Info window: who pulls next, their pull time and target, to call it out. The second box keeps the whole rotation listed during the ride too, the rider pulling on top (everyone sees that list before the start). The third box puts the puller\u2019s power of the last 10 s against his plan in front of his time left: \u22120.5@60s is 0.5 W/kg under his plan with 60 s to go. Make the Info window taller for them; the text grows with the window.',
 
     // demo section
     demoHeading: 'Demo',

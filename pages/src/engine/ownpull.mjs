@@ -56,7 +56,7 @@ export function ownBook(own, {change, prevFront, front, climb = false}) {
     }
     const from = change.from;
     const s = prevFront?.puller === from && prevFront.since != null && front?.since != null ?
-        (front.since - prevFront.since) / 1000 : null;
+        Math.round((front.since - prevFront.since) / 1000) : null;   // whole seconds, as the clocks count
     if (from === o.skip || climb || !(s > 0)) {
         return {pulls: o.pulls, skip: null, rec: null, skipWas: from === o.skip ? from : null};
     }

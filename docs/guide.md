@@ -707,7 +707,11 @@ the pull time comes first, then the target without its unit, which **Pull target
   start it shows plan #1, who starts. While the climb triangle (`▲`/`▼`) shows, while the windows
   wait after a climb, when riding alone or without data, it shows the plan's next after the last
   puller. It turns live again as soon as a puller is at the front. In finish mode (see "The
-  finish") it shows `–`.
+  finish") it shows `–`. Tick **and the puller's last 10 s against his plan** as well and the
+  rider pulling gets his power of the last 10 seconds against his plan in front of his time left:
+  `−0.5@60s` is 0.5 W/kg under his plan with 60 s to go (whole watts with W picked; just the time
+  while there is no power, no plan power or, for W/kg, no weight). Only his time in front counts, so the
+  figure appears 5 seconds into his pull.
 - The whole rotation, shown before the start for everyone: one row per rider (`#3 ■ Name 60s@4.4`),
   from the rider pulling (before the start from plan #1), with you highlighted. Once the rotation
   runs it goes away. In **Captain mode** you can keep it: tick

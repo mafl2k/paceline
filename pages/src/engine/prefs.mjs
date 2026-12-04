@@ -16,6 +16,8 @@
 //   showNext         boolean              captain mode: the Info window's "Next" line under Front
 //   showRotation     boolean              in captain mode also the rotation table during the ride
 //                                         (everyone has it before the start)
+//   showPullerDiff   boolean              in captain mode the puller's last 10 s against his plan in
+//                                         front of his clock ("−0.5@60s")
 //   tttOnly          boolean              everything (windows, recorder, plan server) only during TTT
 //                                         events, from the start pen to the finish (default on)
 //   recordWithoutPlan boolean             in a TTT event also record without a plan that has me in it
@@ -64,6 +66,7 @@ export function defaultPrefs() {
         demoUntil: null,
         showNext: false,
         showRotation: false,
+        showPullerDiff: false,
         tttOnly: true,
         recordWithoutPlan: false,
     };
@@ -112,6 +115,9 @@ export function normalizePrefs(raw) {
     }
     if (typeof raw.showRotation === 'boolean') {
         p.showRotation = raw.showRotation;
+    }
+    if (typeof raw.showPullerDiff === 'boolean') {
+        p.showPullerDiff = raw.showPullerDiff;
     }
     if (typeof raw.tttOnly === 'boolean') {
         p.tttOnly = raw.tttOnly;

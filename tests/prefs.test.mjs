@@ -36,7 +36,7 @@ test('normalizePrefs: plan server defaults and status', () => {
                          serverClub: 'Kettenfett RC', serverNotice: 'Update Paceline', serverFits: 2,
                          serverOpensAt: 1763578800000, serverOpensLabel: 'Rollers fast', serverOkAt: 5,
                          serverError: 'offline', serverCheckedAt: 6, logUpload: false, logUploadSince: null,
-                         demoUntil: null, showNext: false, showRotation: false, tttOnly: true,
+                         demoUntil: null, showNext: false, showRotation: false, showPullerDiff: false, tttOnly: true,
                          recordWithoutPlan: false});
     const bad = Pr.normalizePrefs({serverOn: 'yes', serverUrl: '  ', serverUrlSet: true, serverEtag: 7,
                                    serverError: 'boom', serverOkAt: 'x'});
@@ -206,6 +206,13 @@ test('normalizePrefs: showNext (captain line) is off by default, booleans kept',
     assert.equal(Pr.defaultPrefs().showNext, false);
     assert.equal(Pr.normalizePrefs({showNext: true}).showNext, true);
     assert.equal(Pr.normalizePrefs({showNext: 'yes'}).showNext, false);
+});
+
+
+test('normalizePrefs: showPullerDiff (puller against his plan, captain mode) is off by default, booleans kept', () => {
+    assert.equal(Pr.defaultPrefs().showPullerDiff, false);
+    assert.equal(Pr.normalizePrefs({showPullerDiff: true}).showPullerDiff, true);
+    assert.equal(Pr.normalizePrefs({showPullerDiff: 1}).showPullerDiff, false);
 });
 
 

@@ -296,6 +296,9 @@ function renderPrefs(prefs) {
     // The rotation table during the ride is part of captain mode: only with it on.
     $('#pl-show-rotation').checked = prefs.showRotation;
     $('#pl-show-rotation').disabled = !prefs.showNext;
+    // The puller against his plan ("−0.5@60s"): captain mode too.
+    $('#pl-show-puller-diff').checked = prefs.showPullerDiff;
+    $('#pl-show-puller-diff').disabled = !prefs.showNext;
     $('#pl-ttt-only').checked = prefs.tttOnly;
     $('#pl-rec-no-plan').checked = prefs.recordWithoutPlan;
     $('#pl-rec-no-plan').disabled = !prefs.tttOnly;
@@ -753,6 +756,9 @@ function initPrefs() {
     });
     $('#pl-show-rotation').addEventListener('change', () => {
         renderPrefs(writePrefs({showRotation: $('#pl-show-rotation').checked}));
+    });
+    $('#pl-show-puller-diff').addEventListener('change', () => {
+        renderPrefs(writePrefs({showPullerDiff: $('#pl-show-puller-diff').checked}));
     });
     $('#pl-ttt-only').addEventListener('change', () => {
         renderPrefs(writePrefs({tttOnly: $('#pl-ttt-only').checked}));

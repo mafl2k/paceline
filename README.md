@@ -1,6 +1,6 @@
 <img src="docs/images/banner.png" width="100%" alt="Paceline, hand-drawn on a notebook page: four riders in a line seen from above, an orange arrow showing the rotation, and a team plan in time@W/kg with crossed-out and corrected pulls">
 
-# Paceline 0.3.8-beta.2
+# Paceline 0.3.8-beta.3
 
 Paceline is a mod for Sauce for Zwift that carries your team's TTT plan into the ride. It shows who
 is pulling, the countdown to your pull and, during your pull, your target and a power bar. It also
@@ -78,7 +78,8 @@ plans, preferences and recordings stay, but each window's appearance settings st
 - The windows catch mouse clicks, even where you hardly see them. Put them over a part of the Zwift
   screen where you never click. Right-click one to show Sauce's title bar for moving and closing.
 - Tick **Captain mode** in the Info window's settings for the Next line. Tick **and keep the whole
-  rotation listed during the ride** below it to keep the whole rotation too.
+  rotation listed during the ride** below it to keep the whole rotation too, and **and the puller's
+  last 10 s against his plan** to see how far the rider pulling is off his plan power (`−0.5@60s`).
 
 Clubs, private club codes, when Paceline checks and loading a plan from a file are in
 [Loading the plan](docs/guide.md#loading-the-plan); everything about the windows is in

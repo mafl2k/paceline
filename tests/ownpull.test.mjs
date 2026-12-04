@@ -57,6 +57,14 @@ test('ownpull: a return takes back only what its change did; a climb stint is no
     assert.deepEqual(book(o, 'next', 'd', 'e', {prevSince: 41000, since: 251000}).pulls, {});
 });
 
+test('ownpull: a pull is recorded in whole seconds (the clocks count whole seconds; 3 Dec: +4.9999… on the standing clock)', () => {
+    // The front starts are real timestamps: 46.003 s between two owners is a pull of 46 s.
+    const o = ownBook(null, {change: {kind: 'next', from: 'a', to: 'b'}, prevFront: {puller: 'a', since: 1000},
+                             front: {puller: 'b', since: 47003}});
+    assert.deepEqual(o.pulls, {a: [46]});
+    assert.ok(Number.isInteger(o.pulls.a[0]));
+});
+
 test('ownpull: only stable riders get their own time, and only when on (the default)', () => {
     const own = {pulls: {a: [30, 45], b: [30, 60], c: [40]}};
     assert.deepEqual(ownExpected(own), {a: 45});                  // on by default
@@ -81,6 +89,9 @@ test('rotationView: a stable rider\'s own time replaces his plan and overhead, n
     // The standing clock's +N counts from his own time: at 60 s, 10 s over his own 50 s (plan: 30 s over).
     const later = ownS => R.rotationView(plan, {selfId: 'me', chainIds: all, wheelId: null, front, now: 60000, ownS}).overS;
     assert.equal(later({a: 50}), 10);
+    // A length with a fraction (the mean of two pulls, OWN_MEAN 1) still gives whole seconds over it.
+    assert.equal(later({a: 47.5}), 13);
+    assert.ok(Number.isInteger(later({a: 46.003})));
     assert.equal(later(null), 30);
     const withBonus = {puller: 'a', since: 0, bonus: {id: 'a', since: 0, s: 20}};
     assert.equal(view(withBonus, {a: 50}).toMyPullS, 60 + (50 + R.CHANGE_ALLOWANCE_S - 10));

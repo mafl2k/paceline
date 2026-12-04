@@ -49,7 +49,8 @@ import {turnsStatus, turnTable, tableStarted, turnDet, terrainDet, finDet, group
     from './engine/turns.mjs';
 import {hillAt, hillAhead, buildClimbIndex} from './engine/terrain.mjs';
 import {gapView} from './engine/gaps.mjs';
-import {ownPower} from './engine/sensors.mjs';
+import {ownPower, freshHistory} from './engine/sensors.mjs';
+import {pullerAvgW, pullerDiffText} from './engine/pullerdiff.mjs';
 import {cueView, dropWheel, linePlace} from './engine/wheelcue.mjs';
 import {initialPipeline, pipelineSample, pipelinePlan, pipelineStep, groupIds as pipelineGroupIds,
         cueGroupIds as pipelineCueGroupIds}
@@ -1499,6 +1500,23 @@ function frontClock(view) {
 }
 
 
+// The front's clock with, in captain mode when the rider asked for it (wish of a captain, 3 Dec 2026), the puller's
+// last 10 s of his pull against his plan watts in front: "−0.5@60s" (just the clock while that figure is missing: no
+// power yet, no plan watts, or W/kg picked without a weight).
+function frontValue(view, now) {
+    const v = frontClock(view);
+    if (!(prefs.showNext && prefs.showPullerDiff)) {
+        return v;
+    }
+    const p = view.puller;
+    const weightKg = p.id === selfId ? pickWeight(liveWeight(), p.weight) : pickWeight(p.weight);
+    const since = now - view.elapsedS * 1000 - 999;   // his pull's start (elapsedS is whole seconds, floored)
+    const diff = pullerDiffText({avgW: pullerAvgW(freshHistory(sensors, {now})[p.id], {now, since}), planW: p.watts,
+                                 weightKg, unit: prefs.targetUnit});
+    return diff === null ? v : {...v, clock: `${diff}@${v.clock}`};
+}
+
+
 // A rider's pull for the Info window: {secs, target}, my live weight for me.
 function pullOf(rider) {
     return riderPullParts(rider, rider.id === selfId ? liveWeight() : null, prefs.targetUnit);
@@ -1576,7 +1594,7 @@ function renderRotation(now) {
         textLine(frontEl, S.noRotation, true);
         return;
     }
-    riderLine(frontEl, view.puller, view.mine ? S.frontYou : view.puller.name, frontClock(view));
+    riderLine(frontEl, view.puller, view.mine ? S.frontYou : view.puller.name, frontValue(view, now));
 }
 
 
@@ -1790,7 +1808,7 @@ function renderTable(now) {
         if (i === frontRow) {
             // A reference group without an owner (the time rider alone, a fresh reference group): a dash.
             value = reason === 'climb' ? {clock: S.dashClimb} : reason === 'descent' ? {clock: S.dashDescent} :
-                reason === 'finish' || reason === 'regroup' ? {clock: S.noRotation} : view && row.pulling ? frontClock(view) :
+                reason === 'finish' || reason === 'regroup' ? {clock: S.noRotation} : view && row.pulling ? frontValue(view, now) :
                 started && !row.pulling ? {clock: S.noRotation} : value;
             // The provisional clock (after a climb, order not confirmed) is dim, like the Front line
             // (user, 26 Nov 2026: "Dim in Info only"); it is the clear puller's, so only on his row.

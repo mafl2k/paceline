@@ -1003,7 +1003,7 @@ export function rotationView(plan, {selfId, chainIds, wheelId, front, now, eff =
     // The standing clock (user, 13 Nov 2026): the countdown waits for the change, my pull is at
     // least toMyPullS away; overS: how long the puller is over his plan (with the start bonus), or over
     // his own pull length when the countdown counts it (ownS).
-    const overS = Math.max(0, elapsedS - ((bonusPull ? null : ownOf(puller)) ?? pullS));
+    const overS = Math.max(0, Math.round(elapsedS - ((bonusPull ? null : ownOf(puller)) ?? pullS)));
     const standing = toMyPullS !== null && elapsedS - endS > RUN_ON_S;
     return {
         puller,
