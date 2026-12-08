@@ -386,7 +386,7 @@ test('Discord on from the config: the Sign in page has the button; /discord/star
     try {
         const page = await get(srv.base, '/signin');
         const body = await page.text();
-        assert.match(body, /<form method="post" action="\/discord\/start"><input type="hidden" name="purpose" value="continue"><button[^>]*type="submit">[^<]*Continue with Discord<\/button><\/form>/);
+        assert.match(body, /<form method="post" action="\/discord\/start"><input type="hidden" name="purpose" value="continue"><button[^>]*type="submit"><svg class="d" .*?<\/svg><span>Continue with Discord<\/span><\/button><\/form>/);
         assert.doesNotMatch(body, /<script/i);
         // the form posts here and is sent on to discord.com: form-action must allow that redirect
         assert.match(page.headers.get('content-security-policy'), /form-action 'self' https:\/\/discord\.com;/);
@@ -1094,7 +1094,7 @@ test('from an invite: Create account kept or by code goes back to the invite pag
         SECRETS.add(tok);
         // the invite page's button carries the invite
         const page = await (await get(srv.base, `/i/${tok}`)).text();
-        assert.match(page, new RegExp(`<form method="post" action="/discord/start"><input type="hidden" name="purpose" value="continue"><input type="hidden" name="invite" value="${tok}"><button[^>]*type="submit">[^<]*Continue with Discord</button></form>`));
+        assert.match(page, new RegExp(`<form method="post" action="/discord/start"><input type="hidden" name="purpose" value="continue"><input type="hidden" name="invite" value="${tok}"><button[^>]*type="submit"><svg class="d" .*?</svg><span>Continue with Discord</span></button></form>`));
         // kept
         const kept = await newcomer(srv, 'c1', {form: {invite: tok}});
         const made = await post(srv.base, '/signin/new', {name: 'Mia', email: 'mia@example.org'}, {cookie: kept.dc});

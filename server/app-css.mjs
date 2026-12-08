@@ -79,6 +79,11 @@ code{font-family:var(--mono);font-size:.9em;font-weight:650;letter-spacing:.05em
 @media (prefers-color-scheme:dark){.btn.gbtn{background:#131314;color:#e3e3e3;border-color:#8e918f}.btn.gbtn:hover{background:#1f1f20}}
 .btn.gbtn .g mask{mask-type:alpha}
 .btn.gbtn .g-conic{background:conic-gradient(from 90deg,rgba(255, 70, 65, 1) 0deg,rgba(255, 70, 65, 1) 4.14555deg,rgba(49, 134, 255, 1) 39.154deg,rgba(49, 134, 255, 1) 72.0044deg,rgba(0, 165, 183, 1) 96.7463deg,rgba(14, 188, 95, 1) 120.897deg,rgba(14, 188, 95, 1) 154.722deg,rgba(108, 196, 0, 1) 179.136deg,rgba(255, 204, 0, 1) 203.588deg,rgba(255, 211, 20, 1) 226.915deg,rgba(255, 204, 0, 1) 251.688deg,rgba(255, 106, 43, 1) 273.129deg,rgba(253, 70, 65, 1) 289.305deg,rgba(255, 70, 65, 1) 359.593deg,rgba(255, 70, 65, 1) 360deg);height:100%;width:100%;opacity:1}
+/* Continue with Discord in Discord's look (its brand colour blurple #5865F2, white text and logo;
+   ways-web.mjs DISCORD_LOGO), the same in light and dark */
+.btn.dbtn{background:#5865f2;color:#fff;border-color:#5865f2}
+.btn.dbtn:hover{background:#4752c4;border-color:#4752c4}
+.btn.dbtn .d{width:20px;height:20px;flex:none}
 .btnrow{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-start}
 .btnrow>form{display:contents}
 

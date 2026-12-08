@@ -17,7 +17,7 @@
 // address, a name the way reported, a Discord id or a Google sub.
 import {readBody, BODY_MS, send, sameOrigin, parseForm, parseCookies, html, SEC_HEADERS} from './http.mjs';
 import {esc, t} from './pages.mjs';
-import {flashBlock, hidden, postForm, publicPage, sevLine} from './ui.mjs';
+import {flashBlock, hidden, publicPage, sevLine} from './ui.mjs';
 import {ic} from './icons.mjs';
 import {clientIp} from './limits.mjs';
 import {isAddress} from './mail.mjs';
@@ -103,16 +103,20 @@ export const GOOGLE_G = '<svg class="g" viewBox="10 10 20 20" width="20" height=
     + '<filter id="filter6_f_1298_12516" x="19.0404" y="9.00419" width="12.2878" height="10.0309" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur stdDeviation="1" result="effect1_foregroundBlur_1298_12516"/></filter></defs>'
     + '</svg>';
 
+// Discord's logo (the "Clyde" mark) for Continue with Discord: the path from Simple Icons
+// (simple-icons 16.40.0, icons/discord.svg, CC0-1.0), drawn in currentColor, i.e. white on Discord's
+// blurple (.btn.dbtn in app.css).
+export const DISCORD_LOGO = '<svg class="d" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false">'
+    + '<path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>';
+
 // The Continue with … buttons for every way that is on, Google first: each a POST /<way>/start with
 // the purpose continue and `fields` (an invite page's `invite`). Google's in Google's own look (its
 // branding guidelines: the "G", white or dark, its grey stroke; .btn.gbtn in app.css), Discord's
-// as our secondary button. '' when none is on.
+// in Discord's (its logo in white on blurple; .btn.dbtn). '' when none is on.
 export function wayButtons(ctx, fields = {}) {
-    return waysOn(ctx).map(P => P.name === 'google'
-        ? `
-    <form method="post" action="/google/start">${hidden({purpose: 'continue', ...fields})}<button class="btn gbtn block" type="submit">${GOOGLE_G}<span>${esc(t('continue-google'))}</span></button></form>`
-        : `
-    ${postForm(`/${P.name}/start`, {purpose: 'continue', ...fields}, t(`continue-${P.name}`), {cls: 'btn secondary block'})}`).join('');
+    const look = {google: ['gbtn', GOOGLE_G], discord: ['dbtn', DISCORD_LOGO]};
+    return waysOn(ctx).map(P => `
+    <form method="post" action="/${P.name}/start">${hidden({purpose: 'continue', ...fields})}<button class="btn ${look[P.name][0]} block" type="submit">${look[P.name][1]}<span>${esc(t(`continue-${P.name}`))}</span></button></form>`).join('');
 }
 
 

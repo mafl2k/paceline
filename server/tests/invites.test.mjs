@@ -445,7 +445,7 @@ test('not signed in: Sign in by mail from the invite page lands back on the ques
     const body = await page.text();
     // I4: the Discord button posts to /discord/start, which goes on to discord.com
     assert.match(page.headers.get('content-security-policy'), /form-action 'self' https:\/\/discord\.com;/);
-    assert.match(body, new RegExp(`<form method="post" action="/discord/start"><input type="hidden" name="purpose" value="continue"><input type="hidden" name="invite" value="${tok}"><button[^>]*type="submit">[^<]*Continue with Discord</button></form>`));
+    assert.match(body, new RegExp(`<form method="post" action="/discord/start"><input type="hidden" name="purpose" value="continue"><input type="hidden" name="invite" value="${tok}"><button[^>]*type="submit"><svg class="d" .*?</svg><span>Continue with Discord</span></button></form>`));
     const settle = () => new Promise(r => setImmediate(r));
     const ask = async (invite = tok) => {
         const res = await srv.post('/signin', null, {email: 'mia@example.org', invite});

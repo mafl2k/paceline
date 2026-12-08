@@ -25,7 +25,8 @@
 //        targets, light and dark; Google's button has Google's colours (light: white, the stroke
 //        #747775, the text #1F1F1F; dark: #131314, #8E918F, #E3E3E3), is at least 44 px high and
 //        as wide as Discord's, and its "G" (Google's own, register-simple Task 5) is 20 x 20, its
-//        gradient and mask styled from app.css and drawn in colour; with --shots
+//        gradient and mask styled from app.css and drawn in colour; Discord's button is blurple
+//        #5865F2 with white text, at least 44 px high, its logo 20 x 20 in white; with --shots
 //        public-signin-{390-light,390-dark,1280-light}.png;
 //   1e.  Your account (/account) with a club open is a captain page: clean, fits and has 44 px
 //        targets at 390 and 1280; at 1280 the sidebar, the breadcrumb "Kettenfett RC › Your account",
@@ -946,6 +947,10 @@ try {
                 svg: sr ? [Math.round(sr.width), Math.round(sr.height)] : null, x: sr ? sr.x + scrollX : 0, y: sr ? sr.y + scrollY : 0,
                 ellipses: svg ? svg.querySelectorAll('ellipse').length : 0, mask: svg ? getComputedStyle(svg.querySelector('mask')).maskType : '',
                 gradient: conic ? getComputedStyle(conic).backgroundImage.startsWith('conic-gradient(') : false}; })())`;
+            const dButton = `JSON.stringify((() => { const d = document.querySelector('form[action="/discord/start"] button'); const cs = getComputedStyle(d);
+              const svg = d.querySelector('svg.d'); const sr = svg?.getBoundingClientRect();
+              return {colors: [cs.backgroundColor, cs.borderTopColor, cs.color], h: Math.round(d.getBoundingClientRect().height),
+                svg: sr ? [Math.round(sr.width), Math.round(sr.height)] : null, fill: svg ? getComputedStyle(svg).fill : ''}; })())`;
             // the share of the "G"'s pixels in colour (red, blue, green, yellow: no grey), read in a
             // blank tab of its own (the page's CSP allows no data: image)
             const blank = await chrome.newTab();
@@ -969,6 +974,10 @@ try {
                     const g = JSON.parse(await tab.evaluate(gButton));
                     report(JSON.stringify(g.colors) === JSON.stringify(gWant[scheme]) && g.h >= 44 && g.w === g.dw,
                         `${p}: Google's button in Google's ${scheme} colours, at least 44 px high, as wide as Discord's (${w} px)`, JSON.stringify(g));
+                    const d = JSON.parse(await tab.evaluate(dButton));
+                    report(JSON.stringify(d.colors) === JSON.stringify(['rgb(88, 101, 242)', 'rgb(88, 101, 242)', 'rgb(255, 255, 255)']) && d.h >= 44
+                        && JSON.stringify(d.svg) === '[20,20]' && d.fill === 'rgb(255, 255, 255)',
+                        `${p}: Discord's button in Discord's blurple with white text, at least 44 px high, its logo 20 x 20 in white (${w} px, ${scheme})`, JSON.stringify(d));
                     const shot = await tab.send('Page.captureScreenshot', {format: 'png', clip: {x: g.x, y: g.y, width: 20, height: 20, scale: 1}, captureBeyondViewport: true});
                     const share = await colourShare(shot.result.data);
                     report(JSON.stringify(g.svg) === '[20,20]' && g.ellipses === 6 && g.mask === 'alpha' && g.gradient && share > 0.25,

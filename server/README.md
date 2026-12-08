@@ -100,7 +100,7 @@ no-referrer` and a neutral title.
 
 <p>
 <img src="../docs/images/public-home-390-light.png" width="260" alt="The start page at phone width, signed out: the hand-drawn Paceline banner, then a card headed Paceline with two lines: Paceline is a Sauce for Zwift mod, a team time trial (TTT) coach that shows each rider their pulls and turns in the race; this server holds the team plans made with the ZwiftGopher TTT planner and sends them to the mod. Under them one blue button, Sign in or register, and Privacy and Impressum in the footer">
-<img src="../docs/images/public-signin-390-light.png" width="260" alt="The Sign in page at phone width on a server with Google and Discord on: the heading Sign in, the line Enter your e-mail address. We mail it a link and a code: they sign you in, or make your account if you have none yet., the field E-mail address, the blue button Continue, then Continue with Google in Google's own look, white with a grey border and the colour G logo, and the bordered button Continue with Discord under it; Paceline and Privacy in the footer">
+<img src="../docs/images/public-signin-390-light.png" width="260" alt="The Sign in page at phone width on a server with Google and Discord on: the heading Sign in, the line Enter your e-mail address. We mail it a link and a code: they sign you in, or make your account if you have none yet., the field E-mail address, the blue button Continue, then Continue with Google in Google's own look, white with a grey border and the colour G logo, and under it Continue with Discord in Discord's look, blurple with white text and the white Discord logo; Paceline, Privacy and Impressum in the footer">
 </p>
 
 | Path | What |
@@ -358,7 +358,7 @@ the Google button comes first, in Google's own look as its branding guidelines a
 colour "G" from Google's download bundle inline (`ways-web.mjs GOOGLE_G`; its two styles are rules
 in `app.css`, the CSP allows no style attribute), "Continue with Google", white with the stroke
 `#747775` and the text `#1F1F1F`, in dark mode `#131314`, `#8E918F` and `#E3E3E3`, as high and wide as
-the other buttons (`.btn.gbtn`); Discord's is our secondary button. Every button posts to `POST /<way>/start`, which keeps a flow in memory
+the other buttons (`.btn.gbtn`); Discord's in Discord's (`.btn.dbtn`: blurple #5865F2, white text and logo, the same in dark). Every button posts to `POST /<way>/start`, which keeps a flow in memory
 (10 minutes, once, at most 200 for both ways together; a restart ends them; the flow keeps the way it
 went to), puts its state in the cookie `__Host-pl_dc` (10 minutes, one cookie for both) and sends the
 browser to the provider; a page with such a button allows that provider's host

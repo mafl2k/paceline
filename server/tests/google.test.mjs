@@ -21,7 +21,7 @@ import {addDevice} from '../devices.mjs';
 import {newPerson} from '../people.mjs';
 import {addInvite, addMember} from '../members.mjs';
 import {newClub} from '../club.mjs';
-import {GOOGLE_G} from '../ways-web.mjs';
+import {DISCORD_LOGO, GOOGLE_G} from '../ways-web.mjs';
 import {APP_CSS} from '../app-css.mjs';
 
 
@@ -371,7 +371,7 @@ test('Google on from the config: the Sign in page has Continue with Google then 
         const page = await get(srv.base, '/signin');
         const body = await page.text();
         // Google's button in Google's own look (its branding guidelines): the standard colour "G" from
-        // Google's download bundle inline, then the text; Discord's our secondary button
+        // Google's download bundle inline, then the text; Discord's in Discord's look: its logo, then the text
         const g = '<form method="post" action="/google/start"><input type="hidden" name="purpose" value="continue">'
             + `<button class="btn gbtn block" type="submit">${GOOGLE_G}<span>Continue with Google</span></button></form>`;
         assert.ok(body.includes(g), body);
@@ -383,8 +383,21 @@ test('Google on from the config: the Sign in page has Continue with Google then 
         assert.deepEqual([...GOOGLE_G.matchAll(/<ellipse [^>]*fill="(#[0-9A-F]{6})"/g)].map(m => m[1]), ['#3186FF', '#3186FF', '#FF4641', '#FF5B8B', '#3186FF', '#FF4641']);
         assert.equal(GOOGLE_G.match(/<\/svg>/g).length, 1);
         assert.doesNotMatch(body, /\sstyle=/, 'no style attribute on the page');
-        assert.match(body, /<form method="post" action="\/discord\/start"><input type="hidden" name="purpose" value="continue"><button class="btn secondary block" type="submit">Continue with Discord<\/button><\/form>/);
-        assert.ok(body.indexOf('class="btn gbtn block"') < body.indexOf('class="btn secondary block"'), 'Google\'s button before Discord\'s');
+        const d = '<form method="post" action="/discord/start"><input type="hidden" name="purpose" value="continue">'
+            + `<button class="btn dbtn block" type="submit">${DISCORD_LOGO}<span>Continue with Discord</span></button></form>`;
+        assert.ok(body.includes(d), body);
+        // Discord's logo (Simple Icons' path, CC0) in currentColor, hidden from screen readers, one path
+        assert.ok(DISCORD_LOGO.startsWith('<svg class="d" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152'), DISCORD_LOGO.slice(0, 200));
+        assert.equal(DISCORD_LOGO.match(/<path /g).length, 1);
+        assert.ok(DISCORD_LOGO.endsWith('"/></svg>'));
+        assert.ok(body.indexOf('class="btn gbtn block"') < body.indexOf('class="btn dbtn block"'), 'Google\'s button before Discord\'s');
+        // Discord's colours: blurple #5865F2 with white text and logo, darker on hover, in light and dark
+        assert.ok(APP_CSS.includes('.btn.dbtn{background:#5865f2;color:#fff;border-color:#5865f2}'));
+        assert.ok(APP_CSS.includes('.btn.dbtn:hover{background:#4752c4;border-color:#4752c4}'));
+        assert.ok(APP_CSS.includes('.btn.dbtn .d{width:20px;height:20px;flex:none}'));
+        const darkBlocks = [...APP_CSS.matchAll(/@media \(prefers-color-scheme:dark\)\{((?:[^{}]*\{[^}]*\})*)\}/g)].map(m => m[1]);
+        assert.ok(darkBlocks.length > 0, 'the dark blocks found');
+        assert.ok(darkBlocks.every(b => !b.includes('.dbtn')), 'no dark override');
         // its colours: white, the grey stroke and the dark text; dark: #131314, #8E918F, #E3E3E3
         assert.ok(APP_CSS.includes('.btn.gbtn{background:#fff;color:#1f1f1f;border-color:#747775}'));
         const dark = APP_CSS.indexOf('@media (prefers-color-scheme:dark){.btn.gbtn{background:#131314;color:#e3e3e3;border-color:#8e918f}');
