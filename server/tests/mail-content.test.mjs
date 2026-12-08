@@ -19,7 +19,6 @@ const VARS = {
 // the device sign-in changed the words about club links; captain accounts those of the address change
 // (the address is the person's account's) and of the Not you lines.
 const BEFORE = {
-    'confirm-club': 'Open this link and press the button to start Kettenfett RC on Paceline:\n\nhttps://ttt-beta.example.org/m/LINKTOKEN\n\nOpen it within 24 hours, on the device you plan on: it starts the club and signs in that device, once. Your other devices sign in with a mail to this address.\n\nNot you? Ignore this mail; nothing is kept after 24 hours.\n',
     'confirm-email': 'Someone signed in to your Paceline account asked to change its address to new@example.org. To allow it, open this link and press the button:\n\nhttps://ttt-beta.example.org/m/LINKTOKEN\n\nIt works for 24 hours. The new address then confirms itself.\n\nNot you? Ignore this mail and nothing changes. Someone else is signed in to your account then: sign in at https://ttt-beta.example.org/signin and end the devices you do not know in your account.\n',
     'new-address': 'This address is to become the address of a Paceline account. To confirm it, open this link and press the button:\n\nhttps://ttt-beta.example.org/m/LINKTOKEN\n\nIt works for 24 hours. Sign-in mails then go to this address.\n\nNot you? Ignore this mail; the address is not changed.\n',
     'confirm-delete': 'Someone signed in to Kettenfett RC on Paceline asked to delete it. To delete it, open this link and press the button:\n\nhttps://ttt-beta.example.org/m/LINKTOKEN\n\nIt works for 24 hours. Riders get no more plans from Kettenfett RC at once; the operator can restore it within 7 days.\n\nNot you? Ignore this mail and nothing is deleted. Someone else is signed in to your account then: sign in at https://ttt-beta.example.org/signin and end the devices you do not know in your account.\n',
@@ -27,13 +26,12 @@ const BEFORE = {
 };
 const BEFORE_CONTACT = 'The address of your Paceline account is now n…@example.org. Sign-in mails go there from now on.\n\nNot you? Contact operator@example.org.\n';
 const SUBJECTS = {
-    'confirm-club': 'Paceline: confirm your club Kettenfett RC',
     'confirm-email': 'Paceline: confirm: change the address of your account',
     'new-address': 'Paceline: confirm the new address of your account',
     'confirm-delete': 'Paceline: confirm: delete Kettenfett RC',
     'address-changed': 'Paceline: the address of your account was changed',
 };
-const WITH_LINK = ['confirm-club', 'confirm-email', 'new-address', 'confirm-delete'];
+const WITH_LINK = ['confirm-email', 'new-address', 'confirm-delete'];
 // the mails about a club name it as their heading; those about a person's account say so
 const ACCOUNT_MAILS = new Set(['confirm-email', 'new-address', 'address-changed']);
 
@@ -93,6 +91,9 @@ test('mailContent: subject and text are what the server sent before, byte for by
     const contact = mailContent('address-changed', VARS, {...cfg, privacyContact: 'operator@example.org'});
     assert.equal(contact.text, BEFORE_CONTACT);
     assert.throws(() => mailContent('nope', VARS, cfg), /Unknown mail/);
+    // register-simple: the confirmation of a new club and the account-exists mail of Register went
+    assert.throws(() => mailContent('confirm-club', VARS, cfg), /Unknown mail: confirm-club/);
+    assert.throws(() => mailContent('account-exists', {link: `${PUBLIC}/signin`}, cfg), /Unknown mail: account-exists/);
 });
 
 
@@ -114,7 +115,7 @@ test('buildMessage with html: multipart/alternative, the text part first and as 
 
 
 test('buildMessage with html: the headers are the plain mail\'s but for the Content-Type', () => {
-    const c = mailContent('confirm-club', {...VARS, club: 'Rädle RC'}, cfg);
+    const c = mailContent('confirm-delete', {...VARS, club: 'Rädle RC'}, cfg);
     const m = message(c);
     const plain = message({...c, html: null});
     const h = headersOf(m);
@@ -220,7 +221,7 @@ test('the HTML: links only to PUBLIC_URL over http(s), nothing from elsewhere', 
     assert.equal(ownLink('https://ex.org/m/x', 'https://ex.org/sub'), null, 'under the path of PUBLIC_URL');
 
     for (const link of ['javascript:alert(1)', 'https://evil.example.org/m/x']) {
-        const {html, text} = mailContent('confirm-club', {...VARS, link}, cfg);
+        const {html, text} = mailContent('confirm-delete', {...VARS, link}, cfg);
         assert.ok(text.includes(link));
         assert.doesNotMatch(html, /class="pl-btn"/, 'no button for a foreign link');
         assert.doesNotMatch(html, /href="(?!https:\/\/ttt-beta\.example\.org\/)/);
@@ -244,7 +245,7 @@ test('the palette comes from app.css, light inline and dark in the media block',
     assert.equal(p.dark['accent-ink'], '#0b1526');
     assert.doesNotMatch(p.font, /"/, 'no double quote in a style attribute');
     assert.throws(() => paletteOf(':root{color-scheme:light dark;--bg:#fff}'), /no --/);
-    const {html} = mailContent('confirm-club', VARS, cfg);
+    const {html} = mailContent('confirm-delete', VARS, cfg);
     assert.ok(html.includes(`background:${p.light.bg};`));
     assert.ok(html.includes(`color:${p.light['accent-ink']};`));
     assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^}]*\.pl-bg\{background:#0e1116!important\}/);
@@ -265,30 +266,30 @@ test('the mail queue sends text and HTML as multipart/alternative through the tr
         MAIL_FROM: 'Paceline <paceline@example.org>', PUBLIC_URL: PUBLIC,
     });
     const mailer = makeMailer({cfg: config, now: () => NOW, transport, schedule: () => 0});
-    const c = mailContent('confirm-club', VARS, config);
-    assert.equal(mailer.send({kind: 'confirm-club', to: 'captain@example.org', budget: 'new', ...c}), true);
+    const c = mailContent('confirm-delete', VARS, config);
+    assert.equal(mailer.send({kind: 'confirm-delete', to: 'captain@example.org', budget: 'other', ...c}), true);
     assert.equal(mailer.send({kind: 'club-back', to: 'captain@example.org', budget: 'other', subject: 's', text: 'plain\n'}), true);
     for (let i = 0; i < 10; i++) {
         await new Promise(r => setImmediate(r));
     }
     assert.equal(calls.length, 2);
     const [text, html] = partsOf(calls[0].data);
-    assert.equal(decode(text), crlf(BEFORE['confirm-club']));
+    assert.equal(decode(text), crlf(BEFORE['confirm-delete']));
     assert.equal(decode(html), crlf(c.html));
     assert.match(calls[1].data, /^Content-Type: text\/plain; charset=utf-8$/m, 'without html: plain text as before');
     mailer.close();
 });
 
 
-test('mailContent sign-in: subject, link, code, the ignore line, no address; it names no club', () => {
+test('mailContent sign-in: subject, link, code, the ignore line, no address; it names no club; worded for an account and a first visit alike', () => {
     const vars = {link: `${PUBLIC}/s/SIGNINTOKEN`, code: '048213'};
     const c = mailContent('sign-in', vars, cfg);
-    assert.equal(c.subject, 'Sign in to Paceline');
+    assert.equal(c.subject, 'Your Paceline sign-in');
     assert.equal(c.text, [
-        'Someone asked to sign in to your Paceline account. To sign in, open this link and press the button:',
+        'Someone asked to sign in to Paceline with this address. To go on, open this link and press the button:',
         `${PUBLIC}/s/SIGNINTOKEN`,
         'Or type this code on the page where you asked for the link: 048213',
-        'The link and the code both work for 15 minutes, once.',
+        'The link and the code both work for 15 minutes, once. If this address has no Paceline account yet, the link or code makes it.',
         'If you did not ask for this, ignore it: nothing changes.',
     ].join('\n\n') + '\n');
     for (const part of [c.text, c.html]) {
@@ -317,17 +318,6 @@ test('mailContent way-notice: the label and "with Discord", the start page; the 
     assert.deepEqual(c.text.match(/https?:\/\/\S+/g), [`${PUBLIC}/`]);
     const odd = mailContent('way-notice', {label: '<b>x</b>', way: 'Discord', link: `${PUBLIC}/`}, cfg);
     assert.ok(odd.html.includes('&lt;b&gt;x&lt;/b&gt;') && !odd.html.includes('<b>x</b>'));
-});
-
-
-test('mailContent account-exists: the New club line and the Sign in link, no token', () => {
-    const c = mailContent('account-exists', {link: `${PUBLIC}/signin`}, cfg);
-    assert.equal(c.subject, 'Paceline: you already have an account');
-    assert.ok(c.text.startsWith('You already have a Paceline account: sign in and start the club with New club'), c.text);
-    assert.deepEqual(c.text.match(/https?:\/\/\S+/g), [`${PUBLIC}/signin`]);
-    assert.ok(c.html.includes(`href="${PUBLIC}/signin"`), 'the Sign in page as the button');
-    assert.match(c.html, /<h1 [^>]*>You have an account<\/h1>/);
-    assert.ok(c.text.includes('No club was started.'));
 });
 
 

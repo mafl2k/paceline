@@ -14,12 +14,11 @@ import {isAddress} from './mail.mjs';
 // mail kind (as the mailer logs it) -> the T key prefix and whether it carries a link. notYou:
 // 'own' uses the prefix's -not-you key, 'operator' the operator's contact or the privacy page.
 const MAILS = {
-    'confirm-club': {key: 'mail-confirm', link: true, notYou: 'own'},
     'confirm-email': {key: 'mail-confirm-email', link: true, notYou: 'own'},
     'new-address': {key: 'mail-new-address', link: true, notYou: 'own'},
     'address-changed': {key: 'mail-address-changed', link: false, notYou: 'operator'},
     'confirm-delete': {key: 'mail-confirm-delete', link: true, notYou: 'own'},
-    // to the person's address, a code under the link
+    // to an account's address, or a new address as typed (web.mjs mailSignIn): a code under the link
     'sign-in': {key: 'mail-signin', link: true, notYou: 'own', code: true},
     // the operator restored the club (admin.mjs): the link is the start page, no token
     'club-back': {key: 'mail-club-back', link: true, notYou: 'operator'},
@@ -30,18 +29,8 @@ const MAILS = {
     'way-removed': {key: 'mail-way-removed', link: true, notYou: 'own'},
     // Delete account (account.mjs): the confirm link to the account's address
     'confirm-delete-account': {key: 'mail-confirm-delete-account', link: true, notYou: 'own'},
-    // Register with an address that has an account (web.mjs registerClub): the Sign in page, no token
-    'account-exists': {key: 'mail-account-exists', link: true, notYou: 'own'},
-    // a club registered with Discord or Google (ways-web.mjs; `way` names it): the Sign in page, so
-    // the mail way is tried on day one
-    'welcome': {key: 'mail-welcome', link: true, notYou: 'operator'},
     // an invite to a club (manage-people.mjs): the invite link /i/<token>, the club's name as heading
     'invite': {key: 'mail-invite', link: true, notYou: 'own'},
-    // Create account on an invite page (invite.mjs, web.mjs) for an address without an account: a
-    // sign-in link and code that make the account; the club's name in the lead
-    'account-new': {key: 'mail-account-new', link: true, notYou: 'own', code: true},
-    // the same for an address that has an account: the Sign in page, no token
-    'join-exists': {key: 'mail-join-exists', link: true, notYou: 'own'},
 };
 
 // The variables that hold a web address of the server; only these become links in the HTML.
@@ -149,9 +138,9 @@ function piecesOf(kind, rawVars, cfg) {
 }
 
 
-// {subject, text, html} of mail `kind` ('confirm-club', 'confirm-email', 'new-address',
-// 'address-changed', 'confirm-delete', 'sign-in', 'club-back', 'way-notice', 'way-added', 'way-removed',
-// 'confirm-delete-account', 'account-exists', 'welcome', 'invite', 'account-new', 'join-exists') with
+// {subject, text, html} of mail `kind` ('confirm-email', 'new-address', 'address-changed',
+// 'confirm-delete', 'sign-in', 'club-back', 'way-notice', 'way-added', 'way-removed',
+// 'confirm-delete-account', 'invite') with
 // `vars` (club, clubs (a list of names), label (a device), way, link, code, signin (the Sign in page), email,
 // masked, inviter and role (an invite: who invites, 'Team (Rollers)'); raw values)
 // and cfg {publicUrl, privacyContact}.

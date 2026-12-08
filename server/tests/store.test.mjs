@@ -2116,63 +2116,23 @@ test('changeTogether: dropPending removes a pending club with the person in one 
 });
 
 
-test('startedCount counts active and pending clubs, not trashed ones', () => {
+test('startedCount counts active clubs only', () => {
     const t = setup();
     try {
         t.store.create(clubWith(t, [member(t, LENA)]));
         t.store.create(clubWith(t, [member(t, LENA)], {id: CID2, name: 'Spokesmen CC'}));
         t.store.create(pendingWith(t, CID3, LENA));
         t.store.create(clubWith(t, [member(t, TOM), member(t, LENA)], {id: 'p2m8c4t1v9', name: 'Rollers RC'}));
-        assert.equal(t.store.startedCount(LENA), 3);
+        assert.equal(t.store.startedCount(LENA), 2, 'the two active ones; the pending one does not count');
         assert.equal(t.store.startedCount(TOM), 1);
         assert.equal(t.store.startedCount(MIA), 0);
+        assert.equal(t.store.startedCount(null), 0);
         t.store.trash(CID2);
-        assert.equal(t.store.startedCount(LENA), 2);
+        assert.equal(t.store.startedCount(LENA), 1, 'nor a trashed one');
         t.store.restore(CID2);
-        assert.equal(t.store.startedCount(LENA), 3);
+        assert.equal(t.store.startedCount(LENA), 2);
         t.store.removePending(CID3);
         assert.equal(t.store.startedCount(LENA), 2);
-    } finally {
-        cleanup(t);
-    }
-});
-
-
-test('removePending with its person deletes both in one transaction; a person who is in another club stays', () => {
-    const t = setup();
-    try {
-        t.store.createPerson(lena(t, {confirmed: false}));
-        t.store.create(pendingWith(t, CID, LENA));
-        // a refused person delete keeps the club too
-        const undo = refuseWrites(t.db, 'people');
-        try {
-            assert.throws(() => t.store.removePending(CID, {person: LENA}), /test: write refused/);
-        } finally {
-            undo();
-        }
-        assert.equal(t.store.getAny(CID).status, 'pending');
-        assert.ok(clubJson(t.db, CID));
-        assert.ok(t.store.person(LENA));
-
-        assert.equal(t.store.removePending(CID, {person: LENA}), true);
-        assert.equal(t.store.getAny(CID), null);
-        assert.equal(t.store.person(LENA), null);
-        assert.equal(t.store.personByAddress('captain@example.org'), null);
-        assert.equal(clubJson(t.db, CID), null);
-        assert.equal(personJson(t.db, LENA), null);
-
-        // Tom is in an active club too: he stays
-        t.store.createPerson(tom(t));
-        t.store.create(clubWith(t, [member(t, TOM)], {id: CID3, name: 'Spokesmen CC'}));
-        t.store.create(pendingWith(t, CID2, TOM));
-        assert.equal(t.store.removePending(CID2, {person: TOM}), true);
-        assert.equal(t.store.getAny(CID2), null);
-        assert.ok(t.store.person(TOM));
-        assert.ok(personJson(t.db, TOM));
-        assert.deepEqual(t.store.clubsOf(TOM), [{cid: CID3, role: 'club', teams: []}]);
-        // an active club is not removed, its person neither
-        assert.equal(t.store.removePending(CID3, {person: TOM}), false);
-        assert.ok(t.store.person(TOM));
     } finally {
         cleanup(t);
     }

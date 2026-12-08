@@ -2,10 +2,11 @@
 // "Operator"): HTTP Basic auth with the ADMIN_* login (else UPLOAD_*), a throttle on failed logins,
 // the help requests with Open club (support.mjs), the clubs with name, status, their Club people
 // (names and addresses in full: the page is no-store and behind its login), created and size, Invite
-// as Club (active), Resend confirmation (pending), restore and purge, the people with their clubs and
-// Change address, the registration switch, the database with its last dump, and the last mail
-// results, and an active club's recordings to download (admin-recordings.mjs). Without a login
-// configured every /admin* path answers 404, like any unknown path.
+// as Club (active), restore and purge (a pending club of before register-simple: purge only, it goes
+// with the sweep anyway), the people with their clubs and Change address, the registration switch,
+// the database with its last dump, and the last mail results, and an active club's recordings to
+// download (admin-recordings.mjs). Without a login configured every /admin* path answers 404, like
+// any unknown path.
 // Plain forms, no scripts. GETs only look; every change is a POST from this site. No link or token
 // is ever shown here: a link no longer signs anyone in, and what the operator starts goes by mail
 // to a person's (or the new, or the invited) address. The server log names club and person ids
@@ -15,8 +16,8 @@ import {ClubError, addLog, clubBytes} from './club.mjs';
 import {newToken} from './ids.mjs';
 import {clientIp, makeLimiter} from './limits.mjs';
 import {readBody, BODY_MS, send, html, sameOrigin, parseForm} from './http.mjs';
-import {esc, t, page, maskAddress} from './pages.mjs';
-import {addLink, addEmailToken, endAllLinks} from './tokens.mjs';
+import {esc, t, page} from './pages.mjs';
+import {addEmailToken, endAllLinks} from './tokens.mjs';
 import {isAddress} from './mail.mjs';
 import {mailContent} from './mail-content.mjs';
 import {leftoverFolders, LEFTOVER_DAYS} from './dump.mjs';
@@ -31,8 +32,7 @@ export const ADMIN_FAILS_MAX = 10;
 const FAIL_WINDOW_MS = 15 * 60 * 1000;
 const REALM = 'Basic realm="Paceline admin", charset="UTF-8"';
 const MAIL_RESULTS = 20;
-const ACTIONS = new Set(['/admin/person/address', '/admin/invite', '/admin/resend', '/admin/open', '/admin/restore', '/admin/purge', '/admin/registration',
-    '/admin/erasures']);
+const ACTIONS = new Set(['/admin/person/address', '/admin/invite', '/admin/open', '/admin/restore', '/admin/purge', '/admin/registration', '/admin/erasures']);
 
 const iso = ms => new Date(ms).toISOString();
 // '2026-11-16 09:30' (UTC); '' for a time that does not parse
@@ -144,10 +144,10 @@ function clubRows({store, logs}) {
     const recLink = c => `<a href="/admin/recordings?cid=${esc(c.id)}">${esc(t('admin-rec-link', {n: logs.recordingCount(c.id)}))}</a>`;
     const rows = [
         ...store.active().map(c => ({c, status: t('admin-status-active'), bytes: clubBytes(c) + logs.circleBytes(c.id), actions: ['invite', 'purge'], rec: recLink(c)})),
-        ...store.pending().map(c => ({c, status: t('admin-status-pending'), bytes: clubBytes(c), actions: ['resend', 'purge']})),
+        ...store.pending().map(c => ({c, status: t('admin-status-pending'), bytes: clubBytes(c), actions: ['purge']})),
         ...store.trashed().map(c => ({c, status: t('admin-status-trashed', {at: minute(c.deletedAt)}), bytes: c.bytes, actions: ['restore', 'purge']})),
     ];
-    const label = {resend: 'admin-resend-button', restore: 'admin-restore-button', purge: 'admin-purge-button'};
+    const label = {restore: 'admin-restore-button', purge: 'admin-purge-button'};
     const action = (a, cid) => (a === 'invite' ? addressForm('/admin/invite', {cid}, t('admin-invite-label'), t('admin-invite-button'))
         : button(`/admin/${a}`, {cid}, t(label[a])));
     return rows.map(({c, status, bytes, actions, rec = null}) => `<tr id="club-${esc(c.id)}"><td>${esc(c.name)}</td><td>${esc(status)}</td>`
@@ -350,34 +350,6 @@ function invite(req, res, ctx, cid, typed) {
     }
     console.log(`paceline-server: admin: invite to ${cid}`);
     adminPage(req, res, ctx, {flash: {text: t('admin-invite-sent', {club: club.name, email}), cls: 'ok'}});
-}
-
-
-// Resend confirmation (POST /admin/resend, cid): a pending club whose confirmation mail never
-// arrived gets a new registration link (a pending link, at most 3) by mail to the address of the
-// person who started it, under the registration mails' budget. Stored first, taken back when the
-// mail is refused (storeThenMail).
-function resend(req, res, ctx, cid) {
-    const {store, cfg, mailer, now} = ctx;
-    const club = store.getAny(cid);
-    const starter = club?.status === 'pending' && typeof club.startedBy === 'string' ? store.person(club.startedBy) : null;
-    if (!starter) {
-        adminPage(req, res, ctx, {status: 404, flash: {text: t('admin-not-found'), cls: 'err'}});
-        return;
-    }
-    const tk = newToken();
-    const sent = storeThenMail(ctx, {cid}, 'confirmation resend', c => {
-        addLink(c, now, tk);
-    }, () => mailer.send({
-        kind: 'confirm-club', to: starter.email, budget: 'new',
-        ...mailContent('confirm-club', {club: club.name, link: `${cfg.publicUrl}/m/${tk.token}`}, cfg),
-    }));
-    if (!sent) {
-        adminPage(req, res, ctx, {status: 503, flash: {text: t('admin-not-sent'), cls: 'err'}});
-        return;
-    }
-    console.log(`paceline-server: admin: confirmation resent for ${cid}`);
-    adminPage(req, res, ctx, {flash: {text: t('admin-resent', {club: club.name, masked: maskAddress(starter.email)}), cls: 'ok'}});
 }
 
 
@@ -653,8 +625,6 @@ export async function handleAdmin(req, res, ctx, p, method) {
         changeAddress(req, res, ctx, String(form.get('pid') ?? ''), email);
     } else if (p === '/admin/invite') {
         invite(req, res, ctx, cid, email);
-    } else if (p === '/admin/resend') {
-        resend(req, res, ctx, cid);
     } else if (p === '/admin/open') {
         openClub(req, res, ctx, cid);
     } else if (p === '/admin/restore') {

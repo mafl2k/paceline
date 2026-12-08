@@ -1,12 +1,14 @@
 // The analyser's reference runs, the cleanup of trial runs and new races. The reference runs are kept for good (v0.2.13,
-// every v0.3.x release, the head of next and the runs races.json names under `references`); every other run is a trial
-// and goes after CLEANUP_DAYS days or once its branch was merged into next or deleted. addRace puts a new race into
+// the first and simplest rules; the head of next; and the runs races.json names under `references`, such as the beta a
+// race was ridden with; user, 4 Dec 2026: the releases between are out); every other run is a trial and goes after
+// CLEANUP_DAYS days, once its branch was merged into next or deleted, or at once when it is a release run (a bare tag)
+// that is not kept. Of a kept identity only its newest run stays. addRace puts a new race into
 // races.json and the input store. Nothing here prints or throws a recording's file path or name (Paceline names a
 // recording after its recorder): a recording is `recording <index>` of a race key.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {execFileSync, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {run as buildReference} from '../race-ref/race-ref.mjs';
 import {readRaces} from './flags.mjs';
 import {racesText, updateRacesFile} from './racesfile.mjs';
@@ -20,17 +22,12 @@ export const CLEANUP_DAYS = 14;
 // An engine folder of a crashed extraction (engines.mjs: .tmp-<engine>-<pid>) is left alone for this long.
 const TMP_MAX_AGE_MS = 3600 * 1000;
 const FIRST_RELEASE = 'v0.2.13';
-const RELEASE_RE = /^v0\.3\.(\d+)$/;
+const TAG_RE = /^v\d+\.\d+\.\d+$/;      // a release run: a bare tag, no settings
 const COMMIT_ENGINE_RE = /^[0-9a-f]{12}$/;
 const FULL_COMMIT_RE = /^[0-9a-f]{40}$/;
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 // This checkout: today's runner hash is that of the code that runs.
 const ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
-
-
-function gitLines(repo, ...args) {
-    return execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).split('\n').filter(Boolean);
-}
 
 
 function readReferences(dataDir) {
@@ -67,14 +64,11 @@ function namedIdentity(ref, {repo, db, dataDir}) {
 }
 
 
-// The runs kept for good, as [{identity, why}]: v0.2.13, every tag v0.3.<n> by version, the head of next (its 12 hex),
-// then each races.json reference (an identity is listed once, under its first reason). db: the run store when the
-// caller has it open (a reference by `#id` needs it).
+// The runs kept for good, as [{identity, why}]: v0.2.13, the head of next (its 12 hex), then each races.json reference
+// (an identity is listed once, under its first reason). db: the run store when the caller has it open (a reference by
+// `#id` needs it).
 export function referenceList({dataDir, repo, db = null}) {
-    const tags = gitLines(repo, 'tag', '-l')
-        .map(t => [t, RELEASE_RE.exec(t)]).filter(([, m]) => m)
-        .sort((a, b) => Number(a[1][1]) - Number(b[1][1])).map(([t]) => t);
-    const list = [FIRST_RELEASE, ...tags].map(identity => ({identity, why: 'release'}));
+    const list = [{identity: FIRST_RELEASE, why: 'release'}];
     list.push({identity: resolveEngine('next', {repo}).engine, why: 'next head'});
     for (const ref of readReferences(dataDir)) {
         list.push({identity: namedIdentity(ref, {repo, db, dataDir}), why: `named ${ref.name}`});
@@ -141,13 +135,20 @@ export function cleanupList(db, {dataDir, repo, now = Date.now()}) {
     const head = git(repo, 'rev-parse', '--verify', '--quiet', 'next^{commit}').out;
     const limit = now - CLEANUP_DAYS * 24 * 3600 * 1000;
     const out = [];
-    for (const r of db.prepare('SELECT id, identity, engine, commit_sha, created FROM runs ORDER BY id').all()) {
+    const rows = db.prepare('SELECT id, identity, engine, commit_sha, created FROM runs ORDER BY id').all();
+    const newest = new Map(rows.map(r => [r.identity, r.id]));    // ordered by id: the last one wins
+    for (const r of rows) {
         if (keep.has(r.identity)) {
+            if (newest.get(r.identity) !== r.id) {
+                out.push({id: r.id, identity: r.identity, reason: `superseded by #${newest.get(r.identity)}`});
+            }
             continue;
         }
         let reason = null;
         if (Date.parse(r.created) < limit) {
             reason = `older than ${CLEANUP_DAYS} days`;
+        } else if (TAG_RE.test(r.identity)) {
+            reason = 'release not kept';
         } else if (COMMIT_ENGINE_RE.test(r.engine) && FULL_COMMIT_RE.test(r.commit_sha ?? '')) {
             if (r.commit_sha !== head && git(repo, 'merge-base', '--is-ancestor', r.commit_sha, 'next').status === 0) {
                 reason = 'merged into next';

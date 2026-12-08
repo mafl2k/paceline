@@ -16,11 +16,17 @@
 //        also with a version picked); at 390 px nothing is wider than the screen and every control
 //        is at least 44 px; so with the race's and a plan's ⋯ open on the team page, the panel
 //        inside the screen; opening one ⋯ closes the other, Esc and a click outside close it;
-//   1b.  the public pages (the start page without the sign-in cookies, register, sign in, privacy,
-//        a bad link) load the same way, without a script; signed in / goes to /manage; on a second
-//        server with a fake Google and Discord configured (captain accounts Task 10), the Sign in
-//        and register pages show both buttons (Google first) and load clean, fit 390 and 1280 px and
-//        have 44 px targets;
+//   1b.  the public pages (the start page without the sign-in cookies, with "Paceline" and its one
+//        button "Sign in or register"; sign in, privacy, a bad link with "This link is no longer
+//        valid.") load the same way, without a script; /register (of before: register-simple) lands
+//        on /signin; signed in / goes to /manage; on a second server with a fake Google and Discord
+//        configured (captain accounts Task 10), the Sign in page shows Continue with Google and
+//        Continue with Discord (Google first) and loads clean, fits 390 and 1280 px and has 44 px
+//        targets, light and dark; Google's button has Google's colours (light: white, the stroke
+//        #747775, the text #1F1F1F; dark: #131314, #8E918F, #E3E3E3), is at least 44 px high and
+//        as wide as Discord's, and its "G" (Google's own, register-simple Task 5) is 20 x 20, its
+//        gradient and mask styled from app.css and drawn in colour; with --shots
+//        public-signin-{390-light,390-dark,1280-light}.png;
 //   1e.  Your account (/account) with a club open is a captain page: clean, fits and has 44 px
 //        targets at 390 and 1280; at 1280 the sidebar, the breadcrumb "Kettenfett RC › Your account",
 //        the cards in two columns, Your account marked in the footer; at 390 the back bar, one
@@ -36,7 +42,8 @@
 //        button (44 px; clean and fitting at 390 and 1280, captain-account-two-{390,1280}-light.png),
 //        which opens it; the overview's footer (390) and the sidebar's
 //        (1280) offer Spokesmen CC, Privacy and one "Log out"; the button switches to that club,
-//        whose footer offers Kettenfett RC, which switches back; Log out lands on the start page and
+//        whose footer offers Kettenfett RC, which switches back; Log out lands on the start page (Sign
+//        in or register) and
 //        ends this browser's device on the server (the fixture's device then comes back with the
 //        same token, and Lena leaves Spokesmen CC again);
 //   1d.  the team page's "Plan on ZwiftGopher" (the primary button in its head, at full width at 390,
@@ -231,9 +238,10 @@
 //        is live in that race) sets the race's start,
 //        a version has no date or time field (it takes its plan's race); Add a team hides the weekly fields while
 //        special is checked.
-//   13.  sign in by mail (device sign-in): Chrome without the sign-in cookies asks on /signin for
-//        captain@example.org and gets the neutral answer with the code field; the sign-in mail (read
-//        from the server's fake mailer) holds a /s/ link and a 6-digit code. Once by the link (its
+//   13.  sign in by mail (device sign-in, the one way in): Chrome without the sign-in cookies asks
+//        on /signin for captain@example.org and gets the neutral answer ("A mail is on its way to
+//        that address.", the same for every address) with the code field; the sign-in mail "Your
+//        Paceline sign-in" (read from the server's fake mailer) holds a /s/ link and a 6-digit code. Once by the link (its
 //        page with the one button, then the button) and once by the code (typed on the page that
 //        asked), each a new device of Lena that lands on the hub; the pages on the way load
 //        without a script, fit 390 and 1280 px and have 44 px targets. Then, with the fixture's own
@@ -244,6 +252,15 @@
 //        at 390 and 1280 lists Rollers only (nothing of Sprockets or Cogs) and no Add a team, loads
 //        clean, fits and has 44 px targets; Sprockets' team page answers 403 with "Not allowed in
 //        your role"; with --shots captain-teams-team-{390,1280}-light.png. Mia goes again after.
+//   15.  a new address through the name page to Register a club (register-simple): Chrome without
+//        the sign-in cookies asks on /signin for tom@example.org, which has no account, and gets the
+//        sign-in mail (kind sign-in, budget 'new'); its code typed on the page opens the name page
+//        (clean without a script, fits 390 and 1280 px); "Tom" and Create account land on / with
+//        "You are in no club yet." and Register a club as the primary button (a public page); with
+//        the browser's time zone set to America/New_York, /new-club (signed in: it runs the script)
+//        shows that zone in its select (drawn with the server's Europe/Berlin) and loads clean;
+//        Chainring CC with the riders box opens on /manage, stored with America/New_York. The club
+//        goes to the trash after, and the browser is Lena's again.
 // Each check prints `ok …` or `FAIL …`; any FAIL exits 1. With --shots it saves
 // captain-teams-390-{light,dark}.png, captain-team-390-{light,dark}.png (the first screen, taken
 // before the run changes anything: Rollers' live plan is the mod's demo plan),
@@ -258,8 +275,8 @@
 // delete-confirm (the no-script questions) and code (the new rider code, shot last: it makes the
 // club private); the overview of a person in two clubs (the footer's club switch),
 // captain-teams-two-{390,1280}-light.png (full page); and of the public pages
-// public-home-{390-light,390-dark,1280-light}.png (signed out: signed in / goes to /manage) and
-// public-register-….png (full page).
+// public-home-{390-light,390-dark,1280-light}.png (signed out: signed in / goes to /manage; the
+// sign-in page's public-signin-* come from 1b, on the server with Google and Discord on).
 //
 // The sign-in cookies are `__Host-pl_me` and `__Host-pl_at` (Secure). The script first checks whether Chrome sends a
 // Secure cookie to http://127.0.0.1 (a potentially trustworthy origin); only if it does not, it
@@ -327,7 +344,7 @@ const clock = {now: NOW};
 fs.mkdirSync(dataRoot, {recursive: true});
 const tmpdir = process.env.TMPDIR;
 process.env.TMPDIR = dataRoot;
-// with a mailer and a PUBLIC_URL, so registration is open (the register page shows its form); with
+// with a mailer and a PUBLIC_URL, so registration is open (Register a club shows its form); with
 // a CODE_SECRET, so a club can be made private (the rider code page)
 const mails = fakeMailer();
 const srv = await startServer({clock, mailer: mails, env: {PUBLIC_URL: 'https://paceline.example.org', SMTP_HOST: 'smtp.example.org',
@@ -881,14 +898,17 @@ try {
     }
 
     // ---- 1b: the public pages ----
-    for (const p of ['/register', '/signin', '/privacy', '/m/AAAAAAAAAAAAAAAAAAAAAA']) {
+    for (const p of ['/signin', '/privacy', '/m/AAAAAAAAAAAAAAAAAAAAAA']) {
         tab.logs.length = 0;
         await open(p);
         await cleanPublic(p, p.startsWith('/m/') ? 404 : 200);
-        if (p === '/register') {
-            report(await tab.evaluate('document.querySelector("form[action=\'/register\'] input[name=riders]") !== null'), 'registration is open: the form');
+        if (p.startsWith('/m/')) {
+            report((await pageText()).includes('This link is no longer valid.'), '1b: a bad /m link says "This link is no longer valid."', await pageText());
         }
     }
+    // the register page of before: Sign in (register-simple)
+    await open('/register');
+    report(await pathOf() === '/signin', '1b: /register lands on /signin', await pathOf());
     // signed in / goes to the club's overview
     await open('/');
     report(await pathOf() === '/manage' && await signedIn(), 'with the cookie / opens the club', await pathOf());
@@ -896,8 +916,9 @@ try {
     tab.logs.length = 0;
     await open('/');
     await cleanPublic('/ (no cookie)');
-    report(await pathOf() === '/' && (await pageText()).includes('Register a club') && !(await pageText()).includes('Open '),
-        'the start page without the cookie: Register a club, no club', await pathOf());
+    const start = await pageText();
+    report(await pathOf() === '/' && start.includes('Sign in or register') && start.includes('Paceline') && !start.includes('Open '),
+        'the start page without the cookie: Paceline, Sign in or register, no club', await pathOf());
     await signIn();
     await open('/manage');
     report(await signedIn(), 'signed in again');
@@ -912,23 +933,58 @@ try {
         const ways = await startServer({clock, mailer: fakeMailer(), discord: way('discord.test'), google: way('google.test'),
             env: {PUBLIC_URL: 'https://paceline.example.org', SMTP_HOST: 'smtp.example.org', MAIL_FROM: 'Paceline <paceline@example.org>'}});
         try {
-            for (const p of ['/signin', '/register']) {
-                for (const w of [390, 1280]) {
+            // Google's button in Google's colours (its branding guidelines), light and dark
+            const gWant = {
+                light: ['rgb(255, 255, 255)', 'rgb(116, 119, 117)', 'rgb(31, 31, 31)'],
+                dark: ['rgb(19, 19, 20)', 'rgb(142, 145, 143)', 'rgb(227, 227, 227)'],
+            };
+            const gButton = `JSON.stringify((() => { const g = document.querySelector('form[action="/google/start"] button');
+              const d = document.querySelector('form[action="/discord/start"] button'); const cs = getComputedStyle(g);
+              const svg = g.querySelector('svg.g'); const sr = svg?.getBoundingClientRect(); const conic = svg?.querySelector('.g-conic');
+              return {colors: [cs.backgroundColor, cs.borderTopColor, cs.color], h: Math.round(g.getBoundingClientRect().height),
+                w: Math.round(g.getBoundingClientRect().width), dw: Math.round(d.getBoundingClientRect().width),
+                svg: sr ? [Math.round(sr.width), Math.round(sr.height)] : null, x: sr ? sr.x + scrollX : 0, y: sr ? sr.y + scrollY : 0,
+                ellipses: svg ? svg.querySelectorAll('ellipse').length : 0, mask: svg ? getComputedStyle(svg.querySelector('mask')).maskType : '',
+                gradient: conic ? getComputedStyle(conic).backgroundImage.startsWith('conic-gradient(') : false}; })())`;
+            // the share of the "G"'s pixels in colour (red, blue, green, yellow: no grey), read in a
+            // blank tab of its own (the page's CSP allows no data: image)
+            const blank = await chrome.newTab();
+            const colourShare = async b64 => Number(await blank.evaluate(`(async () => { const i = new Image(); i.src = 'data:image/png;base64,${b64}'; await i.decode();
+              const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+              const p = x.getImageData(0, 0, i.width, i.height).data; let n = 0;
+              for (let k = 0; k < p.length; k += 4) { if (Math.max(p[k], p[k + 1], p[k + 2]) - Math.min(p[k], p[k + 1], p[k + 2]) > 80) { n++; } }
+              return String(n / (p.length / 4)); })()`));
+            for (const p of ['/signin']) {
+                for (const [w, scheme] of [[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']]) {
                     tab.logs.length = 0;
                     await tab.send('Emulation.setDeviceMetricsOverride', {width: w, height: 844, deviceScaleFactor: 2, mobile: w < 600});
+                    await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
                     const loaded = tab.once('Page.loadEventFired');
                     await tab.send('Page.navigate', {url: ways.base + p});
                     await loaded;
                     await sleep(250);
                     const buttons = JSON.parse(await tab.evaluate(`JSON.stringify([...document.querySelectorAll('form[action="/google/start"] button, form[action="/discord/start"] button')].map(b => b.textContent.trim()))`));
-                    const want = p === '/signin' ? ['Sign in with Google', 'Sign in with Discord'] : ['Register with Google', 'Register with Discord'];
-                    report(JSON.stringify(buttons) === JSON.stringify(want), `${p} with Google and Discord on shows both buttons, Google first (${w} px)`, JSON.stringify(buttons));
-                    await cleanPublic(`${p} (Google and Discord on)`, 200, w);
+                    const want = ['Continue with Google', 'Continue with Discord'];
+                    report(JSON.stringify(buttons) === JSON.stringify(want), `${p} with Google and Discord on shows both buttons, Google first (${w} px, ${scheme})`, JSON.stringify(buttons));
+                    const g = JSON.parse(await tab.evaluate(gButton));
+                    report(JSON.stringify(g.colors) === JSON.stringify(gWant[scheme]) && g.h >= 44 && g.w === g.dw,
+                        `${p}: Google's button in Google's ${scheme} colours, at least 44 px high, as wide as Discord's (${w} px)`, JSON.stringify(g));
+                    const shot = await tab.send('Page.captureScreenshot', {format: 'png', clip: {x: g.x, y: g.y, width: 20, height: 20, scale: 1}, captureBeyondViewport: true});
+                    const share = await colourShare(shot.result.data);
+                    report(JSON.stringify(g.svg) === '[20,20]' && g.ellipses === 6 && g.mask === 'alpha' && g.gradient && share > 0.25,
+                        `${p}: Google's "G" is 20 x 20, its gradient and mask styled from app.css, drawn in colour (${w} px, ${scheme})`, JSON.stringify({...g, share}));
+                    await cleanPublic(`${p} (Google and Discord on, ${scheme})`, 200, w);
+                    if (shotsDir && !(w === 1280 && scheme === 'dark')) {
+                        await shootNow(`public-signin-${w}-${scheme}.png`, w);
+                    }
                 }
             }
+            await blank.send('Page.close');
+            blank.close();
         } finally {
             await ways.stop();
             await tab.send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 2, mobile: true});
+            await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: 'light'}]});
         }
     }
 
@@ -987,7 +1043,7 @@ try {
     // Log out: the start page, signed out
     await follow('[...document.querySelectorAll("footer.foot")].filter(f => f.getClientRects().length)[0].querySelector("form[action=\'/manage/logout\'] [type=submit]").click()');
     const home = await pageText();
-    report(await pathOf() === '/' && home.includes('Register a club') && !home.includes('Spokesmen CC'), 'Log out lands on the start page, signed out', await pathOf());
+    report(await pathOf() === '/' && home.includes('Sign in or register') && !home.includes('Spokesmen CC'), 'Log out lands on the start page (Sign in or register), signed out', await pathOf());
     // Log out ends this browser's device on the server (device sign-in): Lena's fixture device is
     // gone; it comes back with the same token, so the rest signs in with it again
     const fixtureHash = tokenHash(token);
@@ -1654,16 +1710,15 @@ try {
         }
         const publicShots = async (name, p) => {
             for (const scheme of ['light', 'dark']) {
-                await shoot(`public-${name}-390-${scheme}.png`, p, 390, scheme, name === 'register');
+                await shoot(`public-${name}-390-${scheme}.png`, p, 390, scheme, false);
             }
-            await shoot(`public-${name}-1280-light.png`, p, 1280, 'light', name === 'register');
+            await shoot(`public-${name}-1280-light.png`, p, 1280, 'light', false);
         };
         // two clubs: the footer's club switch
         joinSecond();
         await shoot('captain-teams-two-390-light.png', '/manage', 390, 'light', true);
         await shoot('captain-teams-two-1280-light.png', '/manage', 1280, 'light', true);
         leaveSecond();
-        await publicShots('register', '/register');
         await signOut();
         await publicShots('home', '/');
         await signIn();
@@ -3360,7 +3415,7 @@ try {
             await follow(`(() => { const f = document.querySelector('form[action="/signin"]'); f.querySelector('input[name=email]').value = ${JSON.stringify(ADDRESS)}; f.requestSubmit(); })()`);
             const text = await pageText();
             const codeField = await tab.evaluate('Boolean(document.querySelector(\'form[action="/signin/code"] input[name=code]\'))');
-            report(await pathOf() === '/signin' && text.includes('If that address has a Paceline account, a mail is on its way.') && codeField,
+            report(await pathOf() === '/signin' && text.includes('A mail is on its way to that address.') && codeField,
                 `13 (${what}): /signin answers neutrally, with the code field`, `${await pathOf()} | ${text.slice(0, 120)}`);
             await cleanPublicBoth(`/signin (sent, ${what})`);
             // the mail leaves after the answer (setImmediate)
@@ -3370,7 +3425,7 @@ try {
             const m = mails.sent.slice(sent).find(x => x.kind === 'sign-in') ?? null;
             const link = m?.text.match(/https:\/\/paceline\.example\.org\/s\/([A-Za-z0-9_-]{22})\b/)?.[1] ?? null;
             const code = m?.text.match(/\b(\d{6})\b/)?.[1] ?? null;
-            report(m !== null && m.to === ADDRESS && m.subject === 'Sign in to Paceline' && m.text.includes('your Paceline account') && link !== null && code !== null,
+            report(m !== null && m.to === ADDRESS && m.subject === 'Your Paceline sign-in' && m.text.includes('sign in to Paceline') && link !== null && code !== null,
                 `13 (${what}): the sign-in mail to ${ADDRESS} with a /s/ link and a 6-digit code`, JSON.stringify({kind: m?.kind, to: m?.to, subject: m?.subject, link: Boolean(link), code: Boolean(code)}));
             return m && link && code ? {link, code} : null;
         };
@@ -3495,6 +3550,67 @@ try {
         await signIn();
         await open('/manage');
         report(await signedIn(), '14: this browser is Lena\'s again');
+    }
+
+    // ---- 15. a new address through the name page to the no-club page, then Register a club with the
+    // browser's time zone (register-simple Task 3); Tom and his club go again after ----
+    {
+        const ADDRESS = 'tom@example.org';
+        await signOut();
+        await tab.send('Network.deleteCookies', {name: '__Host-pl_ask', url: base});
+        tab.logs.length = 0;
+        await open('/signin');
+        const sent = mails.sent.length;
+        await follow(`(() => { const f = document.querySelector('form[action="/signin"]'); f.querySelector('input[name=email]').value = ${JSON.stringify(ADDRESS)}; f.requestSubmit(); })()`);
+        // the mail leaves after the answer (setImmediate)
+        for (let i = 0; i < 40 && mails.sent.length === sent; i++) {
+            await sleep(50);
+        }
+        const m = mails.sent.slice(sent).find(x => x.kind === 'sign-in') ?? null;
+        const code = m?.text.match(/\b(\d{6})\b/)?.[1] ?? null;
+        report(m !== null && m.to === ADDRESS && m.budget === 'new' && code !== null,
+            `15: ${ADDRESS} (no account) gets the sign-in mail from the 'new' budget, with a code`, JSON.stringify({kind: m?.kind, to: m?.to, budget: m?.budget, code: Boolean(code)}));
+        let club = null;
+        if (code) {
+            await follow(`(() => { const f = document.querySelector('form[action="/signin/code"]'); f.querySelector('input[name=code]').value = ${JSON.stringify(code)}; f.requestSubmit(); })()`);
+            const namePage = JSON.parse(await tab.evaluate(`JSON.stringify({h1: document.querySelector('h1')?.textContent.trim() ?? '',
+              name: Boolean(document.querySelector('form[action="/signin/name"] input[name=name]')), text: document.body.innerText})`));
+            report(namePage.h1 === 'Create account' && namePage.name && namePage.text.includes(ADDRESS),
+                '15: the code opens the name page ("Your name", Create account) with the address', JSON.stringify({h1: namePage.h1, name: namePage.name}));
+            await cleanPublicBoth('the name page');
+            tab.logs.length = 0;
+            await follow('(() => { const f = document.querySelector(\'form[action="/signin/name"]\'); f.querySelector(\'input[name=name]\').value = \'Tom\'; f.requestSubmit(); })()');
+            const tom = srv.store.personByAddress(ADDRESS);
+            const none = JSON.parse(await tab.evaluate(`JSON.stringify({text: document.body.innerText,
+              button: document.querySelector('a.btn.primary[href="/new-club"]')?.textContent.trim() ?? null})`));
+            report(await pathOf() === '/' && none.text.includes('You are in no club yet.') && none.button === 'Register a club' && tom?.name === 'Tom' && tom.confirmedAt !== null,
+                '15: Create account lands on "You are in no club yet." with Register a club as the primary button', JSON.stringify({at: await pathOf(), button: none.button, tom: tom?.name}));
+            await cleanPublic('/ (no club yet)');
+
+            // Register a club in a browser in New York: the select shows the browser's zone
+            await tab.send('Emulation.setTimezoneOverride', {timezoneId: 'America/New_York'});
+            tab.logs.length = 0;
+            await open('/new-club');
+            const tz = JSON.parse(await tab.evaluate(`JSON.stringify((s => ({value: s?.value ?? null, browser: s?.hasAttribute('data-browser-zone') ?? false,
+              drawn: [...(s?.options ?? [])].find(o => o.defaultSelected)?.value ?? null}))(document.querySelector('select[name=tz]')))`));
+            report(tz.value === 'America/New_York' && tz.browser && tz.drawn === 'Europe/Berlin',
+                '15: /new-club sets the time zone to the browser\'s (America/New_York), drawn with the server\'s', JSON.stringify(tz));
+            await clean('/new-club');
+            await follow('(() => { const f = document.querySelector(\'form[action="/new-club"]\'); f.querySelector(\'input[name=name]\').value = \'Chainring CC\'; f.querySelector(\'input[name=riders]\').checked = true; f.requestSubmit(); })()');
+            const h1 = await tab.evaluate('document.querySelector("h1")?.textContent ?? ""');
+            club = srv.store.active().find(cl => cl.name === 'Chainring CC') ?? null;
+            report(await pathOf() === '/manage' && h1 === 'Chainring CC' && club?.tz === 'America/New_York' && club?.startedBy === tom?.id,
+                '15: Register a club opens Chainring CC on /manage, stored with the zone America/New_York', JSON.stringify({at: await pathOf(), h1, tz: club?.tz ?? null}));
+            report(!tab.logs.length, '15: the checks without errors', tab.logs.join('; '));
+        }
+        await tab.send('Emulation.setTimezoneOverride', {timezoneId: ''});
+        if (club) {
+            srv.store.trash(club.id);
+        }
+        await signOut();
+        await signIn();
+        await open('/manage');
+        report(await signedIn(), '15: this browser is Lena\'s again');
     }
 
     // ---- shots of the pages that answer a POST: the no-script questions, the new rider code (last:

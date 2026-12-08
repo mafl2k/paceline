@@ -248,6 +248,28 @@ test('budget signin: 5 an hour and 20 a day per address, apart from the shared 3
 });
 
 
+test('every sign-in mail counts on the sign-in per-address window, whichever day total it draws from (new or signin)', () => {
+    const {mailer, clock} = setup();
+    const signin = budget => mail({budget, kind: 'sign-in', to: 'mia@example.org'});
+    // a new address's sign-in mails (day total 'new') leave the shared 3 an hour alone
+    for (let i = 0; i < 3; i++) {
+        assert.equal(mailer.send(signin('new')), true, `new sign-in ${i}`);
+    }
+    for (let i = 0; i < 3; i++) {
+        assert.equal(mailer.send(mail({to: 'Mia@example.org', kind: i ? 'new-address' : 'invite'})), true, `other mail ${i}`);
+    }
+    assert.equal(mailer.send(mail({to: 'mia@example.org'})), false, 'the 4th other mail of the hour');
+    // 'new' and 'signin' sign-in mails share one window of 5 an hour: 3 + 2, then refused
+    assert.equal(mailer.send(signin('signin')), true);
+    assert.equal(mailer.send(signin('new')), true);
+    assert.equal(mailer.send(signin('signin')), false, 'the 6th sign-in mail of the hour');
+    assert.equal(mailer.send(signin('new')), false, 'the 6th sign-in mail of the hour');
+    clock.now = START + HOUR + 1;
+    assert.equal(mailer.send(signin('new')), true, 'an hour later');
+    mailer.close();
+});
+
+
 test('budget signin: its own daily total, capped by MAIL_MAX_PER_DAY, counted apart from other', () => {
     const {mailer} = setup({env: {MAIL_MAX_PER_DAY: '2'}});
     const signin = to => mail({budget: 'signin', kind: 'sign-in', to});

@@ -18,6 +18,10 @@
 //     expired, replaced or dead): its link's hash -> that invite page for ENDED_MS (at most
 //     REQUESTS_MAX), so a late or second click on the mail's link can offer the invite page again
 //     (nextOfDead); nothing else of the request is kept
+//   - a proven record (prove): a request for a new address whose link or code was used has proved
+//     the mailbox; the name page (web.mjs) keeps the record's token in its hidden `proof` and
+//     makes the account with it once (takeProven), within NAME_MS of the proof, at most REQUESTS_MAX
+//     records (the oldest goes); only the token's hash is kept
 import crypto from 'node:crypto';
 import {newToken, tokenHash, TOKEN_RE} from './ids.mjs';
 
@@ -29,6 +33,8 @@ export const ASKS_MAX = 200;
 export const ASK_COOKIE = '__Host-pl_ask';
 // How long an ended request from an invite page remembers that page (nextOfDead).
 export const ENDED_MS = 24 * 3600 * 1000;
+// How long the name page of a proven new address works (prove).
+export const NAME_MS = SIGNIN_MS;
 
 const CODE_RE = /^\d{6}$/;
 
@@ -56,12 +62,14 @@ function sameHash(a, b) {
 // The state: requests (linkHash -> {linkHash, codeHash, address, pid, expires, tries, requester, next, create}, oldest
 // first), the linkHash of each requester's live request, and the ask records (requester -> {tries,
 // expires}, oldest first), and the ways back of ended requests from an invite page (linkHash ->
-// {next, until}, oldest first).
+// {next, until}, oldest first), and the proven records (hash of the proof -> {address, email, next,
+// expires}, oldest first).
 export function makeSignInRequests() {
     const requests = new Map();
     const byRequester = new Map();
     const asks = new Map();
     const ended = new Map();
+    const proven = new Map();
 
     function drop(req) {
         requests.delete(req.linkHash);
@@ -98,6 +106,11 @@ export function makeSignInRequests() {
                 ended.delete(h);
             }
         }
+        for (const [h, p] of [...proven]) {
+            if (now >= p.expires) {
+                proven.delete(h);
+            }
+        }
         return n;
     }
 
@@ -128,9 +141,9 @@ export function makeSignInRequests() {
     // A new request of the person `pid` with the address `address` (the one it was mailed to);
     // {link (the token for the mail), code}. `drawn` (drawSignIn) when the mail went out with them
     // already. `next`: where the browser goes once signed in (an invite page, /i/<token>; the
-    // caller checks it), null for /manage. `create`: {name, email} for a new account (Create
-    // account on an invite page; `pid` null, `email` the address as typed): at use the caller makes
-    // the person first (web.mjs). Every other rule is a sign-in's.
+    // caller checks it), null for /manage. `create`: null, or {email} for an address without an
+    // account (`pid` null, `email` the address as typed): at use the caller asks for the name
+    // first (web.mjs, prove). Every other rule is a sign-in's.
     function open({address, pid, requester, now, drawn = drawSignIn(), next = null, create = null}) {
         sweep(now);
         const same = requests.get(byRequester.get(requester));
@@ -237,5 +250,44 @@ export function makeSignInRequests() {
         return {ok: false, dead: false};
     }
 
-    return {open, asked, peekLink, takeLink, nextOfDead, tryCode, sweep, size: () => requests.size, asks: () => asks.size};
+    // A request for a new address whose link or code was used: the mailbox `address` (lower case)
+    // is proved, `email` as typed, `next` as the request had it. Its token (22 characters) for the
+    // name page; at most REQUESTS_MAX records, the oldest goes.
+    function prove({address, email, next = null, now}) {
+        sweep(now);
+        const {token, hash} = newToken();
+        proven.set(hash, {address, email, next, expires: now + NAME_MS});
+        while (proven.size > REQUESTS_MAX) {
+            proven.delete(proven.keys().next().value);
+        }
+        return token;
+    }
+
+    const provenOf = (token, now) => {
+        if (typeof token !== 'string' || !TOKEN_RE.test(token)) {
+            return null;
+        }
+        const p = proven.get(tokenHash(token));
+        return p !== undefined && now < p.expires ? p : null;
+    };
+
+    // The live record of `token` ({address, email, next}), else null. Nothing changes.
+    function peekProven(token, now) {
+        const p = provenOf(token, now);
+        return p === null ? null : {address: p.address, email: p.email, next: p.next};
+    }
+
+    // The same, and the record goes: it makes one account.
+    function takeProven(token, now) {
+        const p = peekProven(token, now);
+        if (p !== null) {
+            proven.delete(tokenHash(token));
+        }
+        return p;
+    }
+
+    return {
+        open, asked, peekLink, takeLink, nextOfDead, tryCode, prove, peekProven, takeProven, sweep,
+        size: () => requests.size, asks: () => asks.size, provenSize: () => proven.size,
+    };
 }

@@ -18,8 +18,9 @@ windows in pictures and has the install steps.
 - [Your ride data](#your-ride-data):
   [Why we ask for your ride data](#why-we-ask-for-your-ride-data),
   [After the ride](#after-the-ride), [Recordings upload](#recordings-upload)
-- [For captains](#for-captains): [Register your club](#register-your-club),
-  [Your club](#your-club), [Add a team](#add-a-team), [Get a plan in](#get-a-plan-in),
+- [For captains](#for-captains): [Sign in or register](#sign-in-or-register),
+  [Register a club](#register-a-club), [Your club](#your-club), [Add a team](#add-a-team),
+  [Get a plan in](#get-a-plan-in),
   [Store a plan and make it live](#store-a-plan-and-make-it-live), [Race day](#race-day),
   [Recordings](#recordings)
 
@@ -920,63 +921,73 @@ before the start. The team page shows you which riders have it. The recordings y
 go to the server too, filed under your club. You work in a browser, on a phone or a computer, at
 `https://ttt.mafl.net` (for the beta server see "Plan server").
 
-### Register your club
+### Sign in or register
 
-1. Open the plan server and press **Register a club**. Give the club's name (2 to 60 characters, in
-   Latin letters or digits), **Your name** (1 to 60 characters; the other people of your club see
-   it), your e-mail address and the club's time zone, and tick "I will tell my riders that their
-   Zwift IDs and names are in the plans". The page answers "Check your inbox".
-2. The mail brings a link. Open it within 24 hours, or the club is deleted again. The page has one
-   button, **Open** with the club's name: press it. It starts the club, makes your Paceline account
-   and signs in this browser.
-3. The link works once. Every other phone or computer signs in with a mail to your address (below).
+There is one way in for everyone: **Sign in or register** on the start page opens **Sign in**.
+Enter your e-mail address and press **Continue**. Every address gets the same answer, "A mail is on
+its way to that address. Open its link, or type its code below.", and the mail "Your Paceline
+sign-in" has a link and a 6-digit code, both good for 15 minutes and once. Open the link on the
+device you want to sign in and press **Sign in this device**, or type the code on the page where you
+asked: so you can ask on the computer and read the mail on your phone. A mail you did not ask for
+changes nothing: ignore it.
 
-Your account is yours, not the club's: one name, one address, your devices. An address that already
-has an account cannot register a second one: the page answers the same, and the mail tells you to
-sign in instead.
+An address that has an account is signed in. A new address asks one more question, **Your name**
+(1 to 60 characters; the other people of your clubs see it), and **Create account** makes your
+account with this browser signed in. You land on "You are in no club yet." with **Register a club**
+(below); a captain can also invite you to their club.
 
-### New club
+When the server offers them, **Continue with Google** and **Continue with Discord** are on the same
+page, under the address. They sign in the account that Google or Discord account was added to. For
+anyone else they open **Create account** with the name and address Google or Discord suggested, both
+to keep or to change: what you leave there becomes your account's. Kept as Google or Discord gave it
+(and verified there), the address needs no mail: **Create account** makes the account at once, with
+this browser signed in and that Google or Discord account added. A changed address, or one Google
+or Discord has not verified, first gets the mail with its code, and the account is made when you use
+it (the mail's link opened in another browser makes it without Google or Discord: add that in
+**Your account**). The address Google or Discord gave, kept as it is, is refused there when it
+already has an account ("This address has a Paceline account: sign in by mail and add Google in your
+account", and the same with Discord); a changed address that has an account gets that account's
+sign-in mail, whose link or code signs you in to it. Google or Discord never signs in an account
+because it has the same address.
 
-Signed in already, you start another club with **New club**: on the start page under **Your
-clubs** (or under "You are in no club yet."), and in **Your account** under your clubs. Give the
-club's name, its time zone and tick the box about your riders; **Start the club** starts it at once,
-with you in the Club role, and opens it. No mail is needed. You can have started at most 3 clubs that
-are still active or waiting for their confirmation ("You have started 3 clubs; that is the most.");
-clubs you joined by invite don't count there, but you are in at most 20 clubs. One connection starts
-at most 3 clubs a day, Register and New club together.
+Your account is yours, not a club's: one name, one address, your devices.
 
-When the server offers them, **Register with Google** and **Register with Discord** on the start
-page need no mail: Google or Discord tells the server your address, which it must have verified,
-the form shows it, and **Register** starts the club and your account at once with this browser
-signed in and that Google or Discord account added to your account. A mail to that address says
-the club is set up; signing in by mail works for it as well. An address that already has an
-account can't register this way: sign in and start the club with **New club**.
+### Register a club
+
+Signed in, you start a club with **Register a club**: on the start page under **Your clubs** (or
+under "You are in no club yet."), and in **Your account** under your clubs. Give the club's name (2
+to 60 characters, in Latin letters or digits), its time zone (the page picks your browser's; change
+it if the club races in another one) and tick "I will tell my riders that their Zwift IDs and names
+are in the plans". **Register a club** starts the club at once, with you in the Club role, and opens
+it. No mail is needed.
+
+You can have started at most 3 clubs that are still active ("You have started 3 clubs; that is the
+most."); clubs you joined by invite don't count there, but you are in at most 20 clubs. One
+connection starts at most 3 clubs a day. When the server takes no new clubs, the page says
+"Registration is closed.".
 
 ### Sign in
 
 Each browser signs in on its own and stays signed in for 30 days; every visit starts the 30 days
-again. One browser is signed in as one person. On a new phone or computer, press **Sign in** on the
-start page, enter your own address and press **Send a sign-in mail**. The mail "Sign in to Paceline"
-has a link and a 6-digit code, both good for 15 minutes and once. Open the link on the device you
-want to sign in and press **Sign in this device**, or type the code on the page where you asked: so
-you can ask on the computer and read the mail on your phone. One mail signs you in to your account
-and every club you are in. A mail you did not ask for changes nothing: ignore it.
+again. One browser is signed in as one person. On a new phone or computer, press **Sign in or
+register** on the start page, enter your own address and press **Continue**; the mail "Your Paceline
+sign-in" signs you in as above. One mail signs you in to your account and every club you are in.
 
 In one club you land on its hub. In several, the start page lists **Your clubs**, each with your role
 there (Club, or Team with its teams), and **Open** takes you to one; the footer of every page offers
 your other clubs to switch to.
 
-When the server offers them, **Sign in with Google** and **Sign in with Discord** work without a
-mail, once you have added that account to yours (**Add Google** or **Add Discord** in **Your
-account**): each signs in only the account it was added to, never one that merely has the same
-address. Each such sign-in of a new device sends a mail to your address ("Chrome on Mac signed in to
-your Paceline account with Google"), so you can end a sign-in you don't know. The mail stays the way
-in when Google or Discord is down or the account there is lost.
+**Continue with Google** and **Continue with Discord** sign you in without a mail once that account
+is added to yours (when you made the account with it, or with **Add Google** or **Add Discord** in
+**Your account**): each signs in only the account it was added to, never one that merely has the
+same address. Each such sign-in of a new device sends a mail to your address ("Chrome on Mac signed
+in to your Paceline account with Google"), so you can end a sign-in you don't know. The mail stays
+the way in when Google or Discord is down or the account there is lost.
 
-An old club link, or a browser that was signed in with one, now shows the club with **Send a
-sign-in mail to c…@example.org**, the club's captain: press it and sign in from the mail. On a
-browser that is signed in to the club already, the old link just opens it. **Log out** ends this
-browser's sign-in, also on the server.
+An old club link, or a browser that was signed in with one, now shows the club with
+**Send a sign-in mail to c…@example.org**, the club's captain: press it and sign in from the mail.
+On a browser that is signed in to the club already, the old link just opens it. **Log out** ends
+this browser's sign-in, also on the server.
 
 ### Club and Team
 
@@ -1017,18 +1028,13 @@ their role, "(you)" beside your own name. A Club person also sees each address a
 
 Opening the invite shows "Join Kettenfett RC as Team for Rollers?". Signed in, press **Join**: you
 land on the club's hub, and the club's activity reads "Mia: Joined as Team (Rollers)". Not signed in,
-sign in from that page by mail, with Google or with Discord, and you come back to the same question. Already Team
+sign in from that page: it has the same address field and **Continue with Google** / **Continue
+with Discord** buttons as **Sign in**, a new address makes its account there too, and you come back
+to the same question. Already Team
 in the club, an invite as Club asks "Join Kettenfett RC as Club?" and Join makes you Club; any other
 invite to a club you are in says "You are already in Kettenfett RC.".
 
-New to Paceline? Under **New to Paceline?** on the same page give **Your name** and your address and
-press **Create account**: the mail "Paceline: create your account to join Kettenfett RC" has a link
-and a 6-digit code, as a sign-in mail (15 minutes, once). Either makes your account, signs this
-browser in and brings you back to the question; then press **Join**. When the server offers it,
-**Create account with Google** or **Create account with Discord** does the same without a mail, with
-the address Google or Discord has verified. An address that already has an account gets a mail
-saying so instead: sign in and open the invite again (with Google the page says "This address has a
-Paceline account: sign in by mail and add Google in your account", and with Discord the same). Making the account uses up nothing: only **Join** uses the invite. In the club
+Making the account uses up nothing: only **Join** uses the invite. In the club
 already: "You are already in Kettenfett RC." A used, withdrawn or expired link: "This invite is no
 longer valid. Ask the club for a new one."
 
@@ -1061,7 +1067,7 @@ like **Club settings**: the club's teams in the sidebar, **All teams** (on a pho
   it for a lost phone or a device you don't know.
 - **Your clubs**, each with your role there and **Leave**, which asks first ("You leave Kettenfett
   RC and can no longer open it."). A club's name opens that club; the one open now says "open now".
-  **New club** under them starts another club. The last Club person of a club cannot leave it:
+  **Register a club** under them starts another club. The last Club person of a club cannot leave it:
   "Give the Club role to someone first, or delete the club".
 - The activity of your account (sign-ins, ended devices, Google and Discord, name and address changes).
 - **Delete account** mails a link to your address; the account goes only when you confirm there

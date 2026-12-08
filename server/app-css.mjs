@@ -71,6 +71,14 @@ code{font-family:var(--mono);font-size:.9em;font-weight:650;letter-spacing:.05em
 .btn.quiet{background:transparent;color:var(--accent);padding-inline:.5rem;justify-self:start}
 .btn.small{min-height:var(--tap);padding:.5rem .875rem;font-size:.9375rem}
 .btn.block{display:flex;width:100%}
+/* Continue with Google in Google's own look (its branding guidelines: white with a grey stroke, or
+   dark; the standard colour "G", ways-web.mjs GOOGLE_G, whose two styles are the last two rules) */
+.btn.gbtn{background:#fff;color:#1f1f1f;border-color:#747775}
+.btn.gbtn:hover{background:#f2f2f2}
+.btn.gbtn .g{width:20px;height:20px;flex:none}
+@media (prefers-color-scheme:dark){.btn.gbtn{background:#131314;color:#e3e3e3;border-color:#8e918f}.btn.gbtn:hover{background:#1f1f20}}
+.btn.gbtn .g mask{mask-type:alpha}
+.btn.gbtn .g-conic{background:conic-gradient(from 90deg,rgba(255, 70, 65, 1) 0deg,rgba(255, 70, 65, 1) 4.14555deg,rgba(49, 134, 255, 1) 39.154deg,rgba(49, 134, 255, 1) 72.0044deg,rgba(0, 165, 183, 1) 96.7463deg,rgba(14, 188, 95, 1) 120.897deg,rgba(14, 188, 95, 1) 154.722deg,rgba(108, 196, 0, 1) 179.136deg,rgba(255, 204, 0, 1) 203.588deg,rgba(255, 211, 20, 1) 226.915deg,rgba(255, 204, 0, 1) 251.688deg,rgba(255, 106, 43, 1) 273.129deg,rgba(253, 70, 65, 1) 289.305deg,rgba(255, 70, 65, 1) 359.593deg,rgba(255, 70, 65, 1) 360deg);height:100%;width:100%;opacity:1}
 .btnrow{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-start}
 .btnrow>form{display:contents}
 
@@ -249,6 +257,9 @@ input[type=radio],input[type=checkbox]{width:1.25rem;height:1.25rem;margin:.15re
 .pv-list .warn .i{color:var(--warn-icon)}.pv-list .warn{color:var(--warn-fg)}
 .pv-list .err .i{color:var(--err-icon)}.pv-list .err{color:var(--err-fg)}
 .pv-list .neutral .i{color:var(--neutral-icon)}
+/* the privacy page's Google and Discord sections: six labelled points, the labels bold */
+.pv-way dt{font-weight:600}
+.pv-way dd+dt{margin-top:.75rem}
 
 .ptable{width:100%;border-collapse:collapse;font-size:.9375rem;overflow-wrap:normal}
 .ptable th,.ptable td{padding:.5rem .375rem;border-top:1px solid var(--border);text-align:left}

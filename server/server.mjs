@@ -21,14 +21,14 @@
 //   dump.mjs     nightly VACUUM INTO dump of paceline.db in DATA_DIR/dumps, the newest 7 kept
 //   limits.mjs   client address, public-address check, in-memory rate limits
 //   mail.mjs     message builder and SMTP client; mailer.mjs: the queue with budgets and retries
-//   web.mjs      the public pages (register, sign in, privacy), the club cookie of device sign-ins,
+//   web.mjs      the public pages (sign in, privacy), the club cookie of device sign-ins,
 //                principal(), the /manage* gate; signin.mjs: the sign-in requests, devices.mjs: the
-//                devices, discord.mjs: Sign in with Discord, google.mjs: Sign in with Google,
-//                ways-web.mjs: the routes of both
+//                devices, discord.mjs: Continue with Discord, google.mjs: Continue with Google,
+//                ways-web.mjs: the routes of both and Create account (/signin/new)
 //   admin.mjs    the operator page /admin (Basic auth, throttle, help requests and Open club,
-//                clubs, Change address, Resend confirmation, restore, purge); support.mjs: support access, the operator view
-//   account.mjs  Your account, /account: the signed-in person's own page and forms; New club, /new-club
-//   invite.mjs   the invite link /i/<token>: the question, Join, the ways to sign in, Create account
+//                clubs, Change address, restore, purge); support.mjs: support access, the operator view
+//   account.mjs  Your account, /account: the signed-in person's own page and forms; Register a club, /new-club
+//   invite.mjs   the invite link /i/<token>: the question, Join, the ways in (by mail, Google, Discord)
 //   manage.mjs   the club's routes /manage*, the upload and its preview (a dry run);
 //                manage-teams.mjs: the team pages' forms; manage-club.mjs: the club settings' forms
 //                and recording delete; manage-people.mjs: the People card's (invites, roles, Remove); manage-page.mjs: what they share; teams-page.mjs: the
@@ -60,19 +60,21 @@
 //   OPERATOR_EMAIL      the notice of every Remove a rider (erasures.mjs); default the address in PRIVACY_CONTACT
 //   ADMIN_USER, ADMIN_PASS        default the UPLOAD_USER/UPLOAD_PASS pair
 //   TRUSTED_PROXY_HOPS            default 1
-//   DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET   Sign in with Discord (discord.mjs), both or neither; needs PUBLIC_URL
-//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET     Sign in with Google (google.mjs), both or neither; needs PUBLIC_URL
+//   DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET   Continue with Discord (discord.mjs), both or neither; needs PUBLIC_URL
+//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET     Continue with Google (google.mjs), both or neither; needs PUBLIC_URL
 //
 //   GET /healthz   ok
-//   GET /, GET/POST /register, GET/POST /m/<token>, GET/POST /signin, POST /signin/code,
-//   GET/POST /s/<token>, GET /privacy   the pages (web.mjs); GET/POST /lost answers 303 to /
-//   POST /discord/start, GET /discord/back   Discord: sign in, register, create, link (ways-web.mjs); 404 while Discord is off
+//   GET /, GET/POST /m/<token>, GET/POST /signin, POST /signin/code, POST /signin/name,
+//   GET/POST /s/<token>, GET /privacy   the pages (web.mjs); GET/POST /lost answers 303 to /, /register
+//                       (any method) 303 to /signin
+//   POST /discord/start, GET /discord/back   Discord: continue (sign in, or Create account), link (ways-web.mjs); 404 while Discord is off
 //   POST /google/start, GET /google/back     Google: the same (ways-web.mjs); 404 while Google is off
+//   GET/POST /signin/new                     Create account of someone new back from either way (ways-web.mjs)
 //   GET /manage…, POST /manage/…   the captain pages and their actions (manage.mjs)
 //   GET /account, POST /account/…   Your account: name, address, ways, devices, clubs, Delete account (account.mjs)
-//   GET/POST /new-club   New club for a signed-in person (account.mjs)
-//   GET/POST /i/<token>, POST /i/<token>/account   an invite: the question and Join; Create account (invite.mjs)
-//   GET /admin, POST /admin/{address,resend,open,restore,purge,registration,erasures}   the operator page (admin.mjs)
+//   GET/POST /new-club   Register a club for a signed-in person (account.mjs)
+//   GET/POST /i/<token>   an invite: the question and Join; /i/<token>/account (any method) 303 to it (invite.mjs)
+//   GET /admin, POST /admin/{person/address,invite,open,restore,purge,registration,erasures}   the operator page (admin.mjs)
 //   GET /api/v3/rider/<zwiftId>   the plan check (api.mjs)
 //   POST /api/v3/push?paceline=<token>   a plan from ZwiftGopher into the team's inbox (push.mjs);
 //                       anything else under /api/v3/ is a JSON 404

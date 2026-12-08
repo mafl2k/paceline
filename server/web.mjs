@@ -1,13 +1,15 @@
 // The public pages and the club link (spec §5, §5.1; captain accounts): the start page (a browser
 // signed in goes on to /manage, or to the club picker when it is in several clubs and has none
-// chosen; one with only old club links in its cookie gets the old-cookie page), registration (a
-// person and a club), /m/<token> (a GET shows a button; the POST of a pending club's link starts the
-// club, confirms its starter and signs in this browser; any other club link only sends a sign-in
-// mail to the club's first Club person: the hard cut), /t/<token> (a club's delete, a person's
-// address change or Delete account, confirmed by mail), sign in by mail (/signin, the code, /s/<token>: device
-// sign-in of the person with that address, signin.mjs and devices.mjs; /lost of before goes to the
-// start page), the register form with a registration from Discord or Google (the routes of both ways,
-// /discord/… and /google/…, are in ways-web.mjs),
+// chosen; one with only old club links in its cookie gets the old-cookie page), /m/<token> (an
+// active club's link only: a GET shows a button, its POST sends a sign-in mail to the club's first
+// Club person, the hard cut; a pending club's link of before starts nothing, register-simple),
+// /t/<token> (a club's delete, a person's address change or Delete account, confirmed by mail), the
+// one way in by mail (/signin, the code, /s/<token>: device sign-in of the person with that address,
+// signin.mjs and devices.mjs; for an address without an account the name page, POST /signin/name,
+// which makes the account; /lost of before goes to the start page, /register of before to Sign in;
+// a request from Create account with Google or Discord carries the name and the way, ways-web.mjs,
+// which also has the routes of both ways, /discord/…, /google/… and /signin/new), the checks before
+// a new club starts (newClubRefusal: Register a club, account.mjs),
 // renewing the device on a captain page (renewSignIn), the privacy page (§9), the club worked in
 // (POST /switch sets __Host-pl_at; /logout-all ends this browser's device, endSignIn), the operator
 // cookie of Open club (support.mjs), and the gate in front of every /manage* request (the club's own
@@ -20,12 +22,12 @@
 // whose state is this browser's own (its state cookie): only the browser that pressed the button can
 // bring that back.
 // Every POST passes the same-origin check first. Links and codes travel only by mail, built from
-// PUBLIC_URL, never from the Host header; since the hard cut a club link signs in nobody (only a
-// pending club's registration link starts its club): only a device token (a sign-in by mail,
-// Discord or Google) signs a person in. Nothing here logs a token or an address.
+// PUBLIC_URL, never from the Host header; since the hard cut a club link signs in nobody: only a
+// device token (a sign-in by mail, Discord or Google) signs a person in. Nothing here logs a token or
+// an address.
 import {domainToASCII} from 'node:url';
 import {CID_RE, TOKEN_RE, tokenHash, newToken, randomId, cleanName, nameKey} from './ids.mjs';
-import {ClubError, addLog, newClub} from './club.mjs';
+import {ClubError, addLog} from './club.mjs';
 import {isZone} from './time.mjs';
 import {isAddress} from './mail.mjs';
 import {mailContent, operatorAddress} from './mail-content.mjs';
@@ -33,20 +35,20 @@ import {clientIp, makeLimiter, makeSlots, SHEET_UPLOADS_MAX} from './limits.mjs'
 import {readBody, BODY_MS, send, html, sameOrigin, parseForm, parseCookies} from './http.mjs';
 import {esc, t, maskAddress, retentionText, monthsText} from './pages.mjs';
 import {logoHref} from './static.mjs';
-import {addLink, openLink, usableLink, addConfirm, addEmailToken, liveToken, takeToken} from './tokens.mjs';
-import {makeFlashes} from './flash.mjs';
+import {usableLink, addConfirm, addEmailToken, liveToken, takeToken} from './tokens.mjs';
+import {makeFlashes, redirectWithFlash} from './flash.mjs';
 import {signedOutPage, publicPage, flashBlock, postForm, sevLine, th, backBar} from './ui.mjs';
 import {ic} from './icons.mjs';
 import {OPERATOR_COOKIE, supportOf} from './support.mjs';
 import {DEVICE_MS, addDevice, deviceLabel, deviceOfHash, endAllDevices, endDevice, expiredDevices, liveDevice, needsRenew, renewDevice} from './devices.mjs';
 import {ASK_COOKIE, drawSignIn, makeSignInRequests} from './signin.mjs';
 import {makeDiscordFlows} from './discord.mjs';
-import {newPerson, PERSON_NAME_MAX} from './people.mjs';
-import {addMember, clubPeople, isLastClub, memberOf, removeMember, roleLabel, isDeleteLinkOf, dropDeleteLinks, dropInvitesBy} from './members.mjs';
+import {newPerson, linkWay, PERSON_NAME_MAX} from './people.mjs';
+import {clubPeople, isLastClub, memberOf, removeMember, roleLabel, isDeleteLinkOf, dropDeleteLinks, dropInvitesBy} from './members.mjs';
 // cycles (invite.mjs and ways-web.mjs import this module): each only calls the other's functions,
 // never at load
 import {answerInvite} from './invite.mjs';
-import {PROVIDERS, clearWayCookie, registerButtons, registerWithWay, wayButtons, wayRegistration, waysHtml} from './ways-web.mjs';
+import {PROVIDERS, wayButtons, waysHtml} from './ways-web.mjs';
 
 // The club cookie of before captain accounts: only read (its devices become the sign-in once,
 // upgradeOldCookie; old club links, the old-cookie page) and cleared, never written.
@@ -63,14 +65,11 @@ export const FORM_BYTES = 64 * 1024;
 const iso = ms => new Date(ms).toISOString();
 
 const HOUR_MS = 3600 * 1000;
-// Public form posts per client address (spec §8: register 5/h, 20/day). The sign-in requests (POST
-// /signin, an old link's Send a sign-in mail) have the same limits in a limiter of their own
-// (web.lost, named after the Lost link of before).
+// The sign-in requests per client address (POST /signin, an old link's Send a sign-in mail; spec §8:
+// 5/h, 20/day), in web.lost (named after the Lost link of before).
 const FORM_WINDOWS = [{ms: HOUR_MS, max: 5}, {ms: 24 * HOUR_MS, max: 20}];
-// Registration (spec §8): pending clubs in all. A client address starts at most 3 clubs a day
-// (controller ruling, 16 Nov 2026), so one address cannot fill all 20 pending places. An address
-// that has an account never gets a club by Register (captain accounts: New club is for that).
-export const MAX_PENDING_CLUBS = 20;
+// New clubs per client address (controller ruling, 16 Nov 2026): Register a club starts at most 3 a
+// day from one client.
 const NEW_CLUBS_PER_IP = [{ms: 24 * HOUR_MS, max: 3}];
 // Team deletes per club a day (controller ruling, 16 Nov 2026): each retires a slug for good, and
 // retired_slugs is read at every start, so an add-and-delete loop must not grow it without bound.
@@ -106,8 +105,8 @@ export const GOOGLE_STARTS = [{ms: HOUR_MS, max: 20}];
 const ZONES = new Set(Intl.supportedValuesOf('timeZone'));
 
 
-// What the web routes keep while the server runs, in memory only: the per-address limits of the
-// public forms, the clubs each client address started, each club's team deletes, rider removals, sheet parses
+// What the web routes keep while the server runs, in memory only: the sign-in requests per client
+// address, the clubs each client address started, each club's team deletes, rider removals, sheet parses
 // (uploads and previews) and invites mailed (by club id), the wrong sign-in codes and the Discord and Google starts and
 // returns per client address, the pending sign-in requests (signin.mjs), the flows of both ways
 // (discord.mjs makeDiscordFlows, kept as `discordFlows`) and the
@@ -115,7 +114,7 @@ const ZONES = new Set(Intl.supportedValuesOf('timeZone'));
 // flows and flashes.
 export function makeWebState() {
     const limits = {
-        register: makeLimiter(FORM_WINDOWS), lost: makeLimiter(FORM_WINDOWS), newClubs: makeLimiter(NEW_CLUBS_PER_IP),
+        lost: makeLimiter(FORM_WINDOWS), newClubs: makeLimiter(NEW_CLUBS_PER_IP),
         teamDeletes: makeLimiter(TEAM_DELETES), sheetParses: makeLimiter(SHEET_PARSES), riderRemovals: makeLimiter(RIDER_REMOVALS),
         codeFails: makeLimiter(SIGNIN_CODE_FAILS), discordBacks: makeLimiter(DISCORD_BACKS), discordStarts: makeLimiter(DISCORD_STARTS),
         googleBacks: makeLimiter(GOOGLE_BACKS), googleStarts: makeLimiter(GOOGLE_STARTS), invitesMailed: makeLimiter(INVITES_MAILED),
@@ -497,13 +496,13 @@ export function checkClubName(store, name, exceptCid = null) {
 }
 
 
-// Who Register (by mail, or with Discord or Google: ways-web.mjs) finds at the address `email`
-// (C2): {known: null, taken: false, stale: []} for an address without a person. A person whose
-// address was never confirmed and that only pending clubs list (an earlier Register nobody
-// confirmed) may be taken over: {known, taken: false, stale}, `stale` the ids of its pending clubs,
-// which go in the same write as the new club. Any other person counts as an account ({known,
-// taken: true}): one confirmed once, and one never confirmed that an active or a trashed club lists
-// (an import can leave such a person; taking it over would drop it from nothing and rename it).
+// Who a sign-in request and Create account (ways-web.mjs) find at the address `email` (C2): {known:
+// null, taken: false, stale: []} for an address without a person. A person whose address was never
+// confirmed and that only pending clubs list (a Register of before nobody confirmed) may be taken
+// over: {known, taken: false, stale}, `stale` the ids of its pending clubs, which go in the same write
+// as its account (makeAccount). Any other person counts as an account ({known, taken: true}): one
+// confirmed once, and one never confirmed that an active or a trashed club lists (an import can leave
+// such a person; taking it over would drop it from nothing and rename it).
 export function takeoverOf(store, email) {
     const known = store.personByAddress(email);
     if (known === null) {
@@ -523,7 +522,7 @@ export function takeoverOf(store, email) {
 // pushes out a token the captain already has nor leaves an invite or a log line behind. All of it
 // is synchronous: nothing else touches the row in between. true when the mail went out. Never
 // throws; a failure logs the id, `what` and the error kind only. Also the operator's Change address
-// and Resend confirmation (admin.mjs).
+// and Invite as Club (admin.mjs).
 export function storeThenMail(ctx, {cid = null, pid = null}, what, add, mail) {
     const {store, cfg, mailer} = ctx;
     if (mailer === null || !cfg.publicUrl) {
@@ -682,79 +681,58 @@ export function inviteNext(value) {
 }
 
 
-// After the answer to a sign-in request: one sign-in mail (link and code, signin.mjs) to the person
-// with `address` (case ignored; the mail goes to its stored spelling), for the page with the ask
-// cookie `requester`; `next` (inviteNext) is kept on the request. Nothing for an address without an account, or without mail. A person not yet
-// confirmed gets it too: the mailbox proves the address. The link and code are drawn first and the
-// request is stored only once the mail is accepted: a refused mail (over its budget) opens nothing,
-// so it never replaces or pushes out a request whose mail went out before.
-// With `create` ({name, email (as typed), club (the invite's club name)}: Create account on an
-// invite page) it is the other way round: an address without an account gets the 'account-new'
-// mail (link and code, to the address as typed; budget 'new', as Register's mails: made-up addresses
-// must not use up the sign-in mails that let captains back in) and a request that makes the
-// account at use (signInRequest); one with an account gets 'join-exists' (sign in and open the
-// invite again; budget 'signin', its stored spelling) and no request.
+// After the answer to a sign-in request: one sign-in mail (link and code, signin.mjs) for the page
+// with the ask cookie `requester`; `next` (inviteNext) is kept on the request. An address that has
+// an account (takeoverOf: taken; case ignored) gets it at the person's stored spelling, budget
+// 'signin', and the request signs that person in. Any other address (none, or a person never
+// confirmed that only pending clubs list) gets the same mail at `address` as typed when it is one
+// (isAddress), budget 'new' (new people must not use up the mails that let captains back in), and
+// the request carries `create` ({email: address}): its link or code leads to the name page
+// (signInRequest). `create` from Create account with a way ({name, way, key}) goes on the request in
+// both cases, with the address (`{email: address, ...create}`): for a new address the link or code
+// makes the account at once, for an account's address it signs that account in and says so; without
+// it a request for an account's address carries none. Nothing without mail. The link and code are
+// drawn first and the request is stored only once the mail is accepted: a refused mail (over its
+// budget) opens nothing, so it never replaces or pushes out a request whose mail went out before.
 function mailSignIn(ctx, address, requester, next = null, create = null) {
     const {store, cfg, mailer, now, web} = ctx;
     if (mailer === null || !cfg.publicUrl) {
         return;
     }
-    const person = store.personByAddress(address);
-    if (create !== null) {
-        mailCreate(ctx, {address, requester, next, create, person});
-        return;
-    }
-    if (person === null) {
+    const {known, taken} = takeoverOf(store, address);
+    if (!taken && !isAddress(address)) {
         return;
     }
     const drawn = drawSignIn();
     const sent = mailer.send({
-        kind: 'sign-in', to: person.email, budget: 'signin',
+        kind: 'sign-in', to: taken ? known.email : address, budget: taken ? 'signin' : 'new',
         ...mailContent('sign-in', {link: `${cfg.publicUrl}/s/${drawn.link}`, code: drawn.code}, cfg),
     });
     if (sent) {
-        web.signins.open({address: String(address).toLowerCase(), pid: person.id, requester, now, drawn, next});
-    }
-}
-
-
-// mailSignIn of a Create account (`create`), for `person` (the account of `address`, or null).
-function mailCreate(ctx, {address, requester, next, create, person}) {
-    const {cfg, mailer, now, web} = ctx;
-    if (person !== null) {
-        mailer.send({
-            kind: 'join-exists', to: person.email, budget: 'signin',
-            ...mailContent('join-exists', {link: `${cfg.publicUrl}/signin`}, cfg),
+        web.signins.open({
+            address: String(address).toLowerCase(), pid: taken ? known.id : null, requester, now, drawn, next,
+            create: taken && create === null ? null : {email: address, ...create},
         });
-        return;
-    }
-    const drawn = drawSignIn();
-    const sent = mailer.send({
-        kind: 'account-new', to: create.email, budget: 'new',
-        ...mailContent('account-new', {club: create.club, link: `${cfg.publicUrl}/s/${drawn.link}`, code: drawn.code}, cfg),
-    });
-    if (sent) {
-        web.signins.open({address, pid: null, requester, now, drawn, next, create: {name: create.name, email: create.email}});
     }
 }
 
 
 // The answer to a sign-in request: this browser gets its ask cookie when it has none (before
 // anything is looked up, so a request never has an empty requester), then the neutral page with
-// the code field, the same for every address (a Create account's, `create`, has its own line). `address` (lower case) is null when nothing may be
-// sent (over the client's limit, nothing typed). An ask that is acted on renews this page's ask
+// the code field, the same for every address. `address` (as typed: mailAddress, not lower-cased)
+// is null when nothing may be sent (over the client's limit, nothing typed). An ask that is acted on renews this page's ask
 // record (signin.mjs asked: its wrong codes count there, for every address alike) and ends the
 // page's older request when that was for another address, before the lookup. The lookup and
 // the mail run after the answer, so neither the answer nor its time tells whether the address has an
 // account. `next`: where the sign-in goes once the link or code is used (inviteNext), else /manage.
-// `create`: a Create account from an invite page (mailSignIn).
+// `create` ({name, way, key}: Create account with a way, ways-web.mjs) goes on the request (mailSignIn).
 export function askMail(req, res, ctx, address, {next = null, create = null} = {}) {
     let requester = askOf(req);
     if (requester === null) {
         requester = newToken().token;
         putCookie(res, ASK_COOKIE, `${ASK_COOKIE}=${requester}; ${COOKIE_ATTRS}`);
     }
-    html(res, 200, signInSentPage(null, {lead: create === null ? 'signin-sent' : 'invite-create-sent', invite: inviteOfNext(next)}));
+    html(res, 200, signInSentPage(null, {invite: inviteOfNext(next)}));
     if (!address) {
         return;
     }
@@ -802,8 +780,10 @@ const COMMON_ZONES = ['Europe/London', 'Europe/Dublin', 'Europe/Paris', 'Europe/
     'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'Australia/Sydney', 'Asia/Tokyo', 'UTC'];
 
 // The time zone select: a group "Common" (COMMON_ZONES), then "All zones" (zoneOptions); `selected`
-// is selected once, where it first stands.
-export function zoneSelect(cfg, selected, current = null) {
+// is selected once, where it first stands. `browser` (a freshly drawn Register a club form, never a
+// refusal's redraw: register-simple Ruling 11) marks it data-browser-zone, which client.mjs
+// browserZone moves to the browser's zone while it still shows `selected`.
+export function zoneSelect(cfg, selected, current = null, {browser = false} = {}) {
     const all = zoneOptions(cfg, current);
     let done = false;
     const option = z => {
@@ -813,7 +793,7 @@ export function zoneSelect(cfg, selected, current = null) {
     };
     const common = COMMON_ZONES.filter(z => all.includes(z)).map(option).join('');
     const rest = all.map(option).join('');
-    return `<select name="tz" required><optgroup label="${esc(t('tz-common'))}">${common}</optgroup><optgroup label="${esc(t('tz-all'))}">${rest}</optgroup></select>`;
+    return `<select name="tz" required${browser ? ' data-browser-zone' : ''}><optgroup label="${esc(t('tz-common'))}">${common}</optgroup><optgroup label="${esc(t('tz-all'))}">${rest}</optgroup></select>`;
 }
 
 
@@ -832,66 +812,6 @@ export function freePid(store) {
         pid = randomId(10);
     }
     return pid;
-}
-
-
-// After the register answer, in this order, each silent (the answer never tells which): nothing when
-// 20 clubs are pending or the client address `ip` started 3 clubs today (C1: also before the
-// account-exists mail, so it cannot tell whether an address has an account). An address whose
-// person is an account (takeoverOf: confirmed, any case, or listed by an active or a trashed club)
-// gets the account-exists mail (to its stored spelling: sign in and start the club with New club)
-// and nothing else; once accepted it counts for `ip` as a club does.
-// An address whose person was never confirmed (only pending clubs of its own) is taken over by
-// this registration (C2: else whoever registered a stranger's address would lock its owner out for
-// 24 hours): in one write that person's pending clubs go, its name becomes the one typed now, and
-// the new pending club is its; the confirm mail goes to its stored spelling. Any other address: a
-// new person (its address not yet confirmed) and a pending club with it as the Club person and
-// starter, with a pending link, in one write. The confirm mail then; a refused one takes the new
-// club back, and the person with it when it is in no other club, and does not count for `ip`.
-function registerClub(ctx, {name, person: personName, email, tz, ip}) {
-    const {store, cfg, mailer, now, web} = ctx;
-    if (store.pendingCount() >= MAX_PENDING_CLUBS || todayFull(ctx, ip)) {
-        return;
-    }
-    const {known, taken, stale} = takeoverOf(store, email);
-    if (taken) {
-        const sent = mailer !== null && mailer.send({
-            kind: 'account-exists', to: known.email, budget: 'new',
-            ...mailContent('account-exists', {link: `${cfg.publicUrl}/signin`}, cfg),
-        });
-        if (sent) {
-            web.newClubs.add(ip, now);
-        }
-        return;
-    }
-    const pid = known?.id ?? freePid(store);
-    const club = newClub({id: randomId(10), name, tz, now, startedBy: pid});
-    addMember(club, pid, {role: 'club'}, now);
-    const tk = newToken();
-    addLink(club, now, tk);
-    // stored first, so no mail carries a link that was never stored
-    if (known !== null) {
-        // the name typed now (checked on the form); an account never confirmed has no log to keep
-        store.changeTogether({pid, club, dropPending: stale}, ({person}) => {
-            person.name = cleanName(personName, 1, PERSON_NAME_MAX);
-        });
-    } else {
-        store.changeTogether({person: newPerson({id: pid, name: personName, email, now}), club}, () => {});
-    }
-    let sent = false;
-    try {
-        const link = `${cfg.publicUrl}/m/${tk.token}`;
-        sent = mailer !== null && mailer.send({
-            kind: 'confirm-club', to: known?.email ?? email, budget: 'new',
-            ...mailContent('confirm-club', {club: club.name, link}, cfg),
-        });
-    } finally {
-        if (sent) {
-            web.newClubs.add(ip, now);
-        } else {
-            store.removePending(club.id, {person: pid});
-        }
-    }
 }
 
 
@@ -918,24 +838,24 @@ function sendButton(store, club, tok) {
 }
 
 
-// Where the start page's intro links to: the mod's public repository and the planner the plans come from.
+// Where the start page links to: the mod's public repository and the planner the plans come from.
 const PACELINE_URL = 'https://github.com/mafl2k/paceline';
 const PLANNER_URL = 'https://zwiftgopher.com/TTT/';
 
 
-// The start page, for a browser without a club open (GET / sends one with a club to /manage):
-// the Paceline logo (only here; user, 22 Nov 2026), Register a club and Sign in; Register with
-// Google and with Discord under them while each is on and registration open (registerButtons).
-function homePage(ctx) {
+// The start page, for a browser without a club open (GET / sends one with a club to /manage): the
+// Paceline logo (only here; user, 22 Nov 2026), what Paceline and this server are for, why captains
+// have an account and what Google and Discord are used for (what Google's brand check reads), and
+// one button, Sign in or register (Google and Discord are on the Sign in page); the footer's Privacy.
+function homePage() {
     const ext = (href, key) => `<a href="${href}" rel="noopener noreferrer">${esc(t(key))}</a>`;
-    const intro = th('home-intro', {paceline: ext(PACELINE_URL, 'home-paceline'), planner: ext(PLANNER_URL, 'home-planner')});
+    const prose = s => `<p class="prose">${s}</p>`;
     // the hand-drawn banner (docs/images/banner.png at 832 x 260), as wide as the card under it
     const logo = `<img class="home-logo" src="${logoHref}" alt="Paceline" width="832" height="260">`;
-    return publicPage(logo + card(t('home-title'), `<p class="prose">${intro}</p>
-    <div class="btnrow">
-      <a class="btn primary block" href="/register">${ic('plus')}${esc(t('home-register'))}</a>
-      <a class="btn secondary block" href="/signin">${ic('lock')}${esc(t('home-signin'))}</a>
-    </div>${registerButtons(ctx)}`), {here: '/'});
+    return publicPage(logo + card(t('home-heading'), `${prose(th('home-what', {paceline: ext(PACELINE_URL, 'home-paceline')}))}
+    ${prose(th('home-server', {planner: ext(PLANNER_URL, 'home-planner')}))}
+    ${prose(esc(t('home-captains')))}
+    <a class="btn primary block" href="/signin">${ic('lock')}${esc(t('home-start'))}</a>`), {here: '/'});
 }
 
 
@@ -968,13 +888,13 @@ const logoutButton = () => postForm('/logout-all', {}, t('manage-logout'), {cls:
 // The way to Your account (account.mjs) on the start page's signed-in states.
 const accountLink = () => `<a class="uplink" href="/account">${ic('users')}${esc(t('account-link'))}</a>`;
 
-// The way to New club (account.mjs /new-club) on the start page's signed-in states and Your account.
+// The way to Register a club (account.mjs /new-club) on the club picker.
 export const newClubLink = () => `<a class="uplink" href="/new-club">${ic('plus')}${esc(t('new-club-link'))}</a>`;
 
 
 // GET / for a person in several clubs without one chosen (__Host-pl_at): each club by name with the
-// person's role there (members.mjs roleLabel) and a POST /switch that opens it; New club, Your
-// account and Log out below.
+// person's role there (members.mjs roleLabel) and a POST /switch that opens it; Register a club,
+// Your account and Log out below.
 function pickerPage(store, clubs) {
     const rows = clubs.map(({cid, role, teams}) => {
         const club = store.get(cid);
@@ -990,11 +910,19 @@ function pickerPage(store, clubs) {
 }
 
 
-// GET / for a person in no club (yet): the line, New club, Your account and Log out.
-const noClubHomePage = () => publicPage(card(t('home-heading'), `${sevLine('neutral', 'info', t('home-no-club'))}
-    ${newClubLink()}
+// GET / for a person in no club (yet): the line, then Register a club as the primary button (with
+// registration closed the line that says so instead), the hint that a club's captain can invite
+// them, Your account and Log out. A public page: there is no club to frame.
+function noClubHomePage(ctx) {
+    const register = registrationOpen(ctx)
+        ? `<a class="btn primary block" href="/new-club">${ic('plus')}${esc(t('new-club-link'))}</a>`
+        : sevLine('neutral', 'info', t('register-closed'));
+    return publicPage(card(t('home-heading'), `${sevLine('neutral', 'info', t('home-no-club'))}
+    ${register}
+    <p class="hint">${esc(t('home-no-club-invite'))}</p>
     ${accountLink()}
     ${logoutButton()}`));
+}
 
 
 // 403 for a /manage* POST of a person without a club to work in (clubGate): the way to the start
@@ -1003,30 +931,15 @@ const noClubPage = () => publicPage(card(t('home-heading'), `${sevLine('err', 'a
     <a class="btn primary block" href="/">${esc(t('manage-no-club-button'))}</a>`));
 
 
-function openPage(club, tok) {
-    return publicPage(card(club.name, `${postForm(`/m/${tok}`, {}, t('link-open', {club: club.name}), {cls: 'btn primary block'})}
-    <p class="hint">${esc(t('link-keep', {club: club.name}))}</p>`));
-}
-
-
-function namePage(tok, name, error) {
-    return publicPage(card(t('link-name-heading'), `${flashBlock({kind: 'err', text: error})}
-    <form class="stack" method="post" action="/m/${esc(tok)}">
-      <label class="field">${esc(t('name-label'))} <span class="hint">${esc(t('name-hint'))}</span><input type="text" name="name" value="${esc(name)}" maxlength="60" required autocomplete="off"></label>
-      <button class="btn primary block" type="submit">${esc(t('link-name-button'))}</button>
-    </form>`));
-}
-
-
 // The Sign in page: the address field, below `line` (HTML: an error or a note) when given; under it
-// Sign in with Google and Sign in with Discord, each while it is on (wayButtons).
+// Continue with Google and Continue with Discord, each while it is on (wayButtons).
 function signInPage(ctx, line = '') {
     return publicPage(card(t('signin-heading'), `${line ? `${line}
     ` : ''}<p>${esc(t('signin-intro'))}</p>
     <form class="stack" method="post" action="/signin">
       <label class="field">${esc(t('signin-label'))}<input type="email" name="email" maxlength="254" required autocomplete="email"></label>
       <button class="btn primary block" type="submit">${ic('mail')}${esc(t('signin-button'))}</button>
-    </form>${wayButtons(ctx, 'signin')}`));
+    </form>${wayButtons(ctx)}`));
 }
 
 
@@ -1035,14 +948,12 @@ function signInPage(ctx, line = '') {
 export const signInAnswer = (res, ctx, status, line = '') => waysHtml(res, ctx, status, signInPage(ctx, line));
 
 
-// After a request: the neutral answer (`lead`: a sign-in's, or a Create account's
-// 'invite-create-sent') and the code field, or `error` (a wrong code) above the field. The same
-// page for every address. Asked on an invite page (`invite`, its token): the code form carries it
-// (hidden `invite`), so a wrong or dead code still knows the way back, and Send another mail goes
-// back to the invite page, whose forms ask again (/signin never mails an address without an
-// account, so a Create account could not be asked again there).
-function signInSentPage(error = null, {lead = 'signin-sent', invite = null} = {}) {
-    const top = error ? flashBlock({kind: 'err', text: error}) : sevLine('neutral', 'mail', t(lead));
+// After a request: the neutral answer and the code field, or `error` (a wrong code) above the
+// field. The same page for every address. Asked on an invite page (`invite`, its token): the
+// code form carries it (hidden `invite`), so a wrong or dead code still knows the way back, and
+// Send another mail goes back to the invite page, whose address form asks again with the invite.
+function signInSentPage(error = null, {invite = null} = {}) {
+    const top = error ? flashBlock({kind: 'err', text: error}) : sevLine('neutral', 'mail', t('signin-sent'));
     const hidden = invite ? `<input type="hidden" name="invite" value="${esc(invite)}">` : '';
     return publicPage(card(t('signin-heading'), `${top}
     <form class="stack" method="post" action="/signin/code">${hidden}
@@ -1053,12 +964,26 @@ function signInSentPage(error = null, {lead = 'signin-sent', invite = null} = {}
 }
 
 
+// The name page of a proven new address (signInName): the address as text, "Your name" (`name`: as
+// typed before a refusal, `error` above it), Create account; the proof in the hidden `proof`.
+function accountNamePage(email, proof, {name = '', error = null} = {}) {
+    const top = error ? `${flashBlock({kind: 'err', text: error})}
+    ` : '';
+    return publicPage(card(t('create-heading'), `${top}<div class="field">${esc(t('signin-label'))}<p class="value">${ic('mail')}<span>${esc(email)}</span></p></div>
+    <p>${esc(t('create-intro'))}</p>
+    <form class="stack" method="post" action="/signin/name"><input type="hidden" name="proof" value="${esc(proof)}">
+      <label class="field">${esc(t('register-person-label'))} <span class="hint">${esc(t('register-person-hint'))}</span><input type="text" name="name" value="${esc(name)}" maxlength="${PERSON_NAME_MAX}" required autocomplete="name"></label>
+      <button class="btn primary block" type="submit">${ic('plus')}${esc(t('create-button'))}</button>
+    </form>`));
+}
+
+
 // The invite token of a `next` (inviteNext: '/i/<token>'), else null.
 const inviteOfNext = next => (typeof next === 'string' && next.startsWith('/i/') ? next.slice('/i/'.length) : null);
 
 
 // A sign-in link that no longer works (expired, used, replaced): the invite page it was asked from
-// with the reason (signin.mjs nextOfDead: a Create account from there asks again there), else the
+// with the reason (signin.mjs nextOfDead: its address form asks again with the invite), else the
 // Sign in page with it. 404 either way.
 function linkDeadAnswer(req, res, ctx, tok) {
     const invite = inviteOfNext(ctx.web.signins.nextOfDead(tok, ctx.now));
@@ -1076,8 +1001,9 @@ const signInLinkPage = tok => publicPage(card(t('signin-heading'), `${postForm(`
 
 const signInLinkDead = () => sevLine('err', 'alert', t('signin-link-dead'));
 
-// /m/<tok> that is no club link (or a link that ended): the Sign in page with the reason.
-const linkDead = () => sevLine('err', 'alert', t('link-bad'));
+// /m/<tok> that is no live link of an active club (unknown, ended, or a pending club's of before;
+// register-simple Ruling 9): the Sign in page with the reason.
+const linkDead = () => sevLine('err', 'alert', t('link-gone'));
 
 const signInDead = () => flashBlock({kind: 'err', text: t('signin-code-dead')});
 
@@ -1104,41 +1030,6 @@ function confirmPage(found, tok) {
 const confirmDonePage = (heading, text, err) => publicPage(card(heading, err ? sevLine('err', 'alert', text) : sevLine('ok', 'checkCircle', text)));
 
 
-// The register form: the club's name, "Your name" (the person's), the address, the zone, the riders
-// box. With `reg` (a live registration of a way, {provider, key, email}): the address the way has
-// verified shown as text, no field to type one, and the hidden `<provider>` that makes the POST use
-// the registration; else the address field and the Register with … buttons (registerButtons).
-// `error` (copy) as a flash on top, or `line` (HTML: a note).
-function registerPage(ctx, {name = '', person = '', email = '', tz = ctx.cfg.tz, riders = false, error = null, line = '', reg = null} = {}) {
-    const top = error ? `${flashBlock({kind: 'err', text: error})}
-    ` : line ? `${line}
-    ` : '';
-    const address = reg
-        ? `<input type="hidden" name="${esc(reg.provider)}" value="1">
-      <div class="field">${esc(t('register-email-label'))} <span class="hint">${esc(t(`register-${reg.provider}-email-hint`))}</span><p class="value">${ic('mail')}<span>${esc(reg.email)}</span></p></div>`
-        : `<label class="field">${esc(t('register-email-label'))} <span class="hint">${esc(t('register-email-hint'))}</span><input type="email" name="email" value="${esc(email)}" maxlength="254" required autocomplete="email"></label>`;
-    return publicPage(card(t('register-heading'), `${top}<p>${esc(t(reg ? `register-${reg.provider}-intro` : 'register-intro'))}</p>
-    <form class="stack" method="post" action="/register">
-      <label class="field">${esc(t('name-label'))} <span class="hint">${esc(t('name-hint'))}</span><input type="text" name="name" value="${esc(name)}" maxlength="60" required autocomplete="organization"></label>
-      <label class="field">${esc(t('register-person-label'))} <span class="hint">${esc(t('register-person-hint'))}</span><input type="text" name="person" value="${esc(person)}" maxlength="${PERSON_NAME_MAX}" required autocomplete="name"></label>
-      ${address}
-      <label class="field">${esc(t('register-tz-label'))} <span class="hint">${esc(t('register-tz-hint'))}</span>
-        ${zoneSelect(ctx.cfg, tz)}</label>
-      <label class="choice"><input type="checkbox" name="riders" required${riders ? ' checked' : ''}><span>${esc(t('register-riders'))}</span></label>
-      <a class="uplink" href="/privacy">${ic('info')}${esc(t('register-privacy'))}</a>
-      <button class="btn primary block" type="submit">${esc(t('register-button'))}</button>
-    </form>${reg ? '' : registerButtons(ctx)}`));
-}
-
-// The register form as the answer (registerPage), through waysHtml: with its Register with …
-// buttons its form-action allows their hosts.
-export function registerAnswer(res, ctx, status, opts = {}) {
-    waysHtml(res, ctx, status, registerPage(ctx, opts));
-}
-
-
-const registerDonePage = () => publicPage(card(t('register-heading'), sevLine('neutral', 'mail', t('register-done'))));
-
 export const registerClosedPage = () => publicPage(card(t('register-heading'), sevLine('neutral', 'info', t('register-closed'))));
 
 
@@ -1157,6 +1048,10 @@ function privacyPage({cfg, mailer}, {captain = false} = {}) {
         : t(`privacy-${r}-kept${r === 'backups' ? noMail : ''}`, {months});
     const section = (key, body) => `<section class="card">\n<h2>${esc(t(`privacy-${key}-heading`))}</h2>\n${body}\n</section>\n`;
     const p = s => `<p>${esc(s)}</p>`;
+    // a way's six points (Google's checklist for the privacy page): its own "What we get", the rest
+    // with the way's name filled in
+    const way = name => `<dl class="pv-way">${['get', 'use', 'share', 'protect', 'keep', 'not'].map(k => `<dt>${esc(t(`privacy-way-${k}-label`))}</dt>`
+        + `<dd>${esc(k === 'get' ? t(`privacy-${name.toLowerCase()}-get`) : t(`privacy-way-${k}`, {way: name}))}</dd>`).join('')}</dl>`;
     const rows = PRIVACY_ROWS.map(r => `<tr><td>${esc(t(`privacy-${r}-data`))}</td><td>${esc(t(`privacy-${r}-who`))}</td><td>${esc(kept(r))}</td></tr>`).join('\n');
     const who = cfg.privacyContact ? t('privacy-who', {contact: cfg.privacyContact}) : t('privacy-who-none');
     const mail = mailer !== null && cfg.smtp ? t('privacy-processors-mail', {smtp: cfg.smtp.host}) : t('privacy-processors-no-mail');
@@ -1170,8 +1065,8 @@ function privacyPage({cfg, mailer}, {captain = false} = {}) {
         + section('source', p(t('privacy-source')))
         + section('processors', `<ul class="pv-list"><li>${esc(mail)}</li><li>${esc(t('privacy-processors-host'))}</li></ul>`)
         + section('mod', p(t('privacy-mod')))
-        + section('discord', p(t('privacy-discord')))
-        + section('google', p(t('privacy-google')))
+        + section('google', way('Google'))
+        + section('discord', way('Discord'))
         + section('lookup', p(t('privacy-lookup')))
         + section('where', p(cfg.privacyWhere ?? t('privacy-where-none')))
         + section('retention', p(t(`privacy-retention${noMail}`, {months})))
@@ -1187,17 +1082,17 @@ export function methodNotAllowed(res, allow) {
 }
 
 
-// The club and the link's hash for a /m/ token that is a live link (a pending one that has not
-// expired, or the active one) of a pending or an active club, else null.
+// The club for a /m/ token that is a live link (a pending one that has not expired, or the active
+// one) of an active club, else null: a pending club's link (its registration mail of before) starts
+// nothing since register-simple, and the sweep takes such a club within 24 hours.
 function linkOf(store, tok, now) {
     if (!TOKEN_RE.test(tok)) {
         return null;
     }
     const hash = tokenHash(tok);
     const owner = store.tokenOwner(hash);
-    const club = owner ? store.getAny(owner.cid) : null;
-    const live = club && (club.status === 'pending' || club.status === 'active') && usableLink(club, hash, now);
-    return live ? {club, hash} : null;
+    const club = owner ? store.get(owner.cid) : null;
+    return club && usableLink(club, hash, now) ? club : null;
 }
 
 
@@ -1205,7 +1100,7 @@ function linkOf(store, tok, now) {
 // (a captain's bookmark): that club becomes the one worked in (__Host-pl_at) and 303 to /manage, no
 // sign-in mail. true when answered so.
 function openHeld(req, res, ctx, club) {
-    const me = club.status === 'active' ? meOf(req, ctx) : null;
+    const me = meOf(req, ctx);
     if (me === null || !ctx.store.clubsOf(me.pid).some(c => c.cid === club.id)) {
         return false;
     }
@@ -1215,77 +1110,34 @@ function openHeld(req, res, ctx, club) {
 }
 
 
-// POST /m/<token>. A pending club's link (registration, the confirm mail) starts the club, once:
-// the name check, the room check, then in one write the club and its link turn active and its
-// starter's address counts as confirmed; then this browser signs in as the starter (signInPerson:
-// the mail went to its address, so it is the factor). A live link of an active club the signed-in
-// person is in just opens it (openHeld). Any other live link of an active club (an old link, or the
-// registration link used a second time) signs in nobody: the per-client limit of /signin, then a
-// sign-in mail to the club's first Club person (askMail); a club without one answers the Sign in
-// page. Else 404 with the Sign in page.
+// POST /m/<token>, a live link of an active club (linkOf): the signed-in person in that club just
+// opens it (openHeld). Any other (an old link of before the hard cut, or a club's registration link
+// used once more) signs in nobody: the per-client limit of /signin, then a sign-in mail to the club's
+// first Club person (askMail); a club without one answers the Sign in page. Anything else (unknown,
+// expired, a pending club's link of before) 404 with the Sign in page and "This link is no longer
+// valid." (linkDead).
 async function openClub(req, res, ctx, tok) {
     if (!sameOrigin(req)) {
         refuseCrossSite(res);
         return;
     }
-    const form = parseForm(await readBody(req, FORM_BYTES, BODY_MS));
+    await readBody(req, FORM_BYTES, BODY_MS);
     const {store, cfg, now} = ctx;
-    const link = linkOf(store, tok, now);
-    if (!link) {
+    const club = linkOf(store, tok, now);
+    if (!club) {
         signInAnswer(res, ctx, 404, linkDead());
         return;
     }
-    const {club, hash} = link;
     if (openHeld(req, res, ctx, club)) {
         return;
     }
-    if (club.status === 'active') {
-        const contact = clubContact(store, club);
-        if (contact === null) {
-            signInAnswer(res, ctx, 200);
-            return;
-        }
-        const allowed = ctx.web.lost.allow(clientIp(req, cfg.trustedProxyHops), now);
-        askMail(req, res, ctx, allowed ? contact.email.toLowerCase() : null);
+    const contact = clubContact(store, club);
+    if (contact === null) {
+        signInAnswer(res, ctx, 200);
         return;
     }
-    const pid = club.startedBy;
-    const starter = typeof pid === 'string' ? store.person(pid) : null;
-    if (starter === null) {
-        signInAnswer(res, ctx, 404, linkDead());
-        return;
-    }
-    let name = club.name;
-    if (form.has('name')) {
-        const check = checkClubName(store, form.get('name'), club.id);
-        if (!check.ok) {
-            html(res, check.error === 'name-taken' ? 409 : 400, namePage(tok, form.get('name'), t(check.error)));
-            return;
-        }
-        name = check.name;
-    } else if (store.nameTaken(nameKey(name), club.id)) {
-        html(res, 409, namePage(tok, name, t('link-name-meanwhile')));
-        return;
-    }
-    if (store.activeCount() >= cfg.maxCircles) {
-        html(res, 503, noRoomPage());
-        return;
-    }
-    // openLink makes the link active, so a second use counts as an old link (a sign-in mail)
-    const at = iso(now);
-    store.changeTogether({pid, cids: [club.id]}, ({person, clubs}) => {
-        const c = clubs.get(club.id);
-        c.name = name;
-        c.status = 'active';
-        c.confirmedAt = at;
-        openLink(c, hash, now);
-        addLog(c, {at, what: 'link-opened', by: pid});
-        if (person.confirmedAt === null) {
-            person.confirmedAt = at;
-        }
-    });
-    answerSignIn(res, signInPerson(req, res, ctx, {pid, address: starter.email, via: 'mail'}),
-        () => signInAnswer(res, ctx, 404, linkDead()));
+    const allowed = ctx.web.lost.allow(clientIp(req, cfg.trustedProxyHops), now);
+    askMail(req, res, ctx, allowed ? contact.email.toLowerCase() : null);
 }
 
 
@@ -1568,35 +1420,103 @@ async function signIn(req, res, ctx) {
         return;
     }
     const form = parseForm(await readBody(req, FORM_BYTES, BODY_MS));
-    const address = mailAddress(form.get('email')).toLowerCase();
+    const address = mailAddress(form.get('email'));
     const allowed = ctx.web.lost.allow(clientIp(req, ctx.cfg.trustedProxyHops), ctx.now);
     askMail(req, res, ctx, allowed && address ? address : null, {next: inviteNext(form.get('invite'))});
 }
 
 
 // A sign-in request whose link or code was taken (signin.mjs): signInPerson of its person by mail.
-// A Create account request (`create`, no person yet) makes the account first, its address
-// confirmed (the mailbox has just proved it) and spelt as typed, "Your name" as its name; unless the
-// address has an account by now (registered or created meanwhile, any case): then that one signs in.
+// A request for an address without an account (`create`, no person) proved the mailbox: unless the
+// address has an account by now (takeoverOf: taken; registered or made meanwhile, any case), which
+// then signs in, nothing is made yet: {ok: false, error: 'name', proof}, the proof of a proven
+// record (signin.mjs prove) for the name page (answerRequest). A request from Create account with a
+// way (`create` with `name`, `way`, `key`; register-simple Settled 2) makes the account at once
+// (makeAccount, confirmed, the name and address as sent), with the way added only when the link or
+// code is used in the browser that asked (its ask cookie is the request's requester: the browser that
+// went to the way; Ruling 3), and signs it in by mail. A link opened in another browser makes the
+// account without the way, as does a way that another account holds by now; either says so on Your
+// account (`flash`). An account's address typed on Create account signs that account in, its way not
+// added (nothing attaches by address), and says so too. The answer: signInPerson's, with `pid` and
+// `flash` ({kind: 'err', text}) when there is something to say; a store refusal (logged with the
+// person id and its code) is {ok: false, error: 'none'}.
 function signInRequest(req, res, ctx, r) {
-    const {store, now} = ctx;
-    let pid = r.pid;
-    if (r.create) {
-        const known = store.personByAddress(r.address);
-        pid = known?.id ?? freePid(store);
-        if (known === null) {
-            try {
-                store.createPerson(newPerson({id: pid, name: r.create.name, email: r.create.email, now, confirmed: true}));
-            } catch (e) {
-                if (!(e instanceof ClubError)) {
-                    throw e;
-                }
-                console.warn(`paceline-server: account for ${pid} not stored: ${e.code}`);
-                return {ok: false, error: 'none'};
-            }
-        }
+    const {store, now, web} = ctx;
+    if (!r.create) {
+        return signInPerson(req, res, ctx, {pid: r.pid, address: r.address, via: 'mail'});
     }
-    return signInPerson(req, res, ctx, {pid, address: r.address, via: 'mail'});
+    const P = typeof r.create.way === 'string' ? PROVIDERS[r.create.way] ?? null : null;
+    const said = (done, pid, key) => (done.ok && key !== null ? {...done, pid, flash: {kind: 'err', text: t(key, {way: P.label})}} : done);
+    const {known, taken} = takeoverOf(store, r.address);
+    if (taken) {
+        const done = signInPerson(req, res, ctx, {pid: known.id, address: r.address, via: 'mail'});
+        return said(done, known.id, P ? 'way-address-signed-in' : null);
+    }
+    if (!r.create.name) {
+        return {ok: false, error: 'name', proof: web.signins.prove({address: r.address, email: r.create.email, next: r.next, now})};
+    }
+    const here = P !== null && askOf(req) === r.requester;
+    let note = P !== null && !here ? 'way-not-added' : null;
+    let pid;
+    try {
+        try {
+            ({pid} = makeAccount(store, {name: r.create.name, email: r.create.email, way: here ? P.name : null, key: here ? r.create.key : null, now}));
+        } catch (e) {
+            if (!(here && e instanceof ClubError && e.code === `${P.name}-taken`)) {
+                throw e;
+            }
+            ({pid} = makeAccount(store, {name: r.create.name, email: r.create.email, now}));
+            note = 'way-other-account';
+        }
+    } catch (e) {
+        if (!(e instanceof ClubError)) {
+            throw e;
+        }
+        console.warn(`paceline-server: account for ${e.pid} not stored: ${e.code}`);
+        return {ok: false, error: 'none'};
+    }
+    return said(signInPerson(req, res, ctx, {pid, address: r.address, via: 'mail'}), pid, note);
+}
+
+
+// Makes the account of a proven address `email` (as typed; `name` cleaned by the caller), with the
+// way `way` ('google' | 'discord', its id `key`) linked when given; {pid, made}. An address that has
+// an account by now (takeoverOf: taken) makes nothing: {pid: that person's, made: false}. A person
+// never confirmed that only pending clubs list is reused in one write: named `name`, its address as
+// typed, confirmed now, the way linked, its pending clubs dropped (dropPending). Else a new person,
+// confirmed. A ClubError of the store passes through, with the person id on it (`pid`) for the log.
+export function makeAccount(store, {name, email, way = null, key = null, now}) {
+    const {known, taken, stale} = takeoverOf(store, email);
+    if (taken) {
+        return {pid: known.id, made: false};
+    }
+    const P = way === null ? null : PROVIDERS[way];
+    const link = (person, pid) => {
+        if (P) {
+            linkWay(person, P.field, {[P.key]: key}, now, {by: pid});
+        }
+    };
+    const pid = known?.id ?? freePid(store);
+    try {
+        if (known !== null) {
+            store.changeTogether({pid, dropPending: stale}, ({person}) => {
+                person.name = name;
+                person.email = email;
+                person.confirmedAt = iso(now);
+                link(person, pid);
+            });
+        } else {
+            const person = newPerson({id: pid, name, email, now, confirmed: true});
+            link(person, pid);
+            store.createPerson(person);
+        }
+    } catch (e) {
+        if (e instanceof ClubError) {
+            e.pid = pid;
+        }
+        throw e;
+    }
+    return {pid, made: true};
 }
 
 
@@ -1611,6 +1531,72 @@ export function answerSignIn(res, done, none, next = null) {
     } else {
         none();
     }
+}
+
+
+// The answer to a used link or code (`done`, signInRequest): a new address gets the name page
+// (200, its proof hidden in the form; nothing signed in or stored yet); a sign-in with something to
+// say (`flash`: Create account with a way, register-simple Rulings 2 and 3) goes to Your account with
+// it, unless it came from an invite (`next`), whose page wins (F4: the flash goes); anything else
+// answerSignIn.
+export function answerRequest(req, res, ctx, done, none, next = null) {
+    const rec = !done.ok && done.error === 'name' ? ctx.web.signins.peekProven(done.proof, ctx.now) : null;
+    if (done.ok && done.flash && next === null) {
+        redirectWithFlash(res, ctx, done.pid, '/account', done.flash);
+    } else if (rec !== null) {
+        html(res, 200, accountNamePage(rec.email, done.proof));
+    } else if (!done.ok && done.error === 'name') {
+        none();
+    } else {
+        answerSignIn(res, done, none, next);
+    }
+}
+
+
+// POST /signin/name (proof, name): the name page's Create account. Same origin; the proof must be a
+// live proven record (signin.mjs: 15 minutes, once), else 400 "This page has expired. Start again."
+// on the Sign in page, nothing made (a second send, the back button, too late). "Your name" 1 to 60
+// characters, else the name page again (400) with the reason and the same proof. Then the account
+// is made (makeAccount: or the account the address has by now), the record used up and this browser
+// signed in as it (signInPerson by mail: a device another person had here ends), then the invite page
+// it came from (`next`) or /manage. A store refusal (ClubError) logs the person id and its code only,
+// uses up the record and answers the expired page; any other throw (a failed write: 500) leaves the
+// record, so the page sent again still works.
+async function signInName(req, res, ctx) {
+    if (!sameOrigin(req)) {
+        refuseCrossSite(res);
+        return;
+    }
+    const form = parseForm(await readBody(req, FORM_BYTES, BODY_MS));
+    const {store, web, now} = ctx;
+    const proof = form.get('proof');
+    const dead = () => signInAnswer(res, ctx, 400, sevLine('err', 'alert', t('create-dead')));
+    const rec = web.signins.peekProven(proof, now);
+    if (rec === null) {
+        dead();
+        return;
+    }
+    const typed = String(form.get('name') ?? '');
+    const name = cleanName(typed, 1, PERSON_NAME_MAX);
+    if (name === null) {
+        html(res, 400, accountNamePage(rec.email, proof, {name: typed, error: t('register-person-bad', {max: PERSON_NAME_MAX})}));
+        return;
+    }
+    // nothing awaits between the peek above and the take below: a second send cannot come between
+    let pid;
+    try {
+        ({pid} = makeAccount(store, {name, email: rec.email, now}));
+    } catch (e) {
+        if (!(e instanceof ClubError)) {
+            throw e;
+        }
+        console.warn(`paceline-server: account for ${e.pid} not stored: ${e.code}`);
+        web.signins.takeProven(proof, now);
+        dead();
+        return;
+    }
+    web.signins.takeProven(proof, now);
+    answerSignIn(res, signInPerson(req, res, ctx, {pid, address: rec.address, via: 'mail'}), dead, rec.next);
 }
 
 
@@ -1646,7 +1632,7 @@ async function signInCode(req, res, ctx) {
         }
         return;
     }
-    answerSignIn(res, signInRequest(req, res, ctx, tried.req), wrong, tried.req.next ?? null);
+    answerRequest(req, res, ctx, signInRequest(req, res, ctx, tried.req), wrong, tried.req.next ?? null);
 }
 
 
@@ -1664,23 +1650,16 @@ async function signInLink(req, res, ctx, tok) {
         dead();
         return;
     }
-    answerSignIn(res, signInRequest(req, res, ctx, found), dead, found.next ?? null);
+    answerRequest(req, res, ctx, signInRequest(req, res, ctx, found), dead, found.next ?? null);
 }
 
 
-// The fields of a new club's form in the order of the plan: the club name's form, "Your name" (not
-// on New club: `person` false), the address (a registration with a way has its own, New club none), the
-// zone, the riders box, then a taken club name. The key of the first error, or null; `name` is
-// checkClubName's answer.
-function registerError(ctx, typed, name, {person = true, address = true} = {}) {
+// The fields of Register a club's form in the order of the plan: the club name's form, the zone, the
+// riders box, then a taken club name. The key of the first error, or null; `name` is checkClubName's
+// answer.
+function registerError(ctx, typed, name) {
     if (!name.ok && name.error === 'name-bad') {
         return 'name-bad';
-    }
-    if (person && cleanName(typed.person, 1, PERSON_NAME_MAX) === null) {
-        return 'register-person-bad';
-    }
-    if (address && !isAddress(mailAddress(typed.email))) {
-        return 'register-email-bad';
     }
     if (!zoneOk(ctx.cfg, typed.tz)) {
         return 'register-tz-bad';
@@ -1692,28 +1671,27 @@ function registerError(ctx, typed, name, {person = true, address = true} = {}) {
 }
 
 
-// The client address `ip` has started NEW_CLUBS_PER_IP clubs today (Register by mail, Register
-// with Discord or Google and New club count together, web.newClubs; each counts once its club is stored).
+// The client address `ip` has started NEW_CLUBS_PER_IP clubs today (web.newClubs; each counts once
+// its club is stored).
 function todayFull({web, now}, ip) {
     return web.newClubs.count(ip, now, NEW_CLUBS_PER_IP[0].ms) >= NEW_CLUBS_PER_IP[0].max;
 }
 
 
-// The one chain of checks before a new club starts (controller ruling M6), whichever way it starts:
-// Register by mail, Register with Discord or Google (ways-web.mjs) and New club (account.mjs). In this order: the registration
+// The one chain of checks before a new club starts (controller ruling M6; Register a club,
+// account.mjs), `typed` = {name, tz, riders} as the form sent them. In this order: the registration
 // switch (registrationOpen: mail on, open, room for an active club), the form's fields
-// (registerError: `person` and `address` as that form has them), the way's own rules (`own()`: a
-// Discord or Google account or address that has an account; New club: the clubs the person started and is in;
-// {status, key, vars} or null), the clubs the client `ip` started today (todayFull; `ip` null on the
-// mail path, which counts it silently after its neutral answer, registerClub), and the server's
-// room for another active club. null when all pass; else {page, status, text}: `page` 'closed'
-// (registerClosedPage), 'room' (noRoomPage) or 'form' (the form again with `text` on it).
-export function newClubRefusal(ctx, typed, name, {ip = null, person = true, address = true, own = null} = {}) {
+// (registerError), the way's own rules (`own()`: the active clubs the person started and the clubs it
+// is in; {status, key, vars} or null), the clubs the client `ip` started today (todayFull; `ip` null:
+// not counted), and the server's room for another active club. null when all pass; else {page,
+// status, text}: `page` 'closed' (registerClosedPage), 'room' (noRoomPage) or 'form' (the form again
+// with `text` on it).
+export function newClubRefusal(ctx, typed, name, {ip = null, own = null} = {}) {
     if (!registrationOpen(ctx)) {
         return {page: 'closed', status: 200, text: t('register-closed')};
     }
-    const vars = {n: NEW_CLUBS_PER_IP[0].max, max: PERSON_NAME_MAX, way: 'Discord'};
-    const field = registerError(ctx, typed, name, {person, address});
+    const vars = {n: NEW_CLUBS_PER_IP[0].max};
+    const field = registerError(ctx, typed, name);
     if (field !== null) {
         return {page: 'form', status: field === 'name-taken' ? 409 : 400, text: t(field, vars)};
     }
@@ -1722,92 +1700,13 @@ export function newClubRefusal(ctx, typed, name, {ip = null, person = true, addr
         return {page: 'form', status: mine.status, text: t(mine.key, {...vars, ...mine.vars})};
     }
     if (ip !== null && todayFull(ctx, ip)) {
-        return {page: 'form', status: 429, text: t('register-discord-today', vars)};
+        return {page: 'form', status: 429, text: t('new-club-today', vars)};
     }
     // registrationOpen counts the room too; this holds should that check ever move
     if (ctx.store.activeCount() >= ctx.cfg.maxCircles) {
         return {page: 'room', status: 503, text: t('link-no-room')};
     }
     return null;
-}
-
-
-// The checks in the order of the plan: same origin, open, the per-address limit, the fields, the
-// name (newClubRefusal; its registration switch was checked first, before the limit). A taken name is reported at once (spec §5.1); everything after that (an account with that
-// address, the pending clubs, the mail) runs after the neutral answer, so neither the answer nor its
-// time tells whether an address has an account. The form of a registration with a way (its hidden
-// `discord` or `google`) goes to registerWithWay (ways-web.mjs) after the limit, with this browser's
-// live registration of that way; without one the plain form says it has expired.
-async function register(req, res, ctx) {
-    if (!sameOrigin(req)) {
-        refuseCrossSite(res);
-        return;
-    }
-    const form = parseForm(await readBody(req, FORM_BYTES, BODY_MS));
-    const {store, cfg, now, web} = ctx;
-    if (!registrationOpen(ctx)) {
-        html(res, 200, registerClosedPage());
-        return;
-    }
-    const ip = clientIp(req, cfg.trustedProxyHops);
-    const way = Object.values(PROVIDERS).find(P => form.has(P.name)) ?? null;
-    const reg = way === null ? null : wayRegistration(req, ctx, way);
-    if (!web.register.allow(ip, now)) {
-        if (reg) {
-            registerAnswer(res, ctx, 429, {...typedOf(form), reg, error: t(`${way.name}-too-many`)});
-        } else {
-            html(res, 200, registerDonePage());
-        }
-        return;
-    }
-    if (way !== null) {
-        if (reg) {
-            registerWithWay(req, res, ctx, form, reg, ip);
-        } else {
-            clearWayCookie(res);
-            registerAnswer(res, ctx, 400, {line: sevLine('err', 'alert', t(`${way.name}-dead`))});
-        }
-        return;
-    }
-    const typed = typedOf(form);
-    const email = mailAddress(typed.email);
-    const name = checkClubName(store, typed.name);
-    const refused = newClubRefusal(ctx, typed, name);
-    if (refused !== null) {
-        answerRefusal(res, ctx, refused, {...typed});
-        return;
-    }
-    html(res, 200, registerDonePage());
-    // after the answer: a throw here would end the process, so nothing may escape
-    setImmediate(() => {
-        try {
-            registerClub(ctx, {name: name.name, person: typed.person, email, tz: typed.tz, ip});
-        } catch (e) {
-            console.error(`paceline-server: register: ${e?.code ?? e?.name ?? 'error'}`);
-        }
-    });
-}
-
-
-// A refusal of newClubRefusal on the register form: the closed page, the no-room page, or the form
-// (`opts`: what registerPage shows again) with its text.
-export function answerRefusal(res, ctx, refused, opts) {
-    if (refused.page === 'closed') {
-        html(res, refused.status, registerClosedPage());
-    } else if (refused.page === 'room') {
-        html(res, refused.status, noRoomPage());
-    } else {
-        registerAnswer(res, ctx, refused.status, {...opts, error: refused.text});
-    }
-}
-
-
-// What the register form typed, as the form shows it again.
-export function typedOf(form) {
-    return {
-        name: String(form.get('name') ?? ''), person: String(form.get('person') ?? ''), email: String(form.get('email') ?? ''),
-        tz: String(form.get('tz') ?? ''), riders: form.has('riders'),
-    };
 }
 
 
@@ -1826,7 +1725,7 @@ function homeSignedIn(req, res, ctx, me) {
     } else if (clubs.length) {
         html(res, 200, pickerPage(ctx.store, clubs));
     } else {
-        html(res, 200, noClubHomePage());
+        html(res, 200, noClubHomePage(ctx));
     }
 }
 
@@ -1853,7 +1752,7 @@ export async function handleWeb(req, res, ctx, p, method) {
             clearClubCookie(res);
             html(res, 200, oldCookiePage(ctx.store, old.map(c => ({club: ctx.store.get(c.circle), tok: c.tok}))));
         } else {
-            waysHtml(res, ctx, 200, homePage(ctx));
+            html(res, 200, homePage());
         }
         return true;
     }
@@ -1872,11 +1771,11 @@ export async function handleWeb(req, res, ctx, p, method) {
         if (method === 'POST') {
             await openClub(req, res, ctx, tok);
         } else if (method === 'GET') {
-            const link = linkOf(ctx.store, tok, ctx.now);
-            if (!link) {
+            const club = linkOf(ctx.store, tok, ctx.now);
+            if (!club) {
                 signInAnswer(res, ctx, 404, linkDead());
-            } else if (!openHeld(req, res, ctx, link.club)) {
-                html(res, 200, link.club.status === 'pending' ? openPage(link.club, tok) : oldLinkPage(ctx.store, link.club, tok));
+            } else if (!openHeld(req, res, ctx, club)) {
+                html(res, 200, oldLinkPage(ctx.store, club, tok));
             }
         } else {
             methodNotAllowed(res, 'GET, POST');
@@ -1915,9 +1814,9 @@ export async function handleWeb(req, res, ctx, p, method) {
         }
         return true;
     }
-    if (p === '/signin/code') {
+    if (p === '/signin/code' || p === '/signin/name') {
         if (method === 'POST') {
-            await signInCode(req, res, ctx);
+            await (p === '/signin/code' ? signInCode(req, res, ctx) : signInName(req, res, ctx));
         } else {
             methodNotAllowed(res, 'POST');
         }
@@ -1940,23 +1839,10 @@ export async function handleWeb(req, res, ctx, p, method) {
         }
         return true;
     }
+    // the register page of before (a bookmark, a form left open at the deploy; register-simple
+    // Ruling 7): Sign in, whatever the method; Register a club follows the sign-in
     if (p === '/register') {
-        if (method === 'POST') {
-            await register(req, res, ctx);
-        } else if (method === 'GET') {
-            // ?discord=1 or ?google=1: back from that way, the form of this browser's registration
-            // with it, if it lasts
-            const query = new URL(req.url, 'http://localhost').searchParams;
-            const way = Object.values(PROVIDERS).find(P => query.get(P.name) === '1') ?? null;
-            const reg = way === null ? null : wayRegistration(req, ctx, way);
-            if (!registrationOpen(ctx)) {
-                html(res, 200, registerClosedPage());
-            } else {
-                registerAnswer(res, ctx, 200, {reg});
-            }
-        } else {
-            methodNotAllowed(res, 'GET, POST');
-        }
+        redirect(res, '/signin');
         return true;
     }
     if (p === '/privacy') {

@@ -525,8 +525,8 @@ test('the cards: Name with its hint once, her own address in full, the ways as o
     assert.match(dev, /<form method="post" action="\/account\/device\/end-others"><button class="btn secondary small danger-text" type="submit">/);
     assert.ok(!dev.includes('btn secondary block'), 'no full-width button');
     assert.ok(dev.indexOf('action="/account/logout-all"') < dev.indexOf('Signs out every device of your account, this one too.'), 'its hint under it');
-    // New club as the hub's Add a team
-    assert.ok(body.includes('<a class="btn secondary hub-add" href="/new-club">'), 'New club');
+    // Register a club as the hub's Add a team
+    assert.ok(body.includes('<a class="btn secondary hub-add" href="/new-club">'), 'Register a club');
     // Delete account names her own address in full too (fix round, 2 Dec 2026)
     assert.ok(textOf(element(body, '<section class="danger-zone"')).includes('We mail a link to captain@example.org first; you delete from there.'));
 });

@@ -445,7 +445,7 @@ test('not signed in: Sign in by mail from the invite page lands back on the ques
     const body = await page.text();
     // I4: the Discord button posts to /discord/start, which goes on to discord.com
     assert.match(page.headers.get('content-security-policy'), /form-action 'self' https:\/\/discord\.com;/);
-    assert.match(body, new RegExp(`<form method="post" action="/discord/start"><input type="hidden" name="purpose" value="signin"><input type="hidden" name="invite" value="${tok}">`));
+    assert.match(body, new RegExp(`<form method="post" action="/discord/start"><input type="hidden" name="purpose" value="continue"><input type="hidden" name="invite" value="${tok}"><button[^>]*type="submit">[^<]*Continue with Discord</button></form>`));
     const settle = () => new Promise(r => setImmediate(r));
     const ask = async (invite = tok) => {
         const res = await srv.post('/signin', null, {email: 'mia@example.org', invite});
@@ -951,56 +951,78 @@ test('People card: Lena sees addresses and forms; Mia (Team) sees names and role
 });
 
 
-// ---- Create account from an invite (Task 8) ----
+// ---- A new address from an invite (one way in: the sign-in mail, the name page) ----
 
-const CREATE_SENT = 'A mail is on its way to that address. Open its link, or type its code below.';
+const SENT = 'A mail is on its way to that address. Open its link, or type its code below.';
 const NAME_BAD = 'Your name: 1 to 60 characters.';
-const ACCOUNT_NEW = 'Someone asked to create a Paceline account with this address to join Kettenfett RC.';
-const JOIN_EXISTS = 'You already have a Paceline account: sign in with this address and open the invite again.';
+const SIGNIN_LEAD = 'Someone asked to sign in to Paceline with this address.';
+const PROOF_RE = /<input type="hidden" name="proof" value="([A-Za-z0-9_-]{22})">/;
 
-// POST /i/<token>/account with `fields` from a browser without cookies: the answer and its ask
-// cookie (as a Cookie pair), once the mail work after the answer has run.
-async function createAccount(srv, tok, fields) {
-    const res = await srv.post(`/i/${tok}/account`, null, fields);
+// POST /signin from the invite page `tok` (its address form, the hidden `invite`) from a browser
+// without cookies: the answer and its ask cookie (as a Cookie pair), once the mail work after the
+// answer has run.
+async function askOnInvite(srv, tok, email) {
+    const res = await srv.post('/signin', null, {invite: tok, email});
     const pair = res.headers.getSetCookie().find(l => l.startsWith('__Host-pl_ask='))?.split(';')[0] ?? null;
     await new Promise(r => setImmediate(r));
     return {...res, pair};
 }
 
+// The proof of a name page (a 200 answer to the code's or the link's POST).
+function proofOf(body) {
+    const proof = PROOF_RE.exec(body)?.[1];
+    assert.ok(proof, body);
+    return proof;
+}
+
 // The __Host-pl_me pair an answer sets.
 const meSet = res => res.headers.getSetCookie().find(l => l.startsWith('__Host-pl_me='))?.split(';')[0] ?? null;
 
+// The invite page's address form, which carries the invite.
+const addressForm = tok => `<form class="stack" method="post" action="/signin"><input type="hidden" name="invite" value="${tok}">`;
 
-test('Create account by mail: the neutral answer and code field; the \'account-new\' mail; its code makes Mia\'s account and lands on the question; Join then works', async t => {
+
+test('a new address from the invite page: the sign-in mail, the name page, back on the question, Join works', async t => {
     const {srv, lena} = await setup(t, {withMia: false});
     const tok = await inviteByMail(srv, lena);
-    // the invite page offers Create account: "Your name" and the address
+    // the invite page: the address form with the invite, no Create account form
     const page = await (await srv.get(`/i/${tok}`)).text();
     assert.ok(!/<script\b/i.test(page));
-    assert.match(page, new RegExp(`<form class="stack" method="post" action="/i/${tok}/account">`));
-    const form = element(page, `<form class="stack" method="post" action="/i/${tok}/account">`);
-    assert.match(form, /<input type="text" name="name" value="" maxlength="60" required autocomplete="name">/);
-    assert.match(form, /<input type="email" name="email" value="" maxlength="254" required autocomplete="email">/);
-    assert.ok(textOf(form).includes('Create account'), textOf(form));
+    assert.ok(page.includes(addressForm(tok)), page);
+    assert.ok(!page.includes(`action="/i/${tok}/account"`), 'no Create account form');
+    assert.ok(!textOf(page).includes('Create account'), textOf(page));
+    assert.ok(textOf(page).includes('Sign in or make your account to answer it: we mail your address a link and a code, and you come back here.'), textOf(page));
+    assert.match(element(page, addressForm(tok)), /<button class="btn primary block" type="submit">(<svg[\s\S]*?<\/svg>)?Continue<\/button>/);
     const people = srv.store.people().length;
 
-    const sent = await createAccount(srv, tok, {name: 'Mia', email: ' Mia@example.org '});
+    const sent = await askOnInvite(srv, tok, ' Mia@example.org ');
     assert.equal(sent.status, 200, sent.body);
     assert.ok(sent.pair, 'the ask cookie');
     assert.ok(!/<script\b/i.test(sent.body));
-    assert.ok(textOf(sent.body).includes(CREATE_SENT), textOf(sent.body));
-    assert.match(sent.body, /<form class="stack" method="post" action="\/signin\/code">/);
+    assert.ok(textOf(sent.body).includes(SENT), textOf(sent.body));
+    assert.match(sent.body, new RegExp(`<form class="stack" method="post" action="/signin/code"><input type="hidden" name="invite" value="${tok}">`));
     const mail = srv.mailer.sent.at(-1);
-    assert.deepEqual([mail.kind, mail.to, mail.budget], ['account-new', 'Mia@example.org', 'new']);
-    assert.equal(mail.subject, 'Paceline: create your account to join Kettenfett RC');
-    assert.ok(mail.text.startsWith(ACCOUNT_NEW), mail.text);
+    assert.deepEqual([mail.kind, mail.to, mail.budget, mail.subject], ['sign-in', 'Mia@example.org', 'new', 'Your Paceline sign-in']);
+    assert.ok(mail.text.startsWith(SIGNIN_LEAD), mail.text);
+    assert.ok(!mail.text.includes('Kettenfett'), 'the mail names no club');
     const code = CODE_RE.exec(mail.text)?.[1];
     assert.ok(code && SIGNIN_LINK_RE.test(mail.text), mail.text);
     assert.equal(srv.store.personByAddress('mia@example.org'), null, 'no account before the mailbox proves the address');
-    assert.equal(srv.store.people().length, people);
+    // the same bytes as for an address that has an account (Lena's): the answer tells nothing
+    const known = await askOnInvite(srv, tok, 'captain@example.org');
+    assert.equal(known.status, 200);
+    assert.equal(known.body, sent.body, 'an address with an account and a new one get the same page');
+    assert.equal(srv.mailer.sent.at(-1).budget, 'signin', 'Lena\'s own sign-in mail');
 
-    // the code: Mia's account (confirmed, the address as typed), this browser signed in, back on the question
-    const used = await srv.post('/signin/code', sent.pair, {code});
+    // the code: the name page, nothing stored yet
+    const named = await srv.post('/signin/code', sent.pair, {code, invite: tok});
+    assert.equal(named.status, 200, named.body);
+    assert.match(named.body, /<h1>Create account<\/h1>/);
+    assert.equal(meSet(named), null);
+    assert.equal(srv.store.people().length, people);
+    const proof = proofOf(named.body);
+    // Create account: Mia's account (confirmed, the address as typed), this browser signed in, back on the question
+    const used = await srv.post('/signin/name', null, {proof, name: 'Mia'});
     assert.equal(used.status, 303, used.body);
     assert.equal(used.headers.get('location'), `/i/${tok}`);
     const me = meSet(used);
@@ -1024,101 +1046,122 @@ test('Create account by mail: the neutral answer and code field; the \'account-n
 
     // by the link: Kai's account the same way, from another invite
     const other = await inviteByLink(srv, lena, {role: 'club'});
-    const kaiSent = await createAccount(srv, other, {name: 'Kai', email: 'kai@example.org'});
+    const kaiSent = await askOnInvite(srv, other, 'kai@example.org');
     assert.equal(kaiSent.status, 200);
     const kaiMail = srv.mailer.sent.at(-1);
-    assert.deepEqual([kaiMail.kind, kaiMail.to], ['account-new', 'kai@example.org']);
+    assert.deepEqual([kaiMail.kind, kaiMail.to, kaiMail.budget], ['sign-in', 'kai@example.org', 'new']);
     const link = SIGNIN_LINK_RE.exec(kaiMail.text)[1];
     const opened = await srv.get(`/s/${link}`);
     assert.equal(opened.status, 200, 'the link page: a button, nothing made');
     assert.equal(srv.store.personByAddress('kai@example.org'), null);
     const byLink = await srv.post(`/s/${link}`, null);
-    assert.equal(byLink.status, 303);
-    assert.equal(byLink.headers.get('location'), `/i/${other}`);
+    assert.equal(byLink.status, 200, 'the name page');
+    assert.equal(srv.store.personByAddress('kai@example.org'), null);
+    const kaiMade = await srv.post('/signin/name', null, {proof: proofOf(byLink.body), name: 'Kai'});
+    assert.equal(kaiMade.status, 303);
+    assert.equal(kaiMade.headers.get('location'), `/i/${other}`);
     const kai = srv.store.personByAddress('kai@example.org');
     assert.deepEqual([kai?.name, kai?.confirmedAt], ['Kai', iso(NOW)]);
-    assert.ok(textOf(await (await srv.get(`/i/${other}`, meSet(byLink))).text()).includes('Join Kettenfett RC as Club?'));
+    assert.ok(textOf(await (await srv.get(`/i/${other}`, meSet(kaiMade))).text()).includes('Join Kettenfett RC as Club?'));
     // the link works once
     assert.equal((await srv.post(`/s/${link}`, null)).status, 404);
     assert.equal(srv.store.people().filter(p => p.email === 'kai@example.org').length, 1);
-    // an address that got an account between the mail and its use: that account signs in, no second one
+
+    // an address that got an account between the mail and its code: that account signs in, no name page
+    srv.clock.now += 3600 * 1000;
     const third = await inviteByLink(srv, lena);
-    const late = await createAccount(srv, third, {name: 'Ida', email: 'ida@example.org'});
+    const late = await askOnInvite(srv, third, 'ida@example.org');
     const lateCode = CODE_RE.exec(srv.mailer.sent.at(-1).text)[1];
     const ida = newcomer(srv, {name: 'Ida Early', email: 'ida@example.org'});
-    const lateUsed = await srv.post('/signin/code', late.pair, {code: lateCode});
-    assert.equal(lateUsed.status, 303);
+    const lateUsed = await srv.post('/signin/code', late.pair, {code: lateCode, invite: third});
+    assert.equal(lateUsed.status, 303, lateUsed.body);
     assert.equal(lateUsed.headers.get('location'), `/i/${third}`);
     assert.equal(srv.store.people().filter(p => p.email.toLowerCase() === 'ida@example.org').length, 1);
     assert.equal(srv.store.person(ida.pid).name, 'Ida Early', 'that person, as it was');
     assert.equal(srv.store.person(ida.pid).tokens.filter(x => x.kind === 'device').length, 2, 'signed in as Ida');
+    // and between the name page and Create account: that account signs in, nothing made, its name kept
+    const fourth = await inviteByLink(srv, lena);
+    const ole = await askOnInvite(srv, fourth, 'ole@example.org');
+    const oleCode = CODE_RE.exec(srv.mailer.sent.at(-1).text)[1];
+    const olePage = await srv.post('/signin/code', ole.pair, {code: oleCode, invite: fourth});
+    assert.equal(olePage.status, 200);
+    const early = newcomer(srv, {name: 'Ole Early', email: 'Ole@example.org'});
+    const oleUsed = await srv.post('/signin/name', null, {proof: proofOf(olePage.body), name: 'Ole'});
+    assert.equal(oleUsed.status, 303, oleUsed.body);
+    assert.equal(oleUsed.headers.get('location'), `/i/${fourth}`);
+    assert.equal(srv.store.people().filter(p => p.email.toLowerCase() === 'ole@example.org').length, 1);
+    assert.equal(srv.store.person(early.pid).name, 'Ole Early');
+    assert.equal(srv.store.person(early.pid).tokens.filter(x => x.kind === 'device').length, 2, 'signed in as that person');
 });
 
 
-test('Create account with an address that has an account: the same answer, the \'join-exists\' mail, no request', async t => {
-    const {srv, lena, mia} = await setup(t);
-    const tok = await inviteByMail(srv, lena);
-    const before = personJson(srv.server.db, mia.pid);
-    const requests = srv.server.web.signins.size();
-    const known = await createAccount(srv, tok, {name: 'Someone', email: 'MIA@example.org'});
-    assert.equal(known.status, 200);
-    const mail = srv.mailer.sent.at(-1);
-    assert.deepEqual([mail.kind, mail.to, mail.budget], ['join-exists', 'mia@example.org', 'signin']);
-    assert.ok(mail.text.startsWith(JOIN_EXISTS), mail.text);
-    assert.ok(mail.text.includes(`${PUBLIC_URL}/signin\n`), mail.text);
-    assert.ok(!CODE_RE.test(mail.text) && !SIGNIN_LINK_RE.test(mail.text) && !I_RE.test(mail.text), 'no code, no sign-in link, no invite link');
-    assert.equal(srv.server.web.signins.size(), requests, 'no request');
-    assert.equal(personJson(srv.server.db, mia.pid), before, 'the account is unchanged, its name too');
-    // the same answer as for an address without an account
-    const fresh = await createAccount(srv, tok, {name: 'Kai', email: 'kai@example.org'});
-    assert.equal(fresh.status, 200);
-    assert.equal(known.body, fresh.body);
-    assert.equal(srv.mailer.sent.at(-1).kind, 'account-new');
-    // a code typed on the first page finds nothing
-    const wrong = await srv.post('/signin/code', known.pair, {code: '123456'});
-    assert.equal(wrong.status, 400);
-    assert.equal(meSet(wrong), null);
-});
-
-
-test('"Your name" is required', async t => {
+test('the name page from an invite: "Your name" is required, the proof keeps the invite', async t => {
     const {srv, lena} = await setup(t, {withMia: false});
     const tok = await inviteByMail(srv, lena);
-    const mails = srv.mailer.sent.length;
+    const sent = await askOnInvite(srv, tok, 'mia@example.org');
+    const code = CODE_RE.exec(srv.mailer.sent.at(-1).text)[1];
+    const named = await srv.post('/signin/code', sent.pair, {code, invite: tok});
+    assert.equal(named.status, 200);
+    const proof = proofOf(named.body);
+    const people = srv.store.people().length;
     for (const name of ['', '   ', 'x'.repeat(61)]) {
-        const res = await createAccount(srv, tok, {name, email: 'mia@example.org'});
+        const res = await srv.post('/signin/name', null, {proof, name});
         assert.equal(res.status, 400, JSON.stringify(name));
         assert.ok(textOf(res.body).includes(NAME_BAD), textOf(res.body));
-        assert.ok(textOf(res.body).includes('Join Kettenfett RC as Team for Rollers?'), 'the invite page');
-        assert.ok(res.body.includes('value="mia@example.org"'), 'the address as typed');
-        assert.equal(res.pair, null, 'no ask');
+        assert.match(res.body, /<h1>Create account<\/h1>/);
+        assert.equal(PROOF_RE.exec(res.body)?.[1], proof, 'the same proof');
+        assert.ok(textOf(res.body).includes('mia@example.org'), 'the address shown');
+        assert.equal(meSet(res), null);
+        assert.equal(srv.store.people().length, people, 'nothing stored');
     }
-    // an address that is none: told on the page as well
-    const bad = await createAccount(srv, tok, {name: 'Mia', email: 'not an address'});
-    assert.equal(bad.status, 400);
-    assert.ok(textOf(bad.body).includes('Enter an e-mail address'), textOf(bad.body));
-    await new Promise(r => setImmediate(r));
+    // cross-site: refused, nothing made
+    assert.equal((await srv.post('/signin/name', null, {proof, name: 'Mia'}, {site: 'cross-site'})).status, 403);
+    assert.equal(srv.store.people().length, people);
+    // a good name: back on the invite the proof kept
+    const made = await srv.post('/signin/name', null, {proof, name: 'Mia'});
+    assert.equal(made.status, 303);
+    assert.equal(made.headers.get('location'), `/i/${tok}`);
+    assert.equal(srv.store.personByAddress('mia@example.org').name, 'Mia');
+    // an address that is none: the same answer as any, no mail
+    const mails = srv.mailer.sent.length;
+    const bad = await askOnInvite(srv, tok, 'not an address');
+    assert.equal(bad.status, 200);
+    assert.ok(textOf(bad.body).includes(SENT), textOf(bad.body));
     assert.equal(srv.mailer.sent.length, mails, 'nothing mailed');
-    // cross-site, and a dead invite
-    assert.equal((await srv.post(`/i/${tok}/account`, null, {name: 'Mia', email: 'mia@example.org'}, {site: 'cross-site'})).status, 403);
-    const dead = await srv.post('/i/AbCdEfGhIjKlMnOpQrStUv/account', null, {name: 'Mia', email: 'mia@example.org'});
-    assert.equal(dead.status, 404);
-    assert.ok(textOf(dead.body).includes(DEAD));
-    assert.equal((await srv.get(`/i/${tok}/account`)).status, 405);
     // the sign-in limits of the client: the 6th ask in an hour gets the same answer and no mail
-    for (let i = 0; i < 5; i++) {
-        assert.equal((await createAccount(srv, tok, {name: 'Mia', email: `mia${i}@example.org`})).status, 200);
+    for (let i = 0; i < 3; i++) {
+        assert.equal((await askOnInvite(srv, tok, `mia${i}@example.org`)).status, 200);
     }
-    const sent = srv.mailer.sent.length;
-    const over = await createAccount(srv, tok, {name: 'Mia', email: 'mia9@example.org'});
+    const before = srv.mailer.sent.length;
+    const over = await askOnInvite(srv, tok, 'mia9@example.org');
     assert.equal(over.status, 200);
-    assert.ok(textOf(over.body).includes(CREATE_SENT));
-    assert.equal(srv.mailer.sent.length, sent);
+    assert.ok(textOf(over.body).includes(SENT));
+    assert.equal(srv.mailer.sent.length, before);
     assert.equal(srv.store.personByAddress('mia9@example.org'), null);
 });
 
 
-test('Fix 1: Create account mails come from the \'new\' budget: made-up addresses use up no sign-in mail (real mail budgets)', async t => {
+test('POST and GET /i/<token>/account (the old Create account form): 303 to the invite page', async t => {
+    const {srv, lena} = await setup(t, {withMia: false});
+    const tok = await inviteByMail(srv, lena);
+    const people = srv.store.people().length;
+    const posted = await srv.post(`/i/${tok}/account`, null, {name: 'Mia', email: 'mia@example.org'});
+    assert.equal(posted.status, 303);
+    assert.equal(posted.headers.get('location'), `/i/${tok}`);
+    await new Promise(r => setImmediate(r));
+    const got = await srv.get(`/i/${tok}/account`);
+    assert.equal(got.status, 303);
+    assert.equal(got.headers.get('location'), `/i/${tok}`);
+    // a dead invite's too: the invite page then says why
+    const dead = await srv.get('/i/AbCdEfGhIjKlMnOpQrStUv/account');
+    assert.equal(dead.status, 303);
+    assert.equal(dead.headers.get('location'), '/i/AbCdEfGhIjKlMnOpQrStUv');
+    assert.equal(srv.mailer.sent.filter(m => m.kind !== 'invite').length, 0, 'nothing mailed');
+    assert.equal(srv.store.people().length, people);
+});
+
+
+test('Fix 1: mails to new addresses from the invite page come from the \'new\' budget: made-up addresses use up no sign-in mail (real mail budgets)', async t => {
     const log = [];
     let real;
     const {srv, lena} = await setup(t, {withMia: false, mailer: clock => {
@@ -1135,49 +1178,88 @@ test('Fix 1: Create account mails come from the \'new\' budget: made-up addresse
     const settle = () => new Promise(r => setImmediate(r));
     // three made-up addresses, as many as the server's sign-in mails of a day: each mailed from 'new'
     for (let i = 0; i < 3; i++) {
-        assert.equal((await createAccount(srv, tok, {name: 'Kai', email: `kai${i}@example.org`})).status, 200);
+        assert.equal((await askOnInvite(srv, tok, `kai${i}@example.org`)).status, 200);
     }
-    assert.deepEqual(log, [['account-new', 'new', true], ['account-new', 'new', true], ['account-new', 'new', true]]);
+    assert.deepEqual(log, [['sign-in', 'new', true], ['sign-in', 'new', true], ['sign-in', 'new', true]]);
     // the captain's own sign-in mail still goes out
     assert.equal((await srv.post('/signin', null, {email: 'captain@example.org'})).status, 200);
     await settle();
     assert.deepEqual(log.at(-1), ['sign-in', 'signin', true], 'the sign-in mails are untouched');
-    // the sign-in mails of the day used up: Create account still mails
+    // the sign-in mails of the day used up: a new address still gets its mail
     for (let i = 0; i < 2; i++) {
         assert.ok(real.send({kind: 'sign-in', to: `fill${i}@example.org`, subject: 's', text: 't', budget: 'signin'}));
     }
     assert.equal(real.send({kind: 'sign-in', to: 'fill9@example.org', subject: 's', text: 't', budget: 'signin'}), false, 'signin is full');
-    await createAccount(srv, tok, {name: 'Kai', email: 'kai3@example.org'});
-    assert.deepEqual(log.at(-1), ['account-new', 'new', true]);
-    // 'new' used up (50 a day): Create account mails nothing and opens no request
+    await askOnInvite(srv, tok, 'kai3@example.org');
+    assert.deepEqual(log.at(-1), ['sign-in', 'new', true]);
+    // 'new' used up (50 a day): a new address gets no mail and no request
     for (let i = 0; real.send({kind: 'confirm-club', to: `club${i}@example.org`, subject: 's', text: 't', budget: 'new'}); i++) {
         assert.ok(i < 50);
     }
     srv.clock.now = NOW + 3600 * 1000 + 1;
     const requests = srv.server.web.signins.size();
-    const refused = await createAccount(srv, tok, {name: 'Kai', email: 'kai4@example.org'});
+    const refused = await askOnInvite(srv, tok, 'kai4@example.org');
     assert.equal(refused.status, 200, 'the same answer');
-    assert.deepEqual(log.at(-1), ['account-new', 'new', false]);
+    assert.deepEqual(log.at(-1), ['sign-in', 'new', false]);
     assert.equal(srv.server.web.signins.size(), requests, 'no request without its mail');
 });
 
 
-test('Fix 2: Create account recovery: the code page carries the invite; Send another mail and a wrong or dead code lead back to the invite page, which asks again', async t => {
+test('the mail budgets tell nothing about an account: after three sign-in asks for an address, an invite and a Change e-mail mail to it still go, with or without an account (real mail budgets)', async t => {
+    const outcomes = [];
+    for (const hasAccount of [false, true]) {
+        const sent = [];
+        let real;
+        const {srv, lena} = await setup(t, {withMia: hasAccount, mailer: clock => {
+            real = makeMailer({cfg: readConfig({DATA_DIR: '/nonexistent', ...ENV}), now: () => clock.now, transport: async () => ({code: 250})});
+            return {...real, sent, send(m) {
+                const ok = real.send(m);
+                sent.push({...m, ok});
+                return ok;
+            }};
+        }});
+        t.after(() => real.close());
+        // three asks for Mia's address on the Sign in page (the client may ask 5 an hour)
+        for (let i = 0; i < 3; i++) {
+            assert.equal((await srv.post('/signin', null, {email: 'mia@example.org'})).status, 200);
+            await new Promise(r => setImmediate(r));
+        }
+        const signins = sent.filter(m => m.kind === 'sign-in');
+        assert.deepEqual(signins.map(m => [m.budget, m.ok]), Array(3).fill([hasAccount ? 'signin' : 'new', true]));
+        // Lena invites that address by mail
+        const invited = await srv.post('/manage/people/invite', lena, [['role', 'team'], ['teams', 'rollers'], ['email', 'mia@example.org']]);
+        // Lena changes her address to it: her own address confirms, then the new one gets its mail
+        await srv.post('/account/email', lena, {email: 'mia@example.org'});
+        const confirm = sent.findLast(m => m.kind === 'confirm-email');
+        assert.ok(confirm?.ok, 'the confirmation to Lena\'s own address');
+        const changed = await srv.post(`/t/${T_RE.exec(confirm.text)[1]}`, null);
+        const outcome = {
+            invite: invited.status, inviteMail: sent.findLast(m => m.kind === 'invite')?.ok ?? null,
+            change: changed.status, changeMail: sent.findLast(m => m.kind === 'new-address')?.ok ?? null,
+        };
+        assert.deepEqual(outcome, {invite: 303, inviteMail: true, change: 200, changeMail: true}, `has an account: ${hasAccount}`);
+        outcomes.push(outcome);
+    }
+    assert.deepEqual(outcomes[0], outcomes[1], 'the same with and without an account');
+});
+
+
+test('Fix 2: a new address from the invite page: the code page carries the invite; Send another mail and a wrong or dead code lead back to the invite page, which asks again', async t => {
     const {srv, lena} = await setup(t, {withMia: false});
     const tok = await inviteByLink(srv, lena);
-    const sent = await createAccount(srv, tok, {name: 'Mia', email: 'mia@example.org'});
+    const sent = await askOnInvite(srv, tok, 'mia@example.org');
     const code = CODE_RE.exec(srv.mailer.sent.at(-1).text)[1];
     const onCodePage = body => {
         assert.match(body, new RegExp(`<form class="stack" method="post" action="/signin/code"><input type="hidden" name="invite" value="${tok}">`));
         assert.ok(body.includes(`<a class="uplink" href="/i/${tok}">`) && textOf(body).includes('Send another mail'), body);
-        assert.ok(!body.includes('href="/signin"'), 'not the Sign in page, which mails no address without an account');
+        assert.ok(!body.includes('href="/signin"'), 'back to the invite page, not the Sign in page');
     };
     onCodePage(sent.body);
-    // Send another mail: the invite page, whose form asks again and mails again
+    // Send another mail: the invite page, whose address form asks again and mails again
     const page = await (await srv.get(`/i/${tok}`)).text();
-    assert.ok(page.includes(`action="/i/${tok}/account"`));
-    await createAccount(srv, tok, {name: 'Mia', email: 'mia@example.org'});
-    assert.equal(srv.mailer.sent.filter(m => m.kind === 'account-new').length, 2);
+    assert.ok(page.includes(addressForm(tok)));
+    await askOnInvite(srv, tok, 'mia@example.org');
+    assert.equal(srv.mailer.sent.filter(m => m.kind === 'sign-in' && m.to === 'mia@example.org').length, 2);
     // a wrong code: the code page again, with the way back
     const bad = code === '000000' ? '111111' : '000000';
     for (let i = 1; i < 5; i++) {
@@ -1186,12 +1268,12 @@ test('Fix 2: Create account recovery: the code page carries the invite; Send ano
         assert.ok(textOf(wrong.body).includes('That code is wrong or has expired.'));
         onCodePage(wrong.body);
     }
-    // the 5th: the invite page with "Too many wrong codes. Ask for a new mail." and its Create account form
+    // the 5th: the invite page with "Too many wrong codes. Ask for a new mail." and its address form
     const dead = await srv.post('/signin/code', sent.pair, {code: bad, invite: tok});
     assert.equal(dead.status, 400);
     const deadText = textOf(dead.body);
     assert.ok(deadText.includes('Too many wrong codes. Ask for a new mail.') && deadText.includes('Join Kettenfett RC as Team for Rollers?'), deadText);
-    assert.ok(dead.body.includes(`action="/i/${tok}/account"`));
+    assert.ok(dead.body.includes(addressForm(tok)));
     assert.equal(srv.store.personByAddress('mia@example.org'), null);
     // a code page without an invite (a plain sign-in) keeps the Sign in page
     const plain = await srv.post('/signin/code', 'x=1', {code: bad});
@@ -1199,7 +1281,7 @@ test('Fix 2: Create account recovery: the code page carries the invite; Send ano
 });
 
 
-test('Fix 2: Create account: the mail\'s link once expired or used leads back to the invite page, which asks again', async t => {
+test('Fix 2: a new address from the invite page: the mail\'s link once expired or used leads back to the invite page, which asks again', async t => {
     const {srv, lena} = await setup(t, {withMia: false});
     const tok = await inviteByLink(srv, lena);
     const LINK_DEAD = 'This sign-in link has expired or was used. Ask for a new mail.';
@@ -1208,9 +1290,9 @@ test('Fix 2: Create account: the mail\'s link once expired or used leads back to
         assert.equal(res.status, 404, what);
         const text = textOf(body);
         assert.ok(text.includes(LINK_DEAD) && text.includes('Join Kettenfett RC as Team for Rollers?'), `${what}: ${text}`);
-        assert.ok(body.includes(`action="/i/${tok}/account"`), what);
+        assert.ok(body.includes(addressForm(tok)), what);
     };
-    await createAccount(srv, tok, {name: 'Mia', email: 'mia@example.org'});
+    await askOnInvite(srv, tok, 'mia@example.org');
     const link = SIGNIN_LINK_RE.exec(srv.mailer.sent.at(-1).text)[1];
     srv.clock.now = NOW + 15 * 60 * 1000;
     await onInvitePage(await srv.get(`/s/${link}`), 'GET, expired');
@@ -1219,9 +1301,11 @@ test('Fix 2: Create account: the mail\'s link once expired or used leads back to
     await onInvitePage(await srv.post(`/s/${link}`, null), 'POST, expired');
     assert.equal(srv.store.personByAddress('mia@example.org'), null);
     // used: a second click
-    await createAccount(srv, tok, {name: 'Mia', email: 'mia@example.org'});
+    await askOnInvite(srv, tok, 'mia@example.org');
     const second = SIGNIN_LINK_RE.exec(srv.mailer.sent.at(-1).text)[1];
-    assert.equal((await srv.post(`/s/${second}`, null)).status, 303);
+    const first = await srv.post(`/s/${second}`, null);
+    assert.equal(first.status, 200, 'the name page');
+    assert.match(first.body, /<h1>Create account<\/h1>/);
     await onInvitePage(await srv.post(`/s/${second}`, null), 'POST, used');
     // a plain sign-in link that died: the Sign in page, as before
     await srv.post('/signin', null, {email: 'mia@example.org'});

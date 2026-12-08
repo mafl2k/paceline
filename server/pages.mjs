@@ -16,25 +16,25 @@ const DELETE_KEPT = 'Versions used in a ride recording stay with it for analysis
 // key -> template; `{name}` placeholders are filled once by t().
 export const T = {
     'home-heading': 'Paceline',
-    'home-title': 'Paceline plan server',
-    'home-intro': 'For {paceline}, the TTT mod for Sauce for Zwift. Plan your TTT with the {planner}, and every rider\'s Paceline gets the plan 30 minutes before the start.',
+    'home-what': '{paceline} is a team time trial (TTT) coach for Zwift: a mod for Sauce for Zwift that shows each rider their pulls and turns in the race.',
+    'home-server': 'This server holds the team plans. A club\'s captains plan their TTT, with the {planner} or by uploading a file, and every rider the plan lists gets it in Paceline before the start. Riders need no account.',
+    'home-captains': 'Captains have an account: their name and an e-mail address, which signs them in and gets the notices of their account. Google or Discord can be a quicker way in: they only tell this server which Google or Discord account it is, and suggest a name and address for a new account.',
+    'home-start': 'Sign in or register',
     'home-paceline': 'Paceline',
     'home-planner': 'ZwiftGopher TTT planner',
     // GET / of a person signed in: the club picker (several clubs, none chosen), or no club yet
     'home-pick-heading': 'Your clubs',
     'home-pick-open': 'Open',
     'home-no-club': 'You are in no club yet.',
-    'home-register': 'Register a club',
+    'home-no-club-invite': 'A club\'s captain can also invite you: the invite comes by mail or as a link.',
     'home-signin': 'Sign in',
     'home-privacy': 'Privacy',
 
+    // a /t/ link that is no live confirmation (web.mjs badLinkPage)
     'link-bad': 'This link is not valid.',
-    'link-open': 'Open {club}',
-    'link-keep': 'This starts {club} and signs in this device. Other devices sign in with a mail to your address.',
+    // a dead /m/ link: unknown, expired, or a pending club's of before (register-simple Ruling 9)
+    'link-gone': 'This link is no longer valid.',
     'link-no-room': 'The server has no room for new clubs right now.',
-    'link-name-meanwhile': 'This name was taken meanwhile.',
-    'link-name-heading': 'Choose another name',
-    'link-name-button': 'Open the club',
 
     // the hard cut: old club links and old club cookies (web.mjs) lead to a sign-in mail
     'old-heading': 'Sign in again',
@@ -49,10 +49,10 @@ export const T = {
 
     // sign in by mail (web.mjs /signin, /signin/code, /s/<token>; signin.mjs)
     'signin-heading': 'Sign in',
-    'signin-intro': 'Enter your address. We mail it a link and a code that sign in this browser.',
+    'signin-intro': 'Enter your e-mail address. We mail it a link and a code: they sign you in, or make your account if you have none yet.',
     'signin-label': 'E-mail address',
-    'signin-button': 'Send a sign-in mail',
-    'signin-sent': 'If that address has a Paceline account, a mail is on its way.',
+    'signin-button': 'Continue',
+    'signin-sent': 'A mail is on its way to that address. Open its link, or type its code below.',
     'signin-code-label': 'Code from the mail',
     'signin-code-hint': '6 digits. Or open the link in the mail.',
     'signin-code-button': 'Sign in',
@@ -63,8 +63,13 @@ export const T = {
     'signin-link-hint': 'This signs in the browser you opened the link in. The link works once.',
     'signin-link-dead': 'This sign-in link has expired or was used. Ask for a new mail.',
     'signin-full': 'This account is full: it is at its size limit. End old devices on a device that is signed in, then sign in again.',
-    // Sign in with Discord (discord.mjs, web.mjs): the button and the answers of the return
-    'signin-discord': 'Sign in with Discord',
+    // the name page (web.mjs): a new address proved by its sign-in mail's link or code
+    'create-heading': 'Create account',
+    'create-intro': 'This address has no Paceline account yet. Give your name and the account is made, with this browser signed in.',
+    'create-button': 'Create account',
+    'create-dead': 'This page has expired. Start again.',
+    // Continue with Discord (discord.mjs, ways-web.mjs): the button and the answers of the return
+    'continue-discord': 'Continue with Discord',
     'discord-dead': 'This Discord sign-in has expired or was already used. Try again.',
     'discord-too-many': 'Too many tries, wait a bit.',
     'discord-no-answer': 'Discord did not answer, sign in by mail instead.',
@@ -72,8 +77,8 @@ export const T = {
     'discord-link-cancelled': 'Add Discord was cancelled. Nothing was added.',
     // the return of Add Discord (Your account) for a person this browser is no longer signed in as
     'discord-link-gone': 'Nothing was added: this browser is no longer signed in to that account. Sign in and add Discord again.',
-    // Sign in with Google (google.mjs, ways-web.mjs): the same answers in Google's words
-    'signin-google': 'Sign in with Google',
+    // Continue with Google (google.mjs, ways-web.mjs): the same answers in Google's words
+    'continue-google': 'Continue with Google',
     'google-dead': 'This Google sign-in has expired or was already used. Try again.',
     'google-too-many': 'Too many tries, wait a bit.',
     'google-no-answer': 'Google did not answer, sign in by mail instead.',
@@ -81,10 +86,15 @@ export const T = {
     'google-link-cancelled': 'Add Google was cancelled. Nothing was added.',
     'google-link-gone': 'Nothing was added: this browser is no longer signed in to that account. Sign in and add Google again.',
     // the sign-in ways (Discord, Google): {way} is the provider's name
-    'way-no-account': 'No account is linked to this {way} account. Sign in by mail and add {way} in your account.',
     'way-address-taken': 'This address has a Paceline account: sign in by mail and add {way} in your account',
     'way-other-account': 'This {way} account belongs to another Paceline account.',
-    'way-register-linked': 'This {way} account belongs to a Paceline account: sign in with {way}.',
+    // Create account of someone new back from a way (ways-web.mjs /signin/new), and the flashes on
+    // Your account after its code or link (web.mjs signInRequest)
+    'create-way-intro': '{way} suggested this name and address. Keep them or change them: what you leave here becomes your account\'s.',
+    'create-way-unverified': '{way} gave no verified address. Type yours: we mail it a code.',
+    'create-email-hint': 'Sign-in mails and notices go here. An address {way} has not verified gets a code by mail first.',
+    'way-not-added': 'Your account is made. {way} was not added: the mail\'s link was opened in another browser than the one that went to {way}. Add {way} here.',
+    'way-address-signed-in': 'This address has a Paceline account, and you are signed in to it now. Add {way} here.',
 
     'manage-no-longer': 'This browser is no longer signed in.',
     // a /manage POST of a person without a club to work in (it left the one it had open)
@@ -117,11 +127,12 @@ export const T = {
     'private-new': 'Make a new code',
     'private-off': 'Make open',
     'private-disabled': 'Private clubs are off on this server.',
-    // New club (/new-club, account.mjs): a signed-in person starts another club, no mail
-    'new-club-heading': 'New club',
-    'new-club-link': 'New club',
-    'new-club-intro': 'The club starts at once, with you in its Club role. No mail is needed.',
-    'new-club-button': 'Start the club',
+    // Register a club (/new-club, account.mjs): a signed-in person starts a club, no mail; the
+    // link on the club picker, the no-club page (its primary button) and Your account
+    'new-club-heading': 'Register a club',
+    'new-club-link': 'Register a club',
+    'new-club-intro': 'The club is active at once, with you in its Club role. No mail is needed.',
+    'new-club-button': 'Register a club',
     // Your account (/account, account.mjs): the person's own page
     'account-heading': 'Your account',
     'account-link': 'Your account',
@@ -516,16 +527,9 @@ export const T = {
     'invite-member': 'You are already in {club}.',
     'invite-open': 'Open {club}',
     'invite-dead': 'This invite is no longer valid. Ask the club for a new one.',
-    'invite-signin': 'Sign in to answer it. We mail your address a link and a code; you come back here.',
+    'invite-signin': 'Sign in or make your account to answer it: we mail your address a link and a code, and you come back here.',
     'invite-joined': 'You joined {club} as {label}.',
     'invite-upgraded': 'You are {label} in {club} now.',
-    // Create account on the invite page: by mail (a link and a code, then the question again), with Google or with Discord
-    'invite-create-heading': 'New to Paceline?',
-    'invite-create-hint': 'Create an account to answer it. We mail your address a link and a code; you come back here.',
-    'invite-create': 'Create account',
-    'invite-create-discord': 'Create account with Discord',
-    'invite-create-google': 'Create account with Google',
-    'invite-create-sent': 'A mail is on its way to that address. Open its link, or type its code below.',
     // the answers to the club page's forms (Task 7)
     'manage-bad-form': 'This form was not understood. Nothing was changed. Try again from this page.',
     'live-confirm-heading': 'Make \'{label}\' v{n} live?',
@@ -902,13 +906,14 @@ export const T = {
     'mail-brand': 'Paceline',
     'mail-copy-link': 'Or copy this link into your browser:',
 
-    // the sign-in mail (signin.mjs): a link and a code, both for 15 minutes
-    'mail-signin-subject': 'Sign in to Paceline',
+    // the sign-in mail (signin.mjs): a link and a code, both for 15 minutes; the one mail for every
+    // address, so worded for an account and a first visit alike
+    'mail-signin-subject': 'Your Paceline sign-in',
     'mail-signin-heading': 'Sign in',
-    'mail-signin-lead': 'Someone asked to sign in to your Paceline account. To sign in, open this link and press the button:',
+    'mail-signin-lead': 'Someone asked to sign in to Paceline with this address. To go on, open this link and press the button:',
     'mail-signin-button': 'Sign in',
     'mail-signin-code': 'Or type this code on the page where you asked for the link: {code}',
-    'mail-signin-note': 'The link and the code both work for 15 minutes, once.',
+    'mail-signin-note': 'The link and the code both work for 15 minutes, once. If this address has no Paceline account yet, the link or code makes it.',
     'mail-signin-not-you': 'If you did not ask for this, ignore it: nothing changes.',
 
     // a new device signed in with a way (Discord, Google; ways-web.mjs wayNotice): to the person's address, the
@@ -930,44 +935,12 @@ export const T = {
     'mail-way-removed-button': 'Open your account',
     'mail-way-removed-not-you': 'Not you? Sign in by mail and end the devices you do not know in your account.',
 
-    // Register with an address that has an account already (web.mjs registerClub): no club, the
-    // Sign in page as the link
-    'mail-account-exists-subject': 'Paceline: you already have an account',
-    'mail-account-exists-heading': 'You have an account',
-    'mail-account-exists-lead': 'You already have a Paceline account: sign in and start the club with New club.',
-    'mail-account-exists-button': 'Sign in',
-    'mail-account-exists-note': 'Someone, perhaps you, tried to register a club with this address. No club was started.',
-    'mail-account-exists-not-you': 'If you did not ask for this, ignore it: nothing changes.',
-
-    // a club registered with Discord or Google ({way}; ways-web.mjs): to its address, the Sign in page as the link
-    'mail-welcome-subject': 'Paceline: {club} is set up',
-    'mail-welcome-lead': '{club} is set up; you can also sign in by mail. On a device without {way}, or when {way} is down, sign in here:',
-    'mail-welcome-button': 'Sign in by mail',
-    'mail-welcome-note': 'Enter this address there: we mail you a link and a code.',
-
     // an invite to a club (manage-people.mjs): the link /i/<token>, to the address the Club person typed
     'mail-invite-subject': 'Paceline: join {club}',
     'mail-invite-lead': '{inviter} invites you to {club} on Paceline as {role}.',
     'mail-invite-button': 'Open the invite',
     'mail-invite-note': 'The link works once, for 7 days.',
     'mail-invite-not-you': 'Not expecting this? Ignore it: nothing changes.',
-
-    // Create account on an invite page (invite.mjs): an address without an account gets a link and
-    // a code that make the account (sign-in rules: 15 minutes, once); one with an account gets the
-    // Sign in page instead (join-exists), and no request
-    'mail-account-new-subject': 'Paceline: create your account to join {club}',
-    'mail-account-new-heading': 'Create your account',
-    'mail-account-new-lead': 'Someone asked to create a Paceline account with this address to join {club}.',
-    'mail-account-new-button': 'Create the account',
-    'mail-account-new-code': 'Or type this code on the page where you asked for the link: {code}',
-    'mail-account-new-note': 'The link and the code both work for 15 minutes, once. The invite asks you to join next.',
-    'mail-account-new-not-you': 'If you did not ask for this, ignore it: no account is made.',
-    'mail-join-exists-subject': 'Paceline: you already have an account',
-    'mail-join-exists-heading': 'You have an account',
-    'mail-join-exists-lead': 'You already have a Paceline account: sign in with this address and open the invite again.',
-    'mail-join-exists-button': 'Sign in',
-    'mail-join-exists-note': 'Someone, perhaps you, asked to create an account with this address to join a club. No account was made.',
-    'mail-join-exists-not-you': 'If you did not ask for this, ignore it: nothing changes.',
 
     // the operator restored a deleted club (admin.mjs): the link is the start page
     'mail-club-back-subject': 'Paceline: {club} is back',
@@ -1024,38 +997,20 @@ export const T = {
     'mail-confirm-delete-account-button': 'Review the deletion',
 
     'register-heading': 'Register a club',
-    'register-intro': 'We mail a link to your address. Open it and press the button to start the club.',
     'register-person-label': 'Your name',
     'register-person-hint': 'The other people of your club see it.',
     'register-person-bad': 'Your name: 1 to {max} characters.',
     'register-email-label': 'E-mail address',
-    'register-email-hint': 'Sign-in mails go to this address. It is never shown in full on the club settings page or anywhere public.',
     'register-tz-label': 'Time zone',
     'register-tz-hint': 'Your teams\' start times are in this zone.',
     'register-riders': 'I will tell my riders that their Zwift IDs and names are in the plans.',
     'register-privacy': 'What happens to the data',
-    'register-button': 'Register',
-    'register-done': 'Check your inbox. The link works for 24 hours.',
     'register-closed': 'Registration is closed.',
     'register-email-bad': 'Enter an e-mail address in Latin letters, digits and dots before the @.',
     'register-tz-bad': 'Choose a time zone from the list.',
     'register-riders-missing': 'Tick the box: your riders need to know that they are in the plans.',
-    // Register with Discord or Google (ways-web.mjs, web.mjs): the button, the form with the address the way has verified
-    'register-discord': 'Register with Discord',
-    'register-discord-intro': 'Discord has verified this address. The club starts when you register, and this browser is signed in to it.',
-    'register-discord-email-hint': 'From your Discord account. Sign-in mails go to this address. It is never shown in full on the club settings page or anywhere public.',
-    'register-discord-unverified': 'Discord has not verified this account\'s address. Verify it in Discord, or register with the form below.',
-    'register-discord-today': 'This connection has started {n} clubs today, the most it can. Try again tomorrow.',
-    'register-google': 'Register with Google',
-    'register-google-intro': 'Google has verified this address. The club starts when you register, and this browser is signed in to it.',
-    'register-google-email-hint': 'From your Google account. Sign-in mails go to this address. It is never shown in full on the club settings page or anywhere public.',
-    'register-google-unverified': 'Google has not verified this account\'s address. Register with the form below instead.',
-
-    'mail-confirm-subject': 'Paceline: confirm your club {club}',
-    'mail-confirm-lead': 'Open this link and press the button to start {club} on Paceline:',
-    'mail-confirm-note': 'Open it within 24 hours, on the device you plan on: it starts the club and signs in that device, once. Your other devices sign in with a mail to this address.',
-    'mail-confirm-not-you': 'Not you? Ignore this mail; nothing is kept after 24 hours.',
-    'mail-confirm-button': 'Start your club',
+    // the clubs one connection may start in a day (web.mjs newClubRefusal: Register a club)
+    'new-club-today': 'This connection has started {n} clubs today, the most it can. Try again tomorrow.',
 
     'privacy-heading': 'Privacy',
     'privacy-intro': 'This server keeps team plans for Paceline, a Sauce for Zwift mod: clubs upload them, and each rider\'s Paceline gets the right plan in the race. Here is what the server keeps, who sees it and for how long.',
@@ -1070,7 +1025,7 @@ export const T = {
     'privacy-club-who': 'Captains signed in to the club; riders the club lists also see its name',
     'privacy-club-kept': 'until the club is deleted',
     'privacy-address-data': 'Your account\'s name and e-mail address',
-    'privacy-address-who': 'The operator; you, the address masked. Never in the answers to Paceline or on public pages.',
+    'privacy-address-who': 'The operator; you, in full in Your account; the Club people of each club you are in. Never in the answers to Paceline or on public pages.',
     'privacy-address-kept': 'until the account is deleted, or 30 days after it is in no club and its last sign-in has ended',
     'privacy-people-data': 'Your name, and in each club your role and teams; an invite\'s address for its 7 days',
     'privacy-people-who': 'The members of a club see each other\'s names and roles; its Club people also see the addresses; the operator',
@@ -1097,12 +1052,12 @@ export const T = {
     'privacy-devices-data': 'Your account\'s signed-in devices: label, signed in, last used (the label names the browser and system, such as Chrome on Mac, read from the browser; only a hash of the sign-in is stored, its token stays in the browser\'s cookie)',
     'privacy-devices-who': 'You, in your account',
     'privacy-devices-kept': 'until ended, or 30 days without a visit',
-    'privacy-discord-data': 'With Discord: the Discord user ID linked to your account, and its date',
-    'privacy-discord-who': 'The operator; you see since when it is linked, not the ID',
-    'privacy-discord-kept': 'until removed or the account is deleted',
-    'privacy-google-data': 'With Google: the Google account ID (its "sub") linked to your account, and its date',
-    'privacy-google-who': 'The operator; you see since when it is linked, not the ID',
-    'privacy-google-kept': 'until removed or the account is deleted',
+    'privacy-discord-data': 'With Discord: the Discord user ID added to your account, and its date',
+    'privacy-discord-who': 'The operator holds it, but no page shows it: you see that Discord is added and since when',
+    'privacy-discord-kept': 'until you remove it, the account is deleted (by you, or as the row of the name and address says) or the operator changes the account\'s address',
+    'privacy-google-data': 'With Google: the Google account ID (its "sub") added to your account, and its date',
+    'privacy-google-who': 'The operator holds it, but no page shows it: you see that Google is added and since when',
+    'privacy-google-kept': 'until you remove it, the account is deleted (by you, or as the row of the name and address says) or the operator changes the account\'s address',
     'privacy-deleted-data': 'Deleted clubs',
     'privacy-deleted-who': 'The operator',
     'privacy-deleted-kept': '7 days in the trash; their ids 30 days',
@@ -1110,24 +1065,35 @@ export const T = {
     'privacy-backups-who': 'The operator',
     'privacy-backups-kept': 'Database dumps: 7 days; the operator\'s backups of the whole server (recordings included): {months}. Backups are encrypted and cannot be changed: data removed here stays in them until they expire, is never used, and if a backup is ever restored, every removal is applied again.',
     'privacy-backups-kept-nomail': 'Database dumps: 7 days; the operator\'s backups of the whole server (recordings included): {months}. Backups are encrypted and cannot be changed: data removed here stays in them until they expire and is never used. If the database or the recordings are restored from a backup, every removal is applied again; after a restore of the whole server, the operator applies them again from their own records.',
-    'privacy-limits-data': 'Rate-limit counters (network and e-mail addresses); sign-ins under way: a request by mail (the address, and hashes of its link and code) and a trip to Discord or Google and back (with Register with Discord or Google, the address it gave until the form is sent)',
+    'privacy-limits-data': 'Rate-limit counters (network and e-mail addresses); sign-ins under way: a request by mail (the address, and hashes of its link and code; for a new account made with Google or Discord, also the name typed and that Google or Discord ID) and a trip to Discord or Google and back (with Create account, that Google or Discord ID and the name and address it reported until the form is sent)',
     'privacy-limits-who': 'Nobody: they are kept in memory only',
-    'privacy-limits-kept': 'about 24 hours; a sign-in request 15 minutes, a trip to Discord or Google 10 minutes',
+    'privacy-limits-kept': 'about 24 hours; a sign-in request and its name page 15 minutes, a trip to Discord or Google with its Create account form 10 minutes',
     'privacy-bases-heading': 'Legal bases',
     'privacy-bases': 'Under Art. 6 GDPR: 6(1)(b) for the club, 6(1)(f) for plans and delivery, 6(1)(a) for the uploading rider\'s own data in recordings, 6(1)(f) for the rows of the other plan riders in them, and 6(1)(f) for the anonymous rows of other riders near the team.',
     'privacy-bases-why': 'The club is the service its captain asks for by registering. Plans and delivery serve the club\'s interest in getting each rider the right plan in the race. A recording goes up only with the consent, in Paceline, of the rider who uploads it, and holds that rider\'s own data. It also holds the rows of the other riders in the team\'s plans of that race (the plan can change during the race). For those rows the interest is analysing the team\'s rides, and it is a small step: they are in the uploader\'s own team and in the same race, the data is what every rider in the race sees, there is no heart rate or cadence, only the operator opens the files, and they are deleted after the time in the table. The anonymous rows of other riders near the team serve the interest in seeing how those riders disturb the team\'s line when analysing its rides. That is a small step too: the rows carry no name, Zwift ID or map position, only a number that is valid for that one recording, only the operator opens the files, and they are deleted after the time in the table.',
     'privacy-source-heading': 'Where the data comes from',
-    'privacy-source': 'Rider names, Zwift IDs and plan data are listed by your club: a captain uploads the team plans, or makes them on ZwiftGopher (zwiftgopher.com) after following the team\'s "Plan on ZwiftGopher" link, and ZwiftGopher sends them here. That link carries a token only (it says which team a plan is for), no rider data. Delivery data comes from the checks of each rider\'s Paceline, recordings from the rider\'s Paceline, and a captain\'s name and address from the captain (or the address from Discord or Google, for a club registered or an account created with it). A device\'s label comes from its browser. Captains promise on registering to tell their riders that their Zwift IDs and names are in the plans.',
+    'privacy-source': 'Rider names, Zwift IDs and plan data are listed by your club: a captain uploads the team plans, or makes them on ZwiftGopher (zwiftgopher.com) after following the team\'s "Plan on ZwiftGopher" link, and ZwiftGopher sends them here. That link carries a token only (it says which team a plan is for), no rider data. Delivery data comes from the checks of each rider\'s Paceline, recordings from the rider\'s Paceline, and a captain\'s name and address from the captain (or the name and address Discord or Google suggested, when kept for a new account). A device\'s label comes from its browser. Captains promise on registering to tell their riders that their Zwift IDs and names are in the plans.',
     'privacy-processors-heading': 'Who processes it for the operator',
     'privacy-processors-mail': 'The mail provider that sends the sign-in and confirmation mails ({smtp}).',
     'privacy-processors-no-mail': 'No mail provider is set up.',
     'privacy-processors-host': 'The hosting provider that runs this server.',
     'privacy-mod-heading': 'When Paceline checks',
     'privacy-mod': 'When you are in a Zwift event, and when you open these settings, Paceline sends the plan server your Zwift ID, the clubs you ticked, the codes of private clubs you added, your event\'s start time and id, your plan code and the Paceline version. A club you ticked sees when you last checked.',
-    'privacy-discord-heading': 'Signing in with Discord',
-    'privacy-discord': 'Where this server offers it, a captain can sign in, register a club or add Discord to their Paceline account. Discord\'s own screen tells the captain first that Paceline reads the account\'s user ID and e-mail address. The server keeps the user ID as the link to the captain\'s account (in the table), and the address only when you register a club or create an account with Discord: it becomes the account\'s address. Discord never signs in an account by its address, only the account it was added to, and an address that already has a Paceline account is refused there. Discord\'s name, avatar and access token are never kept.',
-    'privacy-google-heading': 'Signing in with Google',
-    'privacy-google': 'Where this server offers it, a captain can sign in, register a club or add Google to their Paceline account. Google\'s own screen tells the captain first that Paceline reads the account\'s e-mail address. The server keeps the Google account ID (its "sub") as the link to the captain\'s account (in the table), with its date, until it is removed or the account is deleted, and the address only when you register a club or create an account with Google: it becomes the account\'s address. Google never signs in an account by its address, only the account it was added to, and an address that already has a Paceline account is refused there. Nothing else from Google is kept: no name, picture or access token.',
+    'privacy-google-heading': 'Google',
+    'privacy-discord-heading': 'Discord',
+    'privacy-way-get-label': 'What we get',
+    'privacy-way-use-label': 'What we use it for',
+    'privacy-way-share-label': 'Sharing',
+    'privacy-way-protect-label': 'Protection',
+    'privacy-way-keep-label': 'Keeping and deleting',
+    'privacy-way-not-label': 'Not done',
+    'privacy-google-get': 'Your Google account\'s ID (its "sub"). Each time you come back from Google also the name and e-mail address Google reports and whether Google has verified the address: we use and keep these only when you make a Paceline account with Google, and drop them otherwise. Google also offers your profile picture with the name; we never read it.',
+    'privacy-discord-get': 'Your Discord user ID. Each time you come back from Discord also the name (its display name, else its username) and e-mail address Discord reports and whether Discord has verified the address: we use and keep these only when you make a Paceline account with Discord, and drop them otherwise.',
+    'privacy-way-use': 'To recognise that {way} account when you sign in with it, and to suggest your name and address when you make an account. A verified address you keep there needs no confirmation mail. Nothing else.',
+    'privacy-way-share': 'With nobody but the processors named above. No page shows the ID, not even Your account, which shows only that {way} is added and since when.',
+    'privacy-way-protect': 'HTTPS only. {way}\'s token is used once to read these details and is never stored; this browser\'s sign-in is kept on the server only as a hash.',
+    'privacy-way-keep': 'The ID until you remove {way} in Your account, the account is deleted (by you, or as the table says) or the operator changes the account\'s address; backups as "How long" says. A name or address only if you kept it for your account, and then as any account\'s (see the table). To have it deleted, ask the contact above.',
+    'privacy-way-not': 'No advertising, no selling or passing on to data brokers, no credit decisions, no training of AI or machine learning models, no use for anything but signing in and making your account.',
     'privacy-lookup-heading': 'Looking up a Zwift ID',
     'privacy-lookup': 'Anyone who knows a Zwift ID can ask the server which open clubs list it, and sees the label, team and start time of the plans that list it. A plan\'s content (names, Zwift IDs, weight, order, pulls) goes only to a check in its race, from 30 minutes before the start. A private club shows nothing without its code. Weight is in the plans for W/kg.',
     'privacy-where-heading': 'Where data is processed',
@@ -1136,7 +1102,7 @@ export const T = {
     'privacy-retention': 'The table says how long each kind of data is kept. Deleting data (when it expires, when a club is deleted or a rider removed) cannot reach the backups: deleted data can stay in backups for up to {months}. It is never used there, and if a backup is ever restored, every Remove a rider since is applied again.',
     'privacy-retention-nomail': 'The table says how long each kind of data is kept. Deleting data (when it expires, when a club is deleted or a rider removed) cannot reach the backups: deleted data can stay in backups for up to {months}. It is never used there. If the database or the recordings are restored from a backup, every Remove a rider since is applied again; after a restore of the whole server, the operator applies them again from their own records.',
     'privacy-cookie-heading': 'Cookies',
-    'privacy-cookie': 'Functional cookies for captains and nothing else. __Host-pl_me keeps this browser\'s sign-in to your Paceline account and __Host-pl_at the club you work in; each visit keeps them for another 30 days, and a sign-in not used for 30 days ends on the server too. Log out ends this browser\'s sign-in. __Host-pl_club, from before, is only read once and then cleared. __Host-pl_ask holds a random value while this browser signs in by mail, so that only the page that asked can take the code; it goes when the browser closes. __Host-pl_dc holds a random value for at most 10 minutes on the way to Discord or Google and back. __Host-pl_flash carries the id of a one-line message after an action for up to 5 minutes. Only the operator\'s browser gets __Host-pl_op, when the operator opens a club that asked for help: it lets the operator in for at most 1 hour and stays until the browser closes, Leave, or the next page after it stopped working. Nothing tracks you, so there is no cookie banner.',
+    'privacy-cookie': 'Functional cookies for captains and nothing else. __Host-pl_me keeps this browser\'s sign-in to your Paceline account and __Host-pl_at the club you work in; each visit keeps them for another 30 days, and a sign-in not used for 30 days ends on the server too. Log out ends this browser\'s sign-in. __Host-pl_club, from before, is only read once and then cleared. __Host-pl_ask holds a random value while this browser signs in by mail, so that only the page that asked can take the code; it goes when the browser closes. __Host-pl_dc holds a random value for at most 10 minutes on the way to Discord or Google and back, and another for at most 10 minutes on the Create account page after it. __Host-pl_flash carries the id of a one-line message after an action for up to 5 minutes. Only the operator\'s browser gets __Host-pl_op, when the operator opens a club that asked for help: it lets the operator in for at most 1 hour and stays until the browser closes, Leave, or the next page after it stopped working. Nothing tracks you, so there is no cookie banner.',
     'privacy-rights-heading': 'Your rights',
     'privacy-rights': 'You can ask for access to your data, for its correction or deletion, for a restriction of its use or a copy of it, and you can object to its use (Art. 15 to 21 GDPR). You can withdraw your consent to recordings at any time: untick the box in Paceline. Files already uploaded are deleted by your captain or, on request, by the operator. A rider who wants to be removed can ask the captain, who can remove a rider from all plans and recordings, or the operator. You may also complain to a data protection supervisory authority.',
 
@@ -1188,8 +1154,6 @@ export const T = {
     'admin-invite-button': 'Invite as Club',
     'admin-invite-sent': 'An invite to {club} as Club went to {email}.',
     'admin-invite-cap': '{club} has {max} open invites already. Nothing changed.',
-    'admin-resend-button': 'Resend confirmation',
-    'admin-resent': 'A new registration link for {club} went to {masked}.',
     'admin-not-sent': 'No mail went out: the server cannot send mail right now. Nothing changed.',
     'admin-restore-button': 'Restore',
     'admin-purge-button': 'Purge',

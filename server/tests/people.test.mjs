@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     PID_RE, PERSON_NAME_MAX, ACCOUNT_IDLE_MS, MAX_PERSON_BYTES, WAYS,
-    newPerson, personDamage, renamePerson, linkWay, unlinkWay, idleAccount,
+    newPerson, personDamage, renamePerson, linkWay, unlinkWay, idleAccount, suggestedName,
 } from '../people.mjs';
 import {ClubError} from '../club.mjs';
 import {CID_RE} from '../ids.mjs';
@@ -173,4 +173,23 @@ test('idleAccount: in a club never; unconfirmed at once; confirmed with no live 
     const named = person({confirmed: true});
     named.log.push({at: new Date(NOW + 20 * DAY).toISOString(), what: 'device-expired', label: 'Safari on iPhone'});
     assert.equal(idleAccount(named, false, NOW + ACCOUNT_IDLE_MS + 1), true);
+});
+
+
+// Ruling 13: the name Google or Discord reports, as the Create account page offers it: trimmed,
+// white space collapsed, cut to 60 code points, then the rules of "Your name"; '' when they refuse it.
+test('suggestedName', () => {
+    assert.equal(suggestedName('  Lena   Keller '), 'Lena Keller');
+    assert.equal(suggestedName('Lena\tKeller\n'), 'Lena Keller');
+    assert.equal(suggestedName('L'.repeat(70)), 'L'.repeat(60));
+    assert.equal(suggestedName(`${'L'.repeat(59)}   Keller`), `${'L'.repeat(59)}`, 'cut, then trimmed');
+    assert.equal(suggestedName('   '), '');
+    assert.equal(suggestedName(''), '');
+    assert.equal(suggestedName(null), '');
+    assert.equal(suggestedName(undefined), '');
+    assert.equal(suggestedName(42), '');
+    assert.equal(suggestedName('\u202Eevil'), '', 'a bidi control');
+    assert.equal(suggestedName('Mia\u0000'), '', 'a control character');
+    assert.equal(suggestedName('👩‍💻 Mia'), '👩‍💻 Mia', 'an emoji with a ZWJ stays');
+    assert.equal(suggestedName('😀'.repeat(61)), '😀'.repeat(60), 'code points, not UTF-16 units');
 });

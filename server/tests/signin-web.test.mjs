@@ -1,21 +1,24 @@
-// Sign in by mail (device sign-in, Task 3; captain accounts, Task 3): the Sign in page, the neutral
-// answer with the code field, the sign-in mail's link (/s/<token>: a GET only shows the button) and
-// code, the person of one address (any case), one person per browser, the 11th device, a full
-// person, the same-origin check and the wrong-code limiter; the start page of a signed-in person
+// Sign in by mail (device sign-in, Task 3; captain accounts, Task 3; register-simple): the Sign in
+// page, the neutral answer with the code field (the same for every address), the sign-in mail's link
+// (/s/<token>: a GET only shows the button) and code, the name page of a new address (Create
+// account, once), the person of one address (any case), one person per browser, the 11th device, a
+// full person, the same-origin check and the wrong-code limiter; the start page of a signed-in person
 // (its club, the club picker, no club yet), /switch, Log out; the hard cut (Task 4 of device
-// sign-in): old club links and old cookies lead to a sign-in mail to the club's first Club person, a
-// registration link starts the club with a device, devices renew once a day on a GET and end after
-// 30 days unused.
+// sign-in): old club links and old cookies lead to a sign-in mail to the club's first Club person; a
+// person never confirmed that only pending clubs list is treated as new; devices renew once a day on
+// a GET and end after 30 days unused.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import util from 'node:util';
-import {startServer, fakeMailer, T, club as activeClub, clubJson, personJson, changes} from './helpers.mjs';
+import {startServer, fakeMailer, T, club as activeClub, clubJson, personJson, changes, refuseWrites} from './helpers.mjs';
 import {tokenHash} from '../ids.mjs';
 import {addLink, openLink} from '../tokens.mjs';
 import {addDevice, DEVICE_MS} from '../devices.mjs';
-import {ASK_COOKIE, SIGNIN_MS} from '../signin.mjs';
+import {ASK_COOKIE, NAME_MS, SIGNIN_MS} from '../signin.mjs';
 import {newPerson, MAX_PERSON_BYTES} from '../people.mjs';
+import {newClub} from '../club.mjs';
+import {addMember} from '../members.mjs';
 
 
 // Everything the server logs during this file; the last test checks it for tokens, codes and addresses.
@@ -44,7 +47,10 @@ const MAC_CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/
 const WRONG = 'That code is wrong or has expired';
 const DEAD = 'Too many wrong codes. Ask for a new mail.';
 const FULL = 'This account is full';
-const NEUTRAL = 'If that address has a Paceline account, a mail is on its way';
+const NEUTRAL = 'A mail is on its way to that address. Open its link, or type its code below.';
+const SENT_TEXT = 'A mail is on its way to that address. Open its link, or type its code below.';
+const PROOF_RE = /<input type="hidden" name="proof" value="([A-Za-z0-9_-]{22})">/;
+const EXPIRED = 'This page has expired. Start again.';
 const SIGNED_OUT = ['__Host-pl_me=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0', '__Host-pl_at=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'];
 const iso = ms => new Date(ms).toISOString();
 
@@ -179,21 +185,24 @@ async function signInByLink(srv, {cookie, ua = MAC_CHROME, xff, email = ADDRESS}
 }
 
 
-test('GET /signin: the Sign in page with the address field; the start page has a Sign in button', async () => {
+test('GET /signin: the Sign in page with the address field; the start page\'s one button, Sign in or register, leads here', async () => {
     const srv = await setup();
     try {
         const res = await get(srv.base, '/signin');
         assert.equal(res.status, 200);
         const body = await res.text();
         assert.match(body, /<h1>Sign in<\/h1>/);
-        assert.ok(textOf(body).includes('Enter your address. We mail it a link and a code that sign in this browser.'), textOf(body));
+        assert.ok(textOf(body).includes('Enter your e-mail address. We mail it a link and a code: they sign you in, or make your account if you have none yet.'), textOf(body));
         assert.match(body, /<form class="stack" method="post" action="\/signin">[\s\S]*<input type="email" name="email"[^>]* required[^>]*>[\s\S]*<\/form>/);
+        assert.match(body, /<button class="btn primary block" type="submit">(<svg[\s\S]*?<\/svg>)?Continue<\/button>/);
+        assert.doesNotMatch(body, /Send a sign-in mail/);
         assert.doesNotMatch(body, /<script/i);
         assert.equal(res.headers.get('set-cookie'), null, 'a GET sets nothing');
+        // the start page's one button: Sign in or register, to this page
         const home = await (await get(srv.base, '/')).text();
-        const btnrow = /<div class="btnrow">([\s\S]*?)<\/div>/.exec(home)[1];
-        assert.match(btnrow, /<a class="btn secondary block" href="\/signin">[\s\S]*?Sign in<\/a>/);
-        assert.doesNotMatch(btnrow, /href="\/lost"/, 'no Lost link button since the hard cut');
+        assert.deepEqual([...home.matchAll(/<a class="btn[^"]*" href="([^"]+)">(?:<svg[\s\S]*?<\/svg>)?([^<>]+)<\/a>/g)].map(m => [m[1], m[2]]),
+            [['/signin', 'Sign in or register']]);
+        assert.doesNotMatch(home, /href="\/lost"/, 'no Lost link button since the hard cut');
         assert.equal((await fetch(`${srv.base}/signin`, {method: 'PUT'})).status, 405);
         assert.equal((await get(srv.base, '/signin/code')).status, 405);
     } finally {
@@ -202,43 +211,244 @@ test('GET /signin: the Sign in page with the address field; the start page has a
 });
 
 
-test('POST /signin: "If that address has a Paceline account, a mail is on its way."; one sign-in mail to Lena\'s address; an unknown address the same bytes and no mail', async () => {
+test('POST /signin: every address gets the same answer and a mail; Lena\'s the sign-in, a new address the same kind from the \'new\' budget', async () => {
     const srv = await setup();
     try {
         seed(srv.store);
         const known = await ask(srv, 'captain@example.org ');
         assert.equal(known.res.status, 200);
         assert.match(setCookie(known.res, ASK_COOKIE), ASK_RE);
-        assert.ok(textOf(known.body).includes('If that address has a Paceline account, a mail is on its way.'), textOf(known.body));
+        assert.ok(textOf(known.body).includes(SENT_TEXT), textOf(known.body));
         assert.match(known.body, /<form class="stack" method="post" action="\/signin\/code">[\s\S]*<input type="text" name="code"[^>]*autocomplete="one-time-code"[^>]*>[\s\S]*<\/form>/);
-        assert.doesNotMatch(known.body, /captain|example\.org|Kettenfett|Lena/i, 'the answer names neither address nor club nor person');
-        assert.equal(srv.mailer.sent.length, 1);
-        const mail = srv.mailer.sent[0];
-        assert.deepEqual({kind: mail.kind, to: mail.to, budget: mail.budget, subject: mail.subject},
-            {kind: 'sign-in', to: ADDRESS, budget: 'signin', subject: 'Sign in to Paceline'});
-        assert.match(mail.text, /^Someone asked to sign in to your Paceline account\. To sign in, open this link and press the button:/);
-        assert.doesNotMatch(mail.text, /Kettenfett/, 'the mail names no club');
-        assert.match(mail.text, /If you did not ask for this, ignore it: nothing changes\./);
+        assert.doesNotMatch(known.body, /captain|mia|example\.org|Kettenfett|Lena/i, 'the answer names neither address nor club nor person');
         lastMail(srv.mailer);
         assert.equal(srv.server.web.signins.size(), 1);
         // nothing stored: the request lives in memory only
         assert.deepEqual(srv.store.person(LENA).tokens, []);
         assert.deepEqual(srv.store.get(CID).tokens, []);
 
-        const unknown = await ask(srv, 'nobody@example.org');
-        assert.equal(unknown.res.status, 200);
-        assert.match(setCookie(unknown.res, ASK_COOKIE), ASK_RE);
-        assert.equal(unknown.body, known.body, 'byte for byte the same');
-        assert.notEqual(unknown.ask, known.ask, 'each browser its own ask cookie');
-        assert.equal(srv.mailer.sent.length, 1, 'no mail for an unknown address');
-        assert.equal(srv.server.web.signins.size(), 1, 'no request for an unknown address');
+        const fresh = await ask(srv, 'Mia@Example.org');
+        assert.equal(fresh.res.status, 200);
+        assert.match(setCookie(fresh.res, ASK_COOKIE), ASK_RE);
+        assert.equal(fresh.body, known.body, 'byte for byte the same');
+        assert.notEqual(fresh.ask, known.ask, 'each browser its own ask cookie');
+        lastMail(srv.mailer);
+        assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to, m.budget, m.subject]), [
+            ['sign-in', 'captain@example.org', 'signin', 'Your Paceline sign-in'],
+            ['sign-in', 'Mia@example.org', 'new', 'Your Paceline sign-in'],
+        ]);
+        for (const m of srv.mailer.sent) {
+            assert.match(m.text, /^Someone asked to sign in to Paceline with this address\./);
+            assert.doesNotMatch(m.text, /Kettenfett/, 'the mail names no club');
+            assert.match(m.text, /If you did not ask for this, ignore it: nothing changes\./);
+        }
+        assert.equal(srv.server.web.signins.size(), 2, 'a request for the new address too');
+        assert.equal(srv.store.personByAddress('mia@example.org'), null, 'no person yet');
+
+        // not an address: the same bytes, no mail
+        const nope = await ask(srv, 'nope', {xff: '203.0.113.21'});
+        assert.equal(nope.body, known.body);
+        assert.equal(srv.mailer.sent.length, 2, 'no mail for something that is no address');
+
+        // an internationalized domain is mailed in its ASCII form
+        await ask(srv, 'mia@bücher.de', {xff: '203.0.113.22'});
+        assert.equal(srv.mailer.sent.length, 3);
+        assert.deepEqual([srv.mailer.sent[2].to, srv.mailer.sent[2].budget], ['mia@xn--bcher-kva.de', 'new']);
+        lastMail(srv.mailer);
 
         // a browser that has an ask cookie keeps it
-        const again = await ask(srv, ADDRESS, {ask: known.ask});
+        const again = await ask(srv, ADDRESS, {ask: known.ask, xff: '203.0.113.23'});
         assert.equal(setCookie(again.res, ASK_COOKIE), undefined);
         assert.equal(again.body, known.body);
-        assert.equal(srv.mailer.sent.length, 2);
+        assert.equal(srv.mailer.sent.length, 4);
         lastMail(srv.mailer);
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+// The proof on a name page (a 200 answer to the code's or the link's POST), kept as a secret.
+function proofOf(body) {
+    const proof = PROOF_RE.exec(body)?.[1];
+    assert.ok(proof, body);
+    SECRETS.add(proof);
+    return proof;
+}
+
+// Asks for `email` from a new page and types the mail's code there: the answer and its body.
+async function codeFor(srv, email, {xff, cookie} = {}) {
+    const asked = await ask(srv, email, {xff});
+    const {code} = lastMail(srv.mailer);
+    const res = await post(srv.base, '/signin/code', {code}, {cookie: [asked.ask, cookie].filter(Boolean).join('; '), xff});
+    return {res, body: await res.text(), ask: asked.ask};
+}
+
+
+test('a new address: the code gives the name page; Create account makes the account confirmed and signs in; then the no-club page', async () => {
+    const srv = await setup();
+    try {
+        seed(srv.store);
+        const n = srv.store.people().length;
+        const page = await codeFor(srv, 'Mia@Example.org');
+        assert.equal(page.res.status, 200);
+        assert.equal(setCookie(page.res, '__Host-pl_me'), undefined, 'nobody signed in yet');
+        assert.match(page.body, /<h1>Create account<\/h1>/);
+        assert.ok(page.body.includes('<form class="stack" method="post" action="/signin/name">'), page.body);
+        const proof = proofOf(page.body);
+        assert.ok(textOf(page.body).includes('Mia@example.org'), 'the address as typed (the domain in its ASCII form)');
+        assert.ok(textOf(page.body).includes('This address has no Paceline account yet. Give your name and the account is made, with this browser signed in.'));
+        assert.match(page.body, /<input type="text" name="name"[^>]*maxlength="60"[^>]*>/);
+        assert.match(page.body, /<button class="btn primary block" type="submit">(<svg[\s\S]*?<\/svg>)?Create account<\/button>/);
+        assert.doesNotMatch(page.body, /<script/i);
+        assert.equal(srv.store.people().length, n, 'no person stored yet');
+
+        const made = await post(srv.base, '/signin/name', {proof, name: '  Mia  '});
+        assert.equal(made.status, 303);
+        assert.equal(made.headers.get('location'), '/manage');
+        const {pair} = meCookieOf(made);
+        assert.equal(srv.store.people().length, n + 1);
+        const mia = srv.store.personByAddress('mia@example.org');
+        assert.deepEqual({name: mia.name, email: mia.email, confirmedAt: mia.confirmedAt}, {name: 'Mia', email: 'Mia@example.org', confirmedAt: iso(START)});
+        assert.deepEqual(devicesOf(srv.store, mia.id).map(d => d.via), ['mail']);
+        assert.equal(mia.log.at(-1).what, 'device-signin');
+        const home = await get(srv.base, '/', {cookie: pair});
+        assert.equal(home.status, 200);
+        assert.ok(textOf(await home.text()).includes('You are in no club yet.'));
+
+        // the same by the mail's link
+        await ask(srv, 'tom@example.org', {xff: '203.0.113.31'});
+        const {link} = lastMail(srv.mailer);
+        const byLink = await post(srv.base, `/s/${link}`);
+        assert.equal(byLink.status, 200);
+        const body = await byLink.text();
+        assert.match(body, /<h1>Create account<\/h1>/);
+        assert.ok(textOf(body).includes('tom@example.org'));
+        const tomProof = proofOf(body);
+        const tom = await post(srv.base, '/signin/name', {proof: tomProof, name: 'Tom'});
+        assert.equal(tom.status, 303);
+        meCookieOf(tom);
+        assert.equal(srv.store.personByAddress('tom@example.org').name, 'Tom');
+        assert.equal(srv.store.people().length, n + 2);
+        // the name page answers POST only
+        const g = await get(srv.base, '/signin/name');
+        assert.equal(g.status, 405);
+        assert.equal(g.headers.get('allow'), 'POST');
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('Review Focus 1: the name page twice, a bad name, too late', async () => {
+    const srv = await setup();
+    try {
+        seed(srv.store);
+        const n = srv.store.people().length;
+        const page = await codeFor(srv, 'mia@example.org');
+        const proof = proofOf(page.body);
+        for (const name of [' ', 'M'.repeat(61)]) {
+            const bad = await post(srv.base, '/signin/name', {proof, name});
+            assert.equal(bad.status, 400, JSON.stringify(name));
+            const body = await bad.text();
+            assert.ok(textOf(body).includes('Your name: 1 to 60 characters.'), textOf(body));
+            assert.equal(PROOF_RE.exec(body)?.[1], proof, 'the same proof still in the page');
+            assert.equal(setCookie(bad, '__Host-pl_me'), undefined);
+            assert.equal(srv.store.people().length, n, 'nothing stored');
+        }
+        const good = await post(srv.base, '/signin/name', {proof, name: 'Mia'});
+        assert.equal(good.status, 303);
+        meCookieOf(good);
+        // the back button: the same proof again
+        const twice = await post(srv.base, '/signin/name', {proof, name: 'Mia'});
+        assert.equal(twice.status, 400);
+        const twiceBody = await twice.text();
+        assert.ok(textOf(twiceBody).includes(EXPIRED), textOf(twiceBody));
+        assert.ok(twiceBody.includes('<form class="stack" method="post" action="/signin">'), 'the Sign in form');
+        assert.equal(setCookie(twice, '__Host-pl_me'), undefined);
+        assert.equal(srv.store.people().length, n + 1, 'exactly one account');
+
+        // too late: 15 minutes after the proof
+        const late = await codeFor(srv, 'tom@example.org', {xff: '203.0.113.32'});
+        const lateProof = proofOf(late.body);
+        srv.clock.now = START + NAME_MS;
+        const gone = await post(srv.base, '/signin/name', {proof: lateProof, name: 'Tom'});
+        assert.equal(gone.status, 400);
+        assert.ok(textOf(await gone.text()).includes(EXPIRED));
+        assert.equal(srv.store.personByAddress('tom@example.org'), null, 'no person');
+        // a made-up proof and none at all: the same
+        for (const form of [{proof: 'AbCdEfGhIjKlMnOpQrStUv', name: 'Tom'}, {name: 'Tom'}]) {
+            const r = await post(srv.base, '/signin/name', form);
+            assert.equal(r.status, 400);
+            assert.ok(textOf(await r.text()).includes(EXPIRED));
+        }
+        assert.equal(srv.store.people().length, n + 1);
+        // cross-site: 403, nothing
+        const cross = await post(srv.base, '/signin/name', {proof: lateProof, name: 'Tom'}, {site: 'cross-site'});
+        assert.equal(cross.status, 403);
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('the name page: paceline.db refusing the person row is an internal error (500) that keeps the proof; sent again, the account is made', async () => {
+    const srv = await setup();
+    try {
+        seed(srv.store);
+        const n = srv.store.people().length;
+        const page = await codeFor(srv, 'mia@example.org');
+        const proof = proofOf(page.body);
+        const undo = refuseWrites(srv.server.db, 'people', ['INSERT']);
+        let refused;
+        try {
+            refused = await post(srv.base, '/signin/name', {proof, name: 'Mia'});
+        } finally {
+            undo();
+        }
+        assert.equal(refused.status, 500);
+        await refused.text();
+        assert.equal(setCookie(refused, '__Host-pl_me'), undefined, 'nobody signed in');
+        assert.equal(srv.store.people().length, n, 'nothing stored');
+        assert.equal(srv.store.personByAddress('mia@example.org'), null);
+        // the page sent again once the database takes it
+        const again = await post(srv.base, '/signin/name', {proof, name: 'Mia'});
+        assert.equal(again.status, 303);
+        assert.equal(again.headers.get('location'), '/manage');
+        meCookieOf(again);
+        assert.equal(srv.store.personByAddress('mia@example.org').name, 'Mia');
+        assert.equal(srv.store.people().length, n + 1);
+        // and now it is used up
+        const twice = await post(srv.base, '/signin/name', {proof, name: 'Mia'});
+        assert.equal(twice.status, 400);
+        assert.ok(textOf(await twice.text()).includes(EXPIRED));
+        assert.equal(srv.store.people().length, n + 1, 'exactly one account');
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('Review Focus 5: the name page in a browser signed in as Lena', async () => {
+    const srv = await setup();
+    try {
+        seed(srv.store);
+        const lena = await signInByLink(srv);
+        const before = structuredClone(srv.store.person(LENA));
+        assert.ok(deviceOf(srv.store, lena.token), 'Lena signed in on this browser');
+        const page = await codeFor(srv, 'mia@example.org', {cookie: lena.pair, xff: '203.0.113.33'});
+        const proof = proofOf(page.body);
+        const made = await post(srv.base, '/signin/name', {proof, name: 'Mia'}, {cookie: lena.pair});
+        assert.equal(made.status, 303);
+        const mia = meCookieOf(made);
+        const miaPid = srv.store.personByAddress('mia@example.org').id;
+        assert.ok(deviceOf(srv.store, mia.token, miaPid), 'Mia signed in');
+        assert.equal(deviceOf(srv.store, lena.token), undefined, 'Lena\'s device of this browser is gone');
+        assert.equal(srv.store.person(LENA).tokens.some(tk => tk.hash === tokenHash(lena.token)), false);
+        const after = srv.store.person(LENA);
+        const rest = ({tokens, idleFrom, ...x}) => x;
+        assert.deepEqual(rest(after), rest(before), 'nothing else of Lena changes');
+        assert.equal(after.idleFrom, iso(START));
     } finally {
         await srv.stop();
     }
@@ -634,7 +844,7 @@ test('a person at MAX_PERSON_BYTES answers 409, not 500', async () => {
 });
 
 
-test('GET / with one club goes to /manage; with two and no __Host-pl_at shows the picker (names, Club/Team, a /switch each); with none "You are in no club yet."', async () => {
+test('GET / with one club goes to /manage; with two and no __Host-pl_at shows the picker (names, Club/Team, a /switch each); with none "You are in no club yet." and Register a club', async () => {
     const srv = await setup();
     try {
         seed(srv.store);
@@ -661,6 +871,7 @@ test('GET / with one club goes to /manage; with two and no __Host-pl_at shows th
             assert.ok(rows[i].includes(`<form method="post" action="/switch"><input type="hidden" name="club" value="${cid}">`), rows[i]);
         }
         assert.match(body, /<form method="post" action="\/logout-all"><button class="btn secondary block" type="submit"><svg[^>]*>[\s\S]*?<\/svg>Log out<\/button><\/form>/);
+        assert.match(body, /<a class="uplink" href="\/new-club"><svg[^>]*>[\s\S]*?<\/svg>Register a club<\/a>/, 'Register a club under the clubs');
         const gate = await get(srv.base, '/manage', {cookie: me});
         assert.deepEqual([gate.status, gate.headers.get('location')], [303, '/'], 'no club chosen: /manage goes to the picker');
 
@@ -676,6 +887,8 @@ test('GET / with one club goes to /manage; with two and no __Host-pl_at shows th
         assert.ok(textOf(noneBody).includes('You are in no club yet.'), textOf(noneBody));
         assert.match(noneBody, /action="\/logout-all"/);
         assert.doesNotMatch(noneBody, /action="\/switch"/);
+        assert.match(noneBody, /<a class="btn primary block" href="\/new-club"><svg[^>]*>[\s\S]*?<\/svg>Register a club<\/a>/, 'Register a club, the primary button');
+        assert.ok(!noneBody.includes('New club'));
     } finally {
         await srv.stop();
     }
@@ -853,7 +1066,7 @@ test('a device 30 days unused no longer signs in', async () => {
         assert.deepEqual(res.headers.getSetCookie(), SIGNED_OUT);
         const home = await get(srv.base, '/', {cookie: `__Host-pl_me=${tok2}`});
         assert.equal(home.status, 200);
-        assert.match(await home.text(), /href="\/register"/, 'the start page, no old-cookie page');
+        assert.match(await home.text(), /href="\/signin">(<svg[\s\S]*?<\/svg>)?Sign in or register<\/a>/, 'the start page, no old-cookie page');
     } finally {
         await srv.stop();
     }
@@ -1064,7 +1277,7 @@ test('hard cut: the old-cookie page lists each club of its links once; a cookie 
 
         const dead = await get(srv.base, '/', {cookie: '__Host-pl_club=AAAAAAAAAAAAAAAAAAAAAA'});
         assert.equal(dead.status, 200);
-        assert.match(await dead.text(), /href="\/register"/, 'the start page');
+        assert.match(await dead.text(), /href="\/signin">(<svg[\s\S]*?<\/svg>)?Sign in or register<\/a>/, 'the start page');
         const gate = await get(srv.base, '/manage', {cookie: '__Host-pl_club=AAAAAAAAAAAAAAAAAAAAAA'});
         assert.equal(gate.status, 303);
         assert.equal(setCookie(gate, '__Host-pl_club'), CLEARED, 'dead tokens still go at the gate');
@@ -1165,55 +1378,6 @@ test('hard cut: GET /m/<active link> names the club and signs in nobody; its POS
 });
 
 
-test('hard cut: registration starts the club, confirms Lena and signs in a device; the same link again sends a sign-in mail', async () => {
-    const srv = await setup();
-    try {
-        const reg = await post(srv.base, '/register', {name: 'Kettenfett RC', person: 'Lena', email: ADDRESS, tz: 'Europe/Berlin', riders: 'on'});
-        assert.equal(reg.status, 200);
-        await settle();
-        assert.equal(srv.mailer.sent.length, 1);
-        const tok = /https:\/\/ttt-beta\.example\.org\/m\/([A-Za-z0-9_-]{22})/.exec(srv.mailer.sent[0].text)[1];
-        SECRETS.add(tok);
-        const [pend] = srv.store.pending();
-        const pid = pend.startedBy;
-        assert.equal(srv.store.person(pid).confirmedAt, null);
-        const opened = await get(srv.base, `/m/${tok}`);
-        assert.equal(opened.status, 200);
-        assert.equal(opened.headers.get('set-cookie'), null);
-        assert.match(await opened.text(), /Open Kettenfett RC/);
-
-        srv.clock.now = START + 60000;
-        const res = await post(srv.base, `/m/${tok}`);
-        assert.equal(res.status, 303);
-        assert.equal(res.headers.get('location'), '/manage');
-        const {pair, token} = meCookieOf(res);
-        assert.notEqual(token, tok, 'the cookie holds a device token, not the link');
-        const c = srv.store.get(pend.id);
-        assert.equal(c.status, 'active');
-        const [d] = devicesOf(srv.store, pid);
-        assert.equal(devicesOf(srv.store, pid).length, 1);
-        assert.deepEqual({hash: d.hash, label: d.label, via: d.via}, {hash: tokenHash(token), label: 'Chrome on Mac', via: 'mail'});
-        assert.deepEqual(c.log.map(l => [l.what, l.by]), [['link-opened', pid]]);
-        assert.deepEqual(srv.store.person(pid).log.map(l => l.what), ['device-signin']);
-        assert.equal(srv.store.person(pid).confirmedAt, iso(START + 60000));
-        assert.equal(await clubShown(srv, pair), 'Kettenfett RC');
-
-        // the same link again (another device, a scanner's second fetch): an old link
-        const again = await post(srv.base, `/m/${tok}`);
-        assert.equal(again.status, 200);
-        assert.equal(setCookie(again, '__Host-pl_me'), undefined);
-        assert.match(textOf(await again.text()), new RegExp(NEUTRAL));
-        await settle();
-        assert.equal(srv.mailer.sent.length, 2);
-        assert.deepEqual([srv.mailer.sent[1].kind, srv.mailer.sent[1].to], ['sign-in', ADDRESS]);
-        lastMail(srv.mailer);
-        assert.equal(devicesOf(srv.store, pid).length, 1);
-    } finally {
-        await srv.stop();
-    }
-});
-
-
 test('hard cut: /lost goes to the start page, which has no Lost link button', async () => {
     const srv = await setup();
     try {
@@ -1227,32 +1391,63 @@ test('hard cut: /lost goes to the start page, which has no Lost link button', as
         await settle();
         assert.equal(srv.mailer.sent.length, 0);
         const home = await (await get(srv.base, '/')).text();
-        const btnrow = /<div class="btnrow">([\s\S]*?)<\/div>/.exec(home)[1];
-        assert.deepEqual([...btnrow.matchAll(/>([^<>]+)<\/a>/g)].map(m => m[1]), ['Register a club', 'Sign in']);
+        assert.deepEqual([...home.matchAll(/<a class="btn[^"]*" href="([^"]+)">(?:<svg[\s\S]*?<\/svg>)?([^<>]+)<\/a>/g)].map(m => [m[1], m[2]]),
+            [['/signin', 'Sign in or register']]);
+        assert.doesNotMatch(home, /href="\/lost"/);
     } finally {
         await srv.stop();
     }
 });
 
 
-test('POST /signin: a person not yet confirmed gets the mail too (the mailbox proves it); the sign-in confirms it; in no active club it sees "You are in no club yet."', async () => {
+test('a person never confirmed that only pending clubs list is treated as new: the name page; Create account reuses that person, confirmed and renamed, and its pending club goes in the same write', async () => {
     const srv = await setup();
     try {
-        seedPerson(srv.store, {pid: TOM, name: 'Tom', email: 'pending@example.org', confirmed: false});
-        const pending = await ask(srv, 'pending@example.org');
-        assert.match(textOf(pending.body), new RegExp(NEUTRAL));
-        assert.equal(srv.mailer.sent.length, 1);
-        assert.equal(srv.mailer.sent[0].to, 'pending@example.org');
+        const person = newPerson({id: TOM, name: 'Thomas', email: 'pending@example.org', now: START - DAY, confirmed: false});
+        const club = newClub({id: CID2, name: 'Spokesmen CC', tz: 'Europe/Berlin', now: START, startedBy: TOM});
+        addMember(club, TOM, {role: 'club'}, START);
+        srv.store.changeTogether({person, club}, () => {});
+        assert.equal(srv.store.getAny(CID2).status, 'pending');
+        const n = srv.store.people().length;
+        const page = await codeFor(srv, 'pending@example.org');
+        assert.deepEqual([srv.mailer.sent[0].to, srv.mailer.sent[0].budget], ['pending@example.org', 'new']);
+        assert.equal(page.res.status, 200);
+        assert.match(page.body, /<h1>Create account<\/h1>/);
+        const proof = proofOf(page.body);
+        assert.equal(srv.store.person(TOM).confirmedAt, null, 'nothing changes before the name');
+        const made = await post(srv.base, '/signin/name', {proof, name: 'Tom'});
+        assert.equal(made.status, 303);
+        assert.equal(made.headers.get('location'), '/manage');
+        const {pair} = meCookieOf(made);
+        const tom = srv.store.person(TOM);
+        assert.deepEqual([tom.name, tom.email, tom.confirmedAt], ['Tom', 'pending@example.org', iso(START)]);
+        assert.equal(srv.store.getAny(CID2), null, 'his pending club went');
+        assert.equal(srv.store.people().length, n, 'the same person, no new one');
+        assert.equal(devicesOf(srv.store, TOM).length, 1);
+        assert.equal(tom.log.at(-1).what, 'device-signin');
+        const home = await get(srv.base, '/', {cookie: pair});
+        assert.ok(textOf(await home.text()).includes('You are in no club yet.'));
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('an unconfirmed person in an active club still gets the plain sign-in', async () => {
+    const srv = await setup();
+    try {
+        seed(srv.store, {person: {confirmed: false}});
+        assert.equal(srv.store.person(LENA).confirmedAt, null);
+        await ask(srv, ADDRESS);
+        assert.deepEqual([srv.mailer.sent[0].to, srv.mailer.sent[0].budget], [ADDRESS, 'signin']);
         const {link} = lastMail(srv.mailer);
         const res = await post(srv.base, `/s/${link}`);
-        assert.equal(res.status, 303);
-        const {pair} = meCookieOf(res);
-        assert.equal(srv.store.person(TOM).confirmedAt, iso(START));
-        const home = await get(srv.base, '/', {cookie: pair});
-        assert.equal(home.status, 200);
-        assert.ok(textOf(await home.text()).includes('You are in no club yet.'));
-        // the sign-in is in his log
-        assert.equal(srv.store.person(TOM).log.at(-1).what, 'device-signin');
+        assert.equal(res.status, 303, 'no name page');
+        assert.equal(res.headers.get('location'), '/manage');
+        meCookieOf(res);
+        assert.equal(srv.store.person(LENA).confirmedAt, iso(START), 'the mailbox proved the address');
+        assert.equal(srv.store.person(LENA).name, 'Lena');
+        assert.equal(devicesOf(srv.store).length, 1);
     } finally {
         await srv.stop();
     }
@@ -1434,7 +1629,7 @@ test('I4: wrong codes answer byte for byte the same for an address with and with
         const known = await run(ADDRESS, '203.0.113.41');
         assert.equal(srv.mailer.sent.length, 3, 'Lena\'s address got its mails');
         const unknown = await run('nobody@example.org', '203.0.113.42');
-        assert.equal(srv.mailer.sent.length, 3);
+        assert.equal(srv.mailer.sent.length, 6, 'the address without an account got the same mails');
         assert.equal(unknown.length, 11);
         assert.deepEqual(unknown, known);
         const dead = known.map((a, i) => (a.includes(DEAD) ? i : -1)).filter(i => i >= 0);
@@ -1488,12 +1683,16 @@ test('N1: ask floods that push the page\'s count out never give one request more
                 const res = await post(srv.base, '/signin/code', {code: wrong}, {cookie: asked.ask, xff: `2001:db8:1::${flood}`});
                 out.push((await res.text()).includes(DEAD));
             }
-            // 200 asks without an ask cookie from 40 client addresses (5 each, under the limit)
+            // 200 asks without an ask cookie from 40 client addresses (5 each, under the limit); their
+            // mails to new addresses are refused, as the 'new' budget (50 a day) refuses all but the
+            // first few on a real server, so they open no requests and push out only ask records
+            srv.mailer.refuse = true;
             for (let i = 0; i < 200; i++) {
                 await (await post(srv.base, '/signin', {email: `nobody${ip}@example.net`}, {xff: `2001:db8:2::${Math.floor(ip / 5)}`})).text();
                 ip++;
             }
             await settle();
+            srv.mailer.refuse = false;
         }
         assert.deepEqual(out, [false, false, false, false, true, false], 'the request dies at its 5th wrong code');
         const right = await post(srv.base, '/signin/code', {code}, {cookie: asked.ask, xff: '2001:db8:3::1'});

@@ -1,13 +1,14 @@
-// Sign in with Google (captain accounts spec "Signing in"; the Google design's "The round trip"):
-// OAuth/OpenID with the scopes `openid email` and `prompt=select_account` (a captain with several
+// Google as a way in (captain accounts spec "Signing in"; the Google design's "The round trip";
+// register-simple: Continue with Google): OAuth/OpenID with the scopes `openid email profile` (the
+// profile for the name it suggests on Create account) and `prompt=select_account` (a captain with several
 // Google accounts picks one), off unless GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set
 // (config.mjs, cfg.google) and the server has its PUBLIC_URL (the one fixed redirect URL
 // <PUBLIC_URL>/google/back).
 //   makeGoogle   the two calls to Google: the authorize URL the browser is sent to, and
 //                identify(code): the code for an access token at Google's token endpoint, the token
-//                for the account's subject (`sub`), address and whether Google has verified it at
-//                the userinfo endpoint. The access token is used once and dropped: never kept, never
-//                logged. Nothing else Google answers (name, picture, the ID token) is read.
+//                for the account's subject (`sub`), address, whether Google has verified it, and its
+//                name at the userinfo endpoint. The access token is used once and dropped: never
+//                kept, never logged. Nothing else Google answers (the picture, the ID token) is read.
 // The flows (the state, the cookie, the registrations) are discord.mjs makeDiscordFlows, shared by
 // both ways; the routes are in ways-web.mjs.
 
@@ -45,7 +46,7 @@ export function makeGoogle({cfg, fetch = globalThis.fetch}) {
     const redirectUri = `${cfg.publicUrl}/google/back`;
 
     function authorizeUrl(state) {
-        const q = [['response_type', 'code'], ['client_id', clientId], ['scope', 'openid email'], ['prompt', 'select_account'],
+        const q = [['response_type', 'code'], ['client_id', clientId], ['scope', 'openid email profile'], ['prompt', 'select_account'],
             ['state', state], ['redirect_uri', redirectUri]];
         return `${AUTHORIZE_URL}?${q.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`;
     }
@@ -69,7 +70,8 @@ export function makeGoogle({cfg, fetch = globalThis.fetch}) {
     }
 
     // The code from the return for {sub, email (null when Google gives none), verified (true only
-    // for email_verified === true)}.
+    // for email_verified === true), name (Google's `name`, else null; as Google gives it:
+    // people.mjs suggestedName cleans it)}. The picture is never read.
     async function identify(code) {
         if (typeof code !== 'string' || code === '' || code.length > CODE_MAX) {
             throw new GoogleError('google: no code');
@@ -88,7 +90,8 @@ export function makeGoogle({cfg, fetch = globalThis.fetch}) {
             throw new GoogleError('google: no subject');
         }
         const email = typeof me.email === 'string' && me.email !== '' ? me.email : null;
-        return {sub: me.sub, email, verified: email !== null && me.email_verified === true};
+        const name = typeof me.name === 'string' && me.name !== '' ? me.name : null;
+        return {sub: me.sub, email, verified: email !== null && me.email_verified === true, name};
     }
 
     return {authorizeUrl, identify};

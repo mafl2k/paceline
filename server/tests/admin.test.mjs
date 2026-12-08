@@ -1,8 +1,9 @@
 // The operator page /admin (plan 3, Task 9, spec §5.3): HTTP Basic auth with a throttle, the club
 // list with each club's Club people, the People section with Change address of a person, Invite to a
-// club, Resend confirmation, restore (with its members; asking for an address when no Club person is
-// left), purge, the registration switch and the last mail results (device sign-in, Task 6: no link
-// is shown any more; captain accounts, Task 9: the operator acts on people).
+// club, restore (with its members; asking for an address when no Club person is left), purge, the
+// registration switch and the last mail results (device sign-in, Task 6: no link is shown any more;
+// captain accounts, Task 9: the operator acts on people; register-simple: Resend confirmation went
+// with the confirmation mail, a pending club keeps Purge).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -145,7 +146,7 @@ test('404 without ADMIN_* and UPLOAD_*', async () => {
             assert.equal((await req(srv.base, p)).status, 404, p);
             assert.equal((await req(srv.base, p, {auth: null})).status, 404, p);
         }
-        for (const p of ['/admin/person/address', '/admin/invite', '/admin/resend', '/admin/restore', '/admin/purge', '/admin/registration']) {
+        for (const p of ['/admin/person/address', '/admin/invite', '/admin/restore', '/admin/purge', '/admin/registration']) {
             const res = await req(srv.base, p, {form: {cid: CID, pid: LENA, confirm: '1', state: 'closed', email: 'new@example.org'}});
             assert.equal(res.status, 404, p);
         }
@@ -259,9 +260,9 @@ test('the list', async () => {
         assert.match(pending, /Spokes &amp; &lt;Co&gt;/);
         assert.match(textOf(pending), /pending/);
         assert.match(textOf(pending), /2026-11-16 09:00/);
-        assert.match(pending, new RegExp(`<form method="post" action="/admin/resend"><input type="hidden" name="cid" value="${CID2}"><button type="submit">Resend confirmation</button></form>`));
-        assert.match(pending, /action="\/admin\/purge"/);
-        assert.doesNotMatch(pending, /action="\/admin\/(restore|link|address|invite)"/);
+        // Purge only: Resend confirmation went with the confirmation mail (register-simple)
+        assert.match(pending, new RegExp(`<form method="post" action="/admin/purge"><input type="hidden" name="cid" value="${CID2}"><button type="submit">Purge</button></form>`));
+        assert.doesNotMatch(pending, /action="\/admin\/(restore|link|address|invite|resend)"|Resend confirmation/);
 
         const trashed = textOf(rowOf(body, CID3));
         assert.match(trashed, /Sprockets CC/);
@@ -643,68 +644,6 @@ test('Invite to a club: I2 a refused mail leaves no open invite and no log line;
 });
 
 
-test('resend confirmation: a pending club gets a new registration link, mailed to its starter', async () => {
-    const srv = await setup();
-    try {
-        seedPending(srv.store);
-        srv.store.change(CID2, c => {
-            addLink(c, START);
-        });
-        const res = await req(srv.base, '/admin/resend', {form: {cid: CID2}});
-        assert.equal(res.status, 200);
-        const body = await res.text();
-        assert.ok(textOf(body).includes('A new registration link for Spokesmen CC went to s…@example.org.'), textOf(body));
-        assert.doesNotMatch(body, /\/m\//);
-        // the flash masks the address (the People section lists it in full since Task 9)
-        assert.match(body, /<p class="ok">A new registration link for Spokesmen CC went to s…@example\.org\.<\/p>/);
-        assert.equal(srv.mailer.sent.length, 1);
-        const [mail] = srv.mailer.sent;
-        assert.deepEqual({kind: mail.kind, to: mail.to, budget: mail.budget, subject: mail.subject}, {
-            kind: 'confirm-club', to: 'second@example.org', budget: 'new', subject: 'Paceline: confirm your club Spokesmen CC',
-        });
-        const tok = LINK_RE.exec(mail.text)?.[1];
-        assert.ok(tok, mail.text);
-        assert.deepEqual(kinds(srv.store.getAny(CID2)), ['link/pending', 'link/pending']);
-        assert.ok(captured.includes(`paceline-server: admin: confirmation resent for ${CID2}`));
-        assert.ok(!captured.some(l => l.includes(tok)), 'no token in the log');
-
-        // it works: the club starts, its starter is confirmed and this browser is signed in as him
-        const started = await fetch(`${srv.base}/m/${tok}`, {method: 'POST', redirect: 'manual'});
-        assert.equal(started.status, 303);
-        assert.equal(srv.store.get(CID2).status, 'active');
-        assert.deepEqual(kinds(srv.store.get(CID2)), ['link/active']);
-        assert.deepEqual(kinds(srv.store.person(TOM)), ['device/']);
-        assert.ok(srv.store.person(TOM).confirmedAt);
-        const cookie = started.headers.getSetCookie().find(l => l.startsWith('__Host-pl_me=')).split(';')[0];
-        assert.deepEqual(await manage(srv, cookie), [200, null]);
-
-        // an active, trashed or unknown club gets nothing; nor a pending one whose starter is gone
-        seedActive(srv.store);
-        seedActive(srv.store, {id: CID3, name: 'Sprockets CC'});
-        srv.store.trash(CID3);
-        seedPending(srv.store, {id: 'h8j4n6c2b7', name: 'Draft Dodgers'});
-        srv.store.change('h8j4n6c2b7', c => {
-            c.startedBy = null;
-        });
-        for (const cid of [CID2, CID, CID3, 'h8j4n6c2b7', 'zzzzzzzzzz', '']) {
-            const r = await req(srv.base, '/admin/resend', {form: {cid}});
-            assert.equal(r.status, 404, cid);
-        }
-        assert.equal(srv.mailer.sent.length, 1);
-
-        // refused: no new link stays
-        seedPending(srv.store, {id: 'q7d2m4x9k3', name: 'Chainring CC', pid: 'w6x8y2z4k1', email: 'third@example.org'});
-        srv.mailer.refuse = true;
-        const refused = await req(srv.base, '/admin/resend', {form: {cid: 'q7d2m4x9k3'}});
-        assert.equal(refused.status, 503);
-        assert.match(textOf(await refused.text()), /No mail went out: the server cannot send mail right now\. Nothing changed\./);
-        assert.deepEqual(srv.store.getAny('q7d2m4x9k3').tokens, []);
-    } finally {
-        await srv.stop();
-    }
-});
-
-
 test('restore: members whose person exists come back; club-back mailed to every Club person (no device ends, no link is shown)', async () => {
     const srv = await setup({env: {...ENV, PRIVACY_CONTACT: 'privacy@example.org'}});
     try {
@@ -1018,16 +957,28 @@ test('purge frees the name, slugs stay retired', async () => {
 test('registration switch wins over REGISTRATION', async () => {
     const srv = await setup({env: {...ENV, REGISTRATION: 'closed'}});
     try {
-        assert.match(textOf(await (await req(srv.base, '/register', {auth: null})).text()), /Registration is closed\./);
+        // Mia, signed in and in no club: Register a club and her start page follow the switch
+        const mia = newPerson({id: MIA, name: 'Mia', email: 'mia@example.org', now: START, confirmed: true});
+        const tk = newToken();
+        addDevice(mia, {label: 'Chrome on Mac', via: 'mail'}, START, tk);
+        srv.store.createPerson(mia);
+        const me = `__Host-pl_me=${tk.token}`;
+        const newClubPage = async () => (await req(srv.base, '/new-club', {auth: null, cookie: me})).text();
+        const home = async () => (await req(srv.base, '/', {auth: null, cookie: me})).text();
+        assert.match(textOf(await newClubPage()), /Registration is closed\./);
+        assert.doesNotMatch(await home(), /href="\/new-club"/);
         assert.match(textOf(await adminPage(srv)), /Registration is closed \(REGISTRATION\)/);
         const res = await req(srv.base, '/admin/registration', {form: {state: 'open'}});
         assert.equal(res.status, 200);
         assert.match(textOf(await res.text()), /Registration is open \(set here\)/);
         assert.deepEqual(rows(srv.server.db, "SELECT value FROM settings WHERE name = 'registration'"), [{value: '"open"'}]);
-        assert.match(await (await req(srv.base, '/register', {auth: null})).text(), /<form class="stack" method="post" action="\/register">/);
+        assert.match(await newClubPage(), /<form class="stack" method="post" action="\/new-club">/);
+        assert.match(await home(), /<a class="btn primary block" href="\/new-club">/);
 
         assert.equal((await req(srv.base, '/admin/registration', {form: {state: 'closed'}})).status, 200);
-        assert.match(textOf(await (await req(srv.base, '/register', {auth: null})).text()), /Registration is closed\./);
+        assert.match(textOf(await newClubPage()), /Registration is closed\./);
+        assert.doesNotMatch(await newClubPage(), /action="\/new-club"/);
+        assert.doesNotMatch(await home(), /href="\/new-club"/);
         assert.equal(srv.store.serverSettings().registration, 'closed');
 
         const bad = await req(srv.base, '/admin/registration', {form: {state: 'maybe'}});
@@ -1121,13 +1072,14 @@ test('cross-site POSTs refused; the basic-auth gate holds on /admin/person/addre
     const srv = await setup();
     try {
         seedActive(srv.store);
-        srv.store.create(newClub({id: CID2, name: 'Spokesmen CC', tz: 'Europe/Berlin', now: START}));
+        // a pending club with its starter (Resend confirmation mailed him before register-simple)
+        seedPending(srv.store, {pid: 'w6x8y2z4k1', email: 'third@example.org'});
         seedActive(srv.store, {id: CID3, name: 'Sprockets CC', people: [TOM]});
         srv.store.trash(CID3);
         srv.store.changeTogether({pid: TOM, dropPerson: true}, () => {});
         const actions = [['/admin/registration', {state: 'closed'}], ['/admin/person/address', {pid: LENA, email: 'new@example.org'}],
             ['/admin/invite', {cid: CID, email: 'kai@example.org'}], ['/admin/restore', {cid: CID3, email: 'kai@example.org'}],
-            ['/admin/resend', {cid: CID2}], ['/admin/purge', {cid: CID, confirm: '1'}]];
+            ['/admin/purge', {cid: CID, confirm: '1'}]];
         const lena = structuredClone(srv.store.person(LENA));
         for (const [p, form] of actions) {
             const res = await req(srv.base, p, {form, site: 'cross-site'});
@@ -1147,8 +1099,9 @@ test('cross-site POSTs refused; the basic-auth gate holds on /admin/person/addre
         assert.deepEqual(srv.store.person(LENA), lena, 'no address change asked');
         assert.deepEqual(srv.store.get(CID).invites, [], 'no invite');
         assert.deepEqual(srv.store.trashed().map(x => x.id), [CID3], 'not restored');
-        // the link route and the club's Change address are gone
+        // the link route, the club's Change address and Resend confirmation (register-simple) are gone
         assert.equal((await req(srv.base, '/admin/link', {form: {cid: CID}})).status, 404);
+        assert.equal((await req(srv.base, '/admin/resend', {form: {cid: CID2}})).status, 404);
         assert.equal((await req(srv.base, '/admin/address', {form: {cid: CID, email: 'new@example.org'}})).status, 404);
         assert.equal(srv.mailer.sent.length, 0);
         assert.deepEqual(kinds(srv.store.person(LENA)), []);
@@ -1162,7 +1115,7 @@ test('cross-site POSTs refused; the basic-auth gate holds on /admin/person/addre
         assert.equal(srv.store.serverSettings().registration, null);
         assert.deepEqual(kinds(srv.store.get(CID)), ['link/active']);
         // GETs change nothing: the action paths answer 405
-        for (const p of ['/admin/registration', '/admin/person/address', '/admin/invite', '/admin/resend', '/admin/restore', '/admin/purge']) {
+        for (const p of ['/admin/registration', '/admin/person/address', '/admin/invite', '/admin/restore', '/admin/purge']) {
             const res = await req(srv.base, `${p}?cid=${CID}&pid=${LENA}&email=kai%40example.org&state=closed&confirm=1`);
             assert.equal(res.status, 405, p);
             assert.equal(res.headers.get('allow'), 'POST');

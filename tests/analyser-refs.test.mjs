@@ -78,24 +78,23 @@ const PINNED = 'v0.3.1|gaps.GAP_ON_M=9';
 const repo = makeRepo();
 
 
-test('referenceList: releases, next head and named runs', () => {
+test('referenceList: v0.2.13, next head and named runs; no other release (user, 4 Dec 2026)', () => {
     const dataDir = makeDataFolder([{name: 'pinned', run: PINNED}]);
     const list = referenceList({dataDir, repo: repo.dir});
-    assert.deepEqual(list.map(r => r.identity), ['v0.2.13', 'v0.3.0', 'v0.3.1', repo.hex.e, PINNED]);
-    assert.deepEqual(list.map(r => r.why), ['release', 'release', 'release', 'next head', 'named pinned']);
-    assert.ok(!list.some(r => r.identity === 'v0.2.20'));
+    assert.deepEqual(list.map(r => r.identity), ['v0.2.13', repo.hex.e, PINNED]);
+    assert.deepEqual(list.map(r => r.why), ['release', 'next head', 'named pinned']);
+    assert.ok(!list.some(r => ['v0.2.20', 'v0.3.0', 'v0.3.1'].includes(r.identity)));
     assert.equal(CLEANUP_DAYS, 14);
 });
 
 
-test('referenceList: v0.3.x in version order, a named #id and next, a data folder without races.json', () => {
+test('referenceList: tags are not listed, a named #id and next, a data folder without races.json', () => {
     const r2 = makeRepo();
     git(r2.dir, 'tag', 'v0.3.10', r2.sha.e);
     git(r2.dir, 'tag', 'v0.3.9', r2.sha.d);
     git(r2.dir, 'tag', 'v0.4.0', r2.sha.e);
     const dataDir = tmp('analyser-refs-data-');
-    assert.deepEqual(referenceList({dataDir, repo: r2.dir}).map(r => r.identity),
-                     ['v0.2.13', 'v0.3.0', 'v0.3.1', 'v0.3.9', 'v0.3.10', r2.hex.e]);
+    assert.deepEqual(referenceList({dataDir, repo: r2.dir}).map(r => r.identity), ['v0.2.13', r2.hex.e]);
     // A named reference by #id is the identity of that run; `next` is next's head again (listed once).
     fs.writeFileSync(path.join(dataDir, 'races.json'), JSON.stringify({races: [], references: [
         {name: 'by-id', run: '#1'}, {name: 'head', run: 'next'}, {name: 'canon', run: 'v0.3.1|gaps.GAP_ON_M=9.0'}]}));
@@ -103,7 +102,7 @@ test('referenceList: v0.3.x in version order, a named #id and next, a data folde
     insertRun(db, {identity: 'v0.3.0|line.LINE_ON_M=8', days: 1});
     db.close();
     const list = referenceList({dataDir, repo: r2.dir});
-    assert.deepEqual(list.map(r => [r.identity, r.why]).slice(6),
+    assert.deepEqual(list.map(r => [r.identity, r.why]).slice(2),
                      [['v0.3.0|line.LINE_ON_M=8', 'named by-id'], ['v0.3.1|gaps.GAP_ON_M=9', 'named canon']]);
     // A name that is neither: an error naming it.
     fs.writeFileSync(path.join(dataDir, 'races.json'), JSON.stringify({races: [], references: [{name: 'bad', run: 'nonsense'}]}));
@@ -111,7 +110,7 @@ test('referenceList: v0.3.x in version order, a named #id and next, a data folde
 });
 
 
-test('cleanupList: age, merged, deleted, never references', () => {
+test('cleanupList: age, merged, deleted, releases not kept, older runs of a reference', () => {
     const dataDir = makeDataFolder([{name: 'pinned', run: PINNED}]);
     const db = openRuns(dataDir, {write: true});
     const {hex, sha} = repo;
@@ -128,7 +127,13 @@ test('cleanupList: age, merged, deleted, never references', () => {
         freshTag: insertRun(db, {identity: 'v0.2.20|gaps.GAP_ON_M=2', commit: sha.b, days: 5}),
         head: insertRun(db, {identity: hex.e, commit: sha.e, days: 100}),
         headTrial: insertRun(db, {identity: `${hex.e}|gaps.GAP_ON_M=4`, commit: sha.e, days: 1}),
-        named: insertRun(db, {identity: PINNED, days: 100}),
+        named: insertRun(db, {identity: PINNED, days: 100, runner: 'r0'}),
+        // A release that is no reference: goes at once (bare tag), also when fresh; with settings only by age.
+        freshRelease: insertRun(db, {identity: 'v0.3.1', days: 1}),
+        // v0.2.13 twice and the named one again (an older runner, then today's): the older run of each goes.
+        firstOld: insertRun(db, {identity: 'v0.2.13', days: 50, runner: 'r0'}),
+        firstNew: insertRun(db, {identity: 'v0.2.13', days: 1}),
+        namedNew: insertRun(db, {identity: PINNED, days: 1}),
         // A commit engine without commit_sha (made through engineDirOf in tests): judged by age only.
         noCommit: insertRun(db, {identity: `${hex.d}|gaps.GAP_ON_M=5`, days: 1}),
     };
@@ -139,7 +144,11 @@ test('cleanupList: age, merged, deleted, never references', () => {
         [ids.merged, 'merged into next'],
         [ids.deleted, 'branch deleted'],
         [ids.mergedOld, 'older than 14 days'],
+        [ids.release, 'older than 14 days'],
         [ids.releaseTrial, 'older than 14 days'],
+        [ids.named, `superseded by #${ids.namedNew}`],
+        [ids.freshRelease, 'release not kept'],
+        [ids.firstOld, `superseded by #${ids.firstNew}`],
     ]);
     assert.equal(list[0].identity, `${hex.trial}|gaps.GAP_ON_M=3`);
 });
@@ -152,13 +161,13 @@ test('cleanup: deletes rows and unused engine folders only', () => {
     const gone = insertRun(db, {identity: hex.lost, commit: sha.lost, days: 1});
     const goneOld = insertRun(db, {identity: `${hex.trial}|gaps.GAP_ON_M=3`, commit: sha.trial, days: 40});
     const keep = insertRun(db, {identity: hex.trial, commit: sha.trial, days: 1});
-    const keepRelease = insertRun(db, {identity: 'v0.3.0', days: 100});
+    const keepRelease = insertRun(db, {identity: 'v0.2.13', days: 100});
     const engines = path.join(dataDir, 'engines');
     const folder = name => {
         fs.mkdirSync(path.join(engines, name), {recursive: true});
         fs.writeFileSync(path.join(engines, name, 'x.mjs'), 'x\n');
     };
-    for (const name of [hex.lost, 'v0.3.0', 'next-2c264cc', hex.trial, hex.e, 'abcdef012345', '.tmp-old-1', '.tmp-fresh-2', 'notes']) {
+    for (const name of [hex.lost, 'v0.2.13', 'next-2c264cc', hex.trial, hex.e, 'abcdef012345', '.tmp-old-1', '.tmp-fresh-2', 'notes']) {
         folder(name);
     }
     fs.writeFileSync(path.join(engines, 'stray.txt'), 'file\n');
@@ -176,7 +185,7 @@ test('cleanup: deletes rows and unused engine folders only', () => {
     db.close();
     // The engine of a deleted run, an engine nobody uses and an old leftover temp folder go; the release's folder, the
     // reference engine (next's head, no run), the trial's (a run left), a fresh temp folder and other names stay.
-    assert.deepEqual(fs.readdirSync(engines).sort(), ['.tmp-fresh-2', 'next-2c264cc', 'notes', 'stray.txt', 'v0.3.0', hex.e, hex.trial].sort());
+    assert.deepEqual(fs.readdirSync(engines).sort(), ['.tmp-fresh-2', 'next-2c264cc', 'notes', 'stray.txt', 'v0.2.13', hex.e, hex.trial].sort());
     assert.deepEqual(res, {runs: 2, engines: 3});
 });
 
@@ -238,33 +247,33 @@ test('ask refs: missing, present, stale; without --dry it runs the missing and s
     importAll({dataDir: fx.dir});
     const dry = await ask(['refs', '--dry', '--json']);
     assert.equal(dry.code, 0, dry.err);
-    assert.deepEqual(dry.json().map(r => [r.identity, r.state]), [['v0.2.13', 'missing'], ['v0.3.0', 'missing'], ['v0.3.1', 'missing'], [repo.hex.e, 'missing']]);
+    assert.deepEqual(dry.json().map(r => [r.identity, r.state]), [['v0.2.13', 'missing'], [repo.hex.e, 'missing']]);
     // One release with only one of the two counted views: stale (a counted view is missing).
     await runIdentity('v0.2.13', {dataDir: fx.dir, engineDirOf, views: ['X1a']});
     const first = await ask(['refs', '--dry']);
     assert.equal(first.code, 0, first.err);
     assert.match(first.out, /v0\.2\.13 +release +stale/);
-    assert.match(first.out, /v0\.3\.0 +release +missing/);
-    // Without --dry: all four run (the stale one only for its missing view).
+    assert.match(first.out, new RegExp(`${repo.hex.e} +next head +missing`));
+    // Without --dry: both run (the stale one only for its missing view).
     const real = await ask(['refs', '--json']);
     assert.equal(real.code, 0, real.err);
     const rows = real.json();
-    assert.deepEqual(rows.map(r => r.state), ['stale', 'missing', 'missing', 'missing']);
+    assert.deepEqual(rows.map(r => r.state), ['stale', 'missing']);
     assert.deepEqual(rows[0].run.ran, ['X1b']);
     assert.ok(rows.slice(1).every(r => r.run.ran.length === 2 && r.run.skipped === false));
     const again = await ask(['refs', '--dry', '--json']);
-    assert.deepEqual(again.json().map(r => r.state), ['present', 'present', 'present', 'present']);
+    assert.deepEqual(again.json().map(r => r.state), ['present', 'present']);
     // A run of another runner is stale, and a new one of today's runner is made for it.
     const db = openRuns(fx.dir, {write: true});
-    db.prepare('UPDATE runs SET runner = ? WHERE identity = ?').run('oldrunner', 'v0.3.0');
+    db.prepare('UPDATE runs SET runner = ? WHERE identity = ?').run('oldrunner', repo.hex.e);
     db.close();
-    assert.deepEqual((await ask(['refs', '--dry', '--json'])).json().map(r => r.state), ['present', 'stale', 'present', 'present']);
+    assert.deepEqual((await ask(['refs', '--dry', '--json'])).json().map(r => r.state), ['present', 'stale']);
     const fixed = await ask(['refs']);
     assert.equal(fixed.code, 0, fixed.err);
-    assert.match(fixed.out, /v0\.3\.0 +release +stale/);
-    assert.deepEqual((await ask(['refs', '--dry', '--json'])).json().map(r => r.state), ['present', 'present', 'present', 'present']);
+    assert.match(fixed.out, new RegExp(`${repo.hex.e} +next head +stale`));
+    assert.deepEqual((await ask(['refs', '--dry', '--json'])).json().map(r => r.state), ['present', 'present']);
     const check = openRuns(fx.dir);
-    assert.equal(check.prepare('SELECT COUNT(*) AS n FROM runs WHERE identity = ?').get('v0.3.0').n, 2);
+    assert.equal(check.prepare('SELECT COUNT(*) AS n FROM runs WHERE identity = ?').get(repo.hex.e).n, 2);
     check.close();
 });
 

@@ -138,10 +138,10 @@ export function readConfig(env) {
         throw new Error('PRIVACY_WHERE has control characters: use plain text on one line');
     }
 
-    // Sign in with Discord (discord.mjs): the application's client id (`user`) and secret (`pass`),
+    // Continue with Discord (discord.mjs): the application's client id (`user`) and secret (`pass`),
     // both or neither. Never logged; the start line says on or off.
     const discord = pair('DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET');
-    // Sign in with Google (google.mjs): the OAuth client's id and secret (Google Cloud), the same way.
+    // Continue with Google (google.mjs): the OAuth client's id and secret (Google Cloud), the same way.
     const google = pair('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET');
 
     return Object.freeze({

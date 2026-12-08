@@ -93,6 +93,18 @@ export function renamePerson(person, name, now) {
 }
 
 
+// The name Google or Discord reported, as the Create account page suggests it (register-simple
+// Ruling 13): trimmed, white space collapsed, cut to PERSON_NAME_MAX code points, then the rules of
+// "Your name" (cleanName); '' when there is none or they refuse it (a control or bidi character).
+export function suggestedName(raw) {
+    if (typeof raw !== 'string') {
+        return '';
+    }
+    const cut = [...raw.trim().replace(/\s+/g, ' ')].slice(0, PERSON_NAME_MAX).join('');
+    return cleanName(cut, 1, PERSON_NAME_MAX) ?? '';
+}
+
+
 // `value` is {id} for Discord and {sub} for Google. Replaces a link already there. `by` (a pid, or
 // null for the operator), when given, goes into the log entry.
 export function linkWay(person, way, value, now, {by} = {}) {

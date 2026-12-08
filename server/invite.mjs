@@ -4,30 +4,26 @@
 // changes nothing (mail scanners and link previews open every link): with this browser signed in
 // (web.mjs meOf: the person's own sign-in, never the operator cookie) it asks "Join Kettenfett RC as
 // Team for Rollers?" with Join, or says "You are already in Kettenfett RC."; without, it asks the
-// same and offers Sign in by mail (the Sign in form with the hidden `invite`) and, while Google or
-// Discord is on, Sign in with it (purpose signin, the hidden `invite`): each comes back here once signed
-// in (web.mjs inviteNext). Or Create account ("Your name" and the address): by mail (POST
-// /i/<token>/account: the neutral answer with the code field, and after it the 'account-new' mail
-// with a link and a code that make the account at use, or 'join-exists' for an address that has an
-// account; web.mjs askMail) or, from the same form, with Google or Discord (purpose create,
-// ways-web.mjs wayCreate); each signs the new account in and comes back here, and the invite is used only
-// by Join. Join (POST, same origin, signed in) takes the invite and adds the person
+// same and offers the one way in by mail (the Sign in form with the hidden `invite`: an address
+// with an account signs in, a new one gets the name page and its account, web.mjs) and, while
+// Google or Discord is on, Continue with it (purpose continue, the hidden `invite`; someone new makes
+// the account on Create account, ways-web.mjs): each comes back here once signed in (web.mjs
+// inviteNext), and the invite is used only by Join. The Create account
+// form of before (POST /i/<token>/account) went: that path answers 303 to the invite page. Join
+// (POST, same origin, signed in) takes the invite and adds the person
 // with its role in one write of the club; a refusal (the club's 20 people, the person's 20 clubs, a
 // failed write) changes nothing and the invite stays usable. Who opens an invite is never checked
 // against the address it was mailed to: a captain may forward it, and the club sees who joined.
 // A public page: no script (publicPage), every value through esc(); the token stays in the path,
 // which redactPath blanks in every log line.
-import {readBody, BODY_MS, html, sameOrigin, parseForm} from './http.mjs';
+import {readBody, BODY_MS, html, sameOrigin} from './http.mjs';
 import {esc, t, andList} from './pages.mjs';
 import {publicPage, postForm, sevLine} from './ui.mjs';
 import {ic} from './icons.mjs';
-import {meOf, setAtCookie, refuseCrossSite, methodNotAllowed, askMail, mailAddress, FORM_BYTES} from './web.mjs';
-import {wayButtons, waysHtml, waysOn} from './ways-web.mjs';
+import {meOf, setAtCookie, refuseCrossSite, methodNotAllowed, redirect, FORM_BYTES} from './web.mjs';
+import {wayButtons, waysHtml} from './ways-web.mjs';
 import {redirectWithFlash} from './flash.mjs';
-import {TOKEN_RE, tokenHash, cleanName} from './ids.mjs';
-import {isAddress} from './mail.mjs';
-import {clientIp} from './limits.mjs';
-import {PERSON_NAME_MAX} from './people.mjs';
+import {TOKEN_RE, tokenHash} from './ids.mjs';
 import {ClubError, addLog} from './club.mjs';
 import {addMember, inviteOf, memberOf, takeInvite, roleLabel, setGrant, MAX_CLUBS_PER_PERSON} from './members.mjs';
 import {clubErrorText} from './manage-frame.mjs';
@@ -36,7 +32,7 @@ const iso = ms => new Date(ms).toISOString();
 
 
 // The club and the live invite of the link token `tok`, or null (no token, used, withdrawn, expired,
-// or a club that is no longer active). Changes nothing. Also ways-web.mjs (Create account with a way).
+// or a club that is no longer active). Changes nothing.
 export function inviteByToken(store, tok, now) {
     if (typeof tok !== 'string' || !TOKEN_RE.test(tok)) {
         return null;
@@ -75,29 +71,11 @@ function question(club, invite) {
 }
 
 
-// Create account under the ways to sign in: "Your name" and the address (`typed`: as typed before
-// a refusal), Create account (by mail, POST /i/<token>/account) and, for each way that is on (Google,
-// then Discord), Create account with it from the same form (formaction /<way>/start, purpose create,
-// with the hidden `invite`; formnovalidate, since the way gives the address: the server checks the
-// name).
-function createForm(ctx, tok, typed) {
-    const ways = waysOn(ctx).map(P => `
-      <button class="btn secondary block" type="submit" formaction="/${P.name}/start" formnovalidate name="purpose" value="create">${esc(t(`invite-create-${P.name}`))}</button>`).join('');
-    return `<h2>${esc(t('invite-create-heading'))}</h2>
-    <p class="hint">${esc(t('invite-create-hint'))}</p>
-    <form class="stack" method="post" action="/i/${esc(tok)}/account"><input type="hidden" name="invite" value="${esc(tok)}">
-      <label class="field">${esc(t('register-person-label'))} <span class="hint">${esc(t('register-person-hint'))}</span><input type="text" name="name" value="${esc(typed.name)}" maxlength="${PERSON_NAME_MAX}" required autocomplete="name"></label>
-      <label class="field">${esc(t('signin-label'))}<input type="email" name="email" value="${esc(typed.email)}" maxlength="254" required autocomplete="email"></label>
-      <button class="btn primary block" type="submit">${ic('plus')}${esc(t('invite-create'))}</button>${ways}
-    </form>`;
-}
-
-
 // The page of a live invite for this browser: `me` (meOf) signed in, the question with Join, or
-// "You are already in <club>." with the way into the club; nobody signed in, the question, the
-// ways to sign in, which come back here, and Create account (createForm, filled with `typed`).
-// `line` (HTML: a refusal) above it.
-function invitePage(ctx, {club, invite}, tok, me, line = '', typed = {name: '', email: ''}) {
+// "You are already in <club>." with the way into the club; nobody signed in, the question and the
+// ways in (the address form, Google, Discord), which come back here. `line` (HTML: a refusal) above
+// it.
+function invitePage(ctx, {club, invite}, tok, me, line = '') {
     const top = line ? `${line}
     ` : '';
     if (me !== null && memberOf(club, me.pid) !== null && !upgrades(club, invite, me.pid)) {
@@ -114,21 +92,20 @@ function invitePage(ctx, {club, invite}, tok, me, line = '', typed = {name: '', 
     <form class="stack" method="post" action="/signin"><input type="hidden" name="invite" value="${esc(tok)}">
       <label class="field">${esc(t('signin-label'))}<input type="email" name="email" maxlength="254" required autocomplete="email"></label>
       <button class="btn primary block" type="submit">${ic('mail')}${esc(t('signin-button'))}</button>
-    </form>${wayButtons(ctx, 'signin', {invite: tok})}
-    ${createForm(ctx, tok, typed)}`));
+    </form>${wayButtons(ctx, {invite: tok})}`));
 }
 
 
 // The invite page as the answer, through waysHtml: with the buttons of the ways (nobody signed in)
 // its CSP lets their 303 go on to the providers.
-function answer(res, ctx, status, found, tok, me, line = '', typed = undefined) {
-    waysHtml(res, ctx, status, invitePage(ctx, found, tok, me, line, typed));
+function answer(res, ctx, status, found, tok, me, line = '') {
+    waysHtml(res, ctx, status, invitePage(ctx, found, tok, me, line));
 }
 
 
 // The page of the invite `tok` for this browser as the answer (`status`), `line` (HTML) on it; the
-// dead-invite page (404) when it is no longer live. For ways-web.mjs: a Create account with a way that
-// cannot go on.
+// dead-invite page (404) when it is no longer live. For web.mjs: a sign-in from an invite page
+// that cannot go on.
 export function answerInvite(req, res, ctx, status, tok, {line = '', me = undefined} = {}) {
     const found = inviteByToken(ctx.store, tok, ctx.now);
     if (found === null) {
@@ -251,38 +228,6 @@ function upgrade(res, ctx, {club, hash}, tok, me) {
 }
 
 
-// POST /i/<token>/account (name, email): Create account by mail. Same origin; the invite still live
-// (else 404); "Your name" 1 to 60 characters and an address (else the invite page with the reason
-// and what was typed, 400). Then as a sign-in request (POST /signin): the client's limit (web.lost:
-// over it the same answer and nothing sent) and web.mjs askMail with the invite page as `next` and
-// `create`: the neutral answer with the code field at once; the lookup and the mail after it, so
-// neither tells whether the address has an account. Nothing is stored until the link or code is
-// used, and the invite stays open until Join.
-async function createAccount(req, res, ctx, tok) {
-    if (!sameOrigin(req)) {
-        refuseCrossSite(res);
-        return;
-    }
-    const form = parseForm(await readBody(req, FORM_BYTES, BODY_MS));
-    const {store, cfg, now, web} = ctx;
-    const found = inviteByToken(store, tok, now);
-    if (found === null) {
-        dead(res);
-        return;
-    }
-    const typed = {name: String(form.get('name') ?? ''), email: String(form.get('email') ?? '')};
-    const name = cleanName(typed.name, 1, PERSON_NAME_MAX);
-    const email = mailAddress(typed.email);
-    const key = name === null ? 'register-person-bad' : !isAddress(email) ? 'register-email-bad' : null;
-    if (key !== null) {
-        answer(res, ctx, 400, found, tok, meOf(req, ctx), sevLine('err', 'alert', t(key, {max: PERSON_NAME_MAX})), typed);
-        return;
-    }
-    const allowed = web.lost.allow(clientIp(req, cfg.trustedProxyHops), now);
-    askMail(req, res, ctx, allowed ? email.toLowerCase() : null, {next: `/i/${tok}`, create: {name, email, club: found.club.name}});
-}
-
-
 // The routes of this module; false when the path is not under /i/. The token is the raw path
 // segment (as /m/: a token never needs decoding). `method` has HEAD as GET. ctx: {store, cfg,
 // mailer, now (ms), web, discord, google}.
@@ -290,13 +235,12 @@ export async function handleInvite(req, res, ctx, p, method) {
     if (!p.startsWith('/i/')) {
         return false;
     }
+    // the Create account form of before (an open page, a bookmark): the invite page, whose
+    // address form is the way in now; any method, nothing read or changed (only a well-formed token
+    // goes into the Location header: anything else gets the dead-invite page's path)
     const a = /^\/i\/([^/]*)\/account$/.exec(p);
     if (a) {
-        if (method === 'POST') {
-            await createAccount(req, res, ctx, a[1]);
-        } else {
-            methodNotAllowed(res, 'POST');
-        }
+        redirect(res, TOKEN_RE.test(a[1]) ? `/i/${a[1]}` : '/i/');
         return true;
     }
     const m = /^\/i\/([^/]*)$/.exec(p);

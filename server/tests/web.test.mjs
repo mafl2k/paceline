@@ -1,15 +1,14 @@
 // The page frame, club links, the sign-in cookies, principal() and the lost link (plan 3, Task 3);
-// registration and the privacy page (Task 4). Since the hard cut (device sign-in, Task 4) a club link
-// signs in nobody: the registration link starts the club and signs its starter in with a device,
-// /lost goes to the start page (sign in by mail: signin-web.test.mjs). Captain accounts (Task 3): a
-// person registers with "Your name", the address change and the delete link are the person's, one
-// person is in several clubs.
+// the privacy page (Task 4). Since the hard cut (device sign-in, Task 4) a club link signs in nobody,
+// /lost goes to the start page (sign in by mail: signin-web.test.mjs). Captain accounts (Task 3): the
+// address change and the delete link are the person's, one person is in several clubs.
+// register-simple (Task 4): /register leads to Sign in, and a pending club's link of before starts
+// nothing ("This link is no longer valid."); the clubs here start in the store (startPending).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import net from 'node:net';
 import util from 'node:util';
-import {startServer, fakeMailer, T, club as activeClub, pageFields, rows, refuseWrites, clubJson, personJson} from './helpers.mjs';
+import {startServer, fakeMailer, T, pageFields, rows, refuseWrites, clubJson, personJson} from './helpers.mjs';
 import {newClub, ClubError} from '../club.mjs';
 import {tokenHash, newToken, randomId} from '../ids.mjs';
 import {SEC_HEADERS} from '../http.mjs';
@@ -37,8 +36,6 @@ const CID = 'k7f3q9x2m4';
 const CID2 = 'm4x2k7f3q9';
 const LENA = 'n3c4b7p2q9';
 const TOM = 't5m8r2k4w6';
-const LINK_RE = /https:\/\/ttt-beta\.example\.org\/m\/([A-Za-z0-9_-]{22})/;
-const COOKIE_RE = /^__Host-pl_me=[A-Za-z0-9_-]{22}; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=2592000$/;
 
 
 // each running server's store by its base URL: post() adds the page's club field (pageFields)
@@ -56,8 +53,9 @@ async function setup({env = ENV, refuse = false} = {}) {
 // The pid of each made-up address: Lena for captain@example.org, Tom for second@example.org.
 const PIDS = {'captain@example.org': LENA, 'second@example.org': TOM};
 
-// A pending club with one pending link, as registration leaves it: its starter (the person with
-// `email`, its address not yet confirmed; made when there is none) as its Club person. The plain token.
+// A pending club with one pending link, as the registration of before left it: its starter (the
+// person with `email`, its address not yet confirmed; made when there is none) as its Club person.
+// The plain token.
 function seedPending(store, now, {id = CID, name = 'Kettenfett RC', email = 'captain@example.org', pid = PIDS[email] ?? randomId(10)} = {}) {
     const known = store.personByAddress(email);
     const starter = known?.id ?? pid;
@@ -73,15 +71,6 @@ function seedPending(store, now, {id = CID, name = 'Kettenfett RC', email = 'cap
 }
 
 
-function linksOf(mailer) {
-    return mailer.sent.map(m => {
-        const tok = LINK_RE.exec(m.text)?.[1];
-        TOKENS.add(tok);
-        return tok;
-    });
-}
-
-
 const get = (base, p, cookie) => fetch(base + p, {redirect: 'manual', headers: cookie ? {cookie} : {}});
 
 const post = (base, p, form = {}, {cookie, site, xff} = {}) => fetch(base + p, {
@@ -93,35 +82,11 @@ const post = (base, p, form = {}, {cookie, site, xff} = {}) => fetch(base + p, {
     body: new URLSearchParams(STORES.has(base) ? pageFields(STORES.get(base), cookie, p, form) : form).toString(),
 });
 
-// A form post with a Host header of our choice (fetch always sends the real one), with the answer's
-// body.
-function postWithHostBody(base, p, form, host) {
-    const body = new URLSearchParams(form).toString();
-    return new Promise((resolve, reject) => {
-        const req = http.request(base + p, {
-            method: 'POST',
-            headers: {host, 'content-type': 'application/x-www-form-urlencoded', 'content-length': Buffer.byteLength(body)},
-        }, res => {
-            let text = '';
-            res.setEncoding('utf8');
-            res.on('data', d => {
-                text += d;
-            });
-            res.on('end', () => resolve({status: res.statusCode, body: text}));
-        });
-        req.on('error', reject);
-        req.end(body);
-    });
-}
-
 // /lost answers first and does its per-club work right after: let that run.
 const settle = () => new Promise(r => setImmediate(r));
 
 const CLEARED = '__Host-pl_club=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0';
 const SIGNED_OUT = ['__Host-pl_me=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0', '__Host-pl_at=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'];
-
-// The __Host-pl_me pair an answer sets, ready for a Cookie header.
-const cookieOf = res => res.headers.getSetCookie().find(l => l.startsWith('__Host-pl_me=')).split(';')[0];
 
 // The page as a reader sees it: tags gone, white space collapsed.
 const textOf = s => s.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ');
@@ -142,14 +107,37 @@ function flashOf(body) {
     return m ? {kind: m[1], text: m[2]} : null;
 }
 
-// A pending club started by its registration link (POST /m/): the cookie of the device it signs its
-// starter in with.
+// The pending club of the link `tok` turned active in the store, as a club started before this
+// version is (a pending club's link starts nothing since register-simple): in one write the club
+// and its link turn active and its starter's address counts as confirmed. The starter's pid.
+function startPending(srv, tok) {
+    const now = srv.clock.now;
+    const hash = tokenHash(tok);
+    const {cid} = srv.store.tokenOwner(hash);
+    const pid = srv.store.getAny(cid).startedBy;
+    const at = new Date(now).toISOString();
+    srv.store.changeTogether({pid, cids: [cid]}, ({person, clubs}) => {
+        const c = clubs.get(cid);
+        c.status = 'active';
+        c.confirmedAt = at;
+        assert.equal(openLink(c, hash, now), true);
+        if (person.confirmedAt === null) {
+            person.confirmedAt = at;
+        }
+    });
+    return pid;
+}
+
+// startPending, then a device of its starter signed in by mail: the __Host-pl_me pair of that device
+// (no HTTP).
 async function activate(srv, tok) {
-    const res = await post(srv.base, `/m/${tok}`);
-    assert.equal(res.status, 303);
-    const cookie = cookieOf(res);
-    TOKENS.add(tokenOfCookie(cookie));
-    return cookie;
+    const pid = startPending(srv, tok);
+    const tk = newToken();
+    srv.store.changePerson(pid, p => {
+        addDevice(p, {label: 'Chrome on Mac', via: 'mail'}, srv.clock.now, tk);
+    });
+    TOKENS.add(tk.token);
+    return `__Host-pl_me=${tk.token}`;
 }
 
 // The token of a __Host-pl_me pair.
@@ -234,7 +222,7 @@ test('pages: frame, copy and the masked address', () => {
     assert.equal(esc('<a href="x">\'&'), '&lt;a href=&quot;x&quot;&gt;&#39;&amp;');
     assert.equal(maskAddress('captain@example.org'), 'c…@example.org');
     assert.equal(t('confirm-sent', {masked: 'c…@example.org'}), 'We sent a confirmation to c…@example.org.');
-    assert.equal(t('link-open', {club: '{masked}'}), 'Open {masked}', 'filled once');
+    assert.equal(t('confirm-delete', {club: '{masked}'}), 'Delete {masked}', 'filled once');
 });
 
 
@@ -253,8 +241,8 @@ test('pages: neutral title, headers', async () => {
             assert.doesNotMatch(body, /<script/i, p);
         }
         const home = textOf(await (await get(srv.base, '/')).text());
-        assert.match(home, /Register a club/);
-        assert.match(home, /Sign in/);
+        assert.match(home, /Sign in or register/);
+        assert.doesNotMatch(home, /Register a club/);
         assert.doesNotMatch(home, /Lost link/);
         assert.match(home, /Privacy/);
         assert.doesNotMatch(home, /Open /);
@@ -266,8 +254,8 @@ test('pages: neutral title, headers', async () => {
 
 // The start page is for a browser without a club open (18 Nov 2026): a person signed in goes
 // straight to /manage when it has a club to work in (GET and HEAD); without a sign-in it is the start
-// page with Register a club and Sign in only (device sign-in, 29 Nov 2026: Lost link went with the
-// hard cut).
+// page with one button, Sign in or register (register-simple; device sign-in, 29 Nov 2026: Lost link
+// went with the hard cut).
 test('start page: / goes to /manage when a club is open, else the start page', async () => {
     const srv = await setup();
     try {
@@ -288,10 +276,8 @@ test('start page: / goes to /manage when a club is open, else the start page', a
             const res = await get(srv.base, '/', cookie);
             assert.equal(res.status, 200, what);
             const body = await res.text();
-            const btnrow = /<div class="btnrow">([\s\S]*?)<\/div>/.exec(body)[1];
-            assert.deepEqual([...btnrow.matchAll(/>([^<>]+)<\/a>/g)].map(m => m[1]), ['Register a club', 'Sign in'], what);
-            assert.match(btnrow, /<a class="btn primary block" href="\/register">/, what);
-            assert.match(btnrow, /<a class="btn secondary block" href="\/signin">/, what);
+            assert.deepEqual([...body.matchAll(/<a class="btn[^"]*" href="([^"]+)">(?:<svg[\s\S]*?<\/svg>)?([^<>]+)<\/a>/g)].map(m => [m[1], m[2]]),
+                [['/signin', 'Sign in or register']], what);
             assert.doesNotMatch(body, /action="\/switch"|action="\/logout-all"|Open |Kettenfett RC|Spokesmen CC/, what);
             const head = await fetch(`${srv.base}/`, {method: 'HEAD', redirect: 'manual', headers: cookie ? {cookie} : {}});
             assert.equal(head.status, 200, `${what} HEAD`);
@@ -307,24 +293,17 @@ test('start page: / goes to /manage when a club is open, else the start page', a
 test('GET /m is inert', async () => {
     const srv = await setup();
     try {
-        const tok = seedPending(srv.store, START);
-        const res = await get(srv.base, `/m/${tok}`);
-        const body = await res.text();
-        assert.equal(res.status, 200);
-        assert.match(body, /<form method="post" action="\/m\/[A-Za-z0-9_-]{22}"><button class="btn primary block" type="submit">Open Kettenfett RC<\/button><\/form>/);
-        assert.equal(res.headers.get('set-cookie'), null);
-        const club = srv.store.getAny(CID);
-        assert.equal(club.status, 'pending');
-        assert.deepEqual(club.tokens.map(tk => tk.state), ['pending']);
-
-        // a token that is no link: the Sign in page with the reason
+        // a token that is no link: the Sign in page with the reason, nothing set
         const bad = await get(srv.base, '/m/AAAAAAAAAAAAAAAAAAAAAA');
         assert.equal(bad.status, 404);
+        assert.equal(bad.headers.get('set-cookie'), null);
         const badBody = await bad.text();
-        assert.match(textOf(badBody), /This link is not valid\. Enter your address\./);
+        assert.match(textOf(badBody), /This link is no longer valid\. Enter your e-mail address\./);
         assert.match(badBody, /<form class="stack" method="post" action="\/signin">/);
         for (const p of ['/m/short', '/m/AAAAAAAAAAAAAAAAAAAAAA/x']) {
-            assert.equal((await get(srv.base, p)).status, 404, p);
+            const res = await get(srv.base, p);
+            assert.equal(res.status, 404, p);
+            assert.ok(textOf(await res.text()).includes('This link is no longer valid.'), p);
         }
     } finally {
         await srv.stop();
@@ -332,123 +311,40 @@ test('GET /m is inert', async () => {
 });
 
 
-test('first use: the button starts the club, confirms the person, signs in a device, leaves the URL', async () => {
+// register-simple: no club is pending any more after this version; a pending club's link (its
+// registration mail, from before) starts nothing and signs in nobody until the sweep takes the club.
+test('a pending club\'s link from before this version opens nothing', async () => {
     const srv = await setup();
     try {
         const tok = seedPending(srv.store, START);
-        assert.equal(srv.store.person(LENA).confirmedAt, null);
+        const club = structuredClone(srv.store.getAny(CID));
+        const lena = structuredClone(srv.store.person(LENA));
+        const row = clubJson(srv.server.db, CID);
         srv.clock.now = START + 60000;
-        const res = await post(srv.base, `/m/${tok}`);
-        assert.equal(res.status, 303);
-        assert.equal(res.headers.get('location'), '/manage');
-        assert.deepEqual(res.headers.getSetCookie().map(l => l.split('=')[0]), ['__Host-pl_me']);
-        assert.match(res.headers.getSetCookie()[0], COOKIE_RE);
-        const dev = tokenOfCookie(cookieOf(res));
-        TOKENS.add(dev);
-        assert.notEqual(dev, tok, 'a device token, not the link');
-
-        const club = srv.store.get(CID);
-        assert.equal(club.status, 'active');
-        assert.equal(club.confirmedAt, '2026-11-16T10:01:00.000Z');
-        assert.deepEqual(club.tokens.map(tk => [tk.kind, tk.state ?? null, tk.expiresAt]), [['link', 'active', null]]);
-        assert.deepEqual(club.log, [{at: '2026-11-16T10:01:00.000Z', what: 'link-opened', by: LENA}]);
-        assert.deepEqual(club.members.map(m => [m.pid, m.role]), [[LENA, 'club']]);
-        const lena = srv.store.person(LENA);
-        assert.equal(lena.confirmedAt, '2026-11-16T10:01:00.000Z', 'her address is confirmed by the mail\'s link');
-        assert.deepEqual(lena.tokens.map(tk => [tk.kind, tk.expiresAt, tk.hash]), [['device', '2026-12-16T10:01:00.000Z', tokenHash(dev)]]);
-        assert.deepEqual(lena.log, [{at: '2026-11-16T10:01:00.000Z', what: 'device-signin', label: 'Browser', by: LENA}]);
-
-        const cookie = cookieOf(res);
-        const manage = await get(srv.base, '/manage', cookie);
-        assert.equal(manage.status, 200);
-        assert.match(await manage.text(), /<h1>Kettenfett RC<\/h1>/);
-        // with the club open, / goes straight to it
-        const home = await get(srv.base, '/', cookie);
-        assert.equal(home.status, 303);
-        assert.equal(home.headers.get('location'), '/manage');
-
-        // the same mail link on a second device signs in nobody: it sends a sign-in mail
-        srv.clock.now = START + 3 * TOKEN_MS;
-        const again = await post(srv.base, `/m/${tok}`);
-        assert.equal(again.status, 200);
-        assert.ok(!again.headers.getSetCookie().some(l => l.startsWith('__Host-pl_me=')), 'nobody signed in');
-        await settle();
-        assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to]), [['sign-in', 'captain@example.org']]);
-        assert.equal((await get(srv.base, `/m/${tok}`)).status, 200);
-        assert.equal(srv.store.get(CID).log.length, 1);
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('first use: a name taken meanwhile', async () => {
-    const srv = await setup();
-    try {
-        const tok1 = seedPending(srv.store, START);
-        const tok2 = seedPending(srv.store, START, {id: CID2, email: 'second@example.org'});
-        await activate(srv, tok1);
-
-        const res = await post(srv.base, `/m/${tok2}`);
-        const body = await res.text();
-        assert.equal(res.status, 409);
-        assert.equal(res.headers.get('set-cookie'), null);
-        assert.match(textOf(body), /This name was taken meanwhile\./);
-        assert.match(body, new RegExp(`<form class="stack" method="post" action="/m/${tok2}">`));
-        assert.match(body, /<input type="text" name="name" value="Kettenfett RC"/);
-        assert.equal(srv.store.getAny(CID2).status, 'pending');
-
-        // a look-alike of the taken name is taken too; a bad name is refused
-        const alike = await post(srv.base, `/m/${tok2}`, {name: 'kettenfett-rc'});
-        assert.equal(alike.status, 409);
-        assert.match(textOf(await alike.text()), /This name is taken\. Choose another\./);
-        const bad = await post(srv.base, `/m/${tok2}`, {name: 'x'});
-        assert.equal(bad.status, 400);
-        assert.match(textOf(await bad.text()), /Use 2 to 60 characters/);
-        assert.equal(srv.store.getAny(CID2).status, 'pending');
-
-        const ok = await post(srv.base, `/m/${tok2}`, {name: ' Kettenfett  RC Zwei '});
-        assert.equal(ok.status, 303);
-        assert.equal(ok.headers.get('location'), '/manage');
-        const club = srv.store.get(CID2);
-        assert.equal(club.status, 'active');
-        assert.equal(club.name, 'Kettenfett RC Zwei');
-        assert.equal(srv.store.get(CID).name, 'Kettenfett RC');
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('first use: a pending club whose starter is gone opens nothing', async () => {
-    const srv = await setup();
-    try {
-        const tok = seedPending(srv.store, START);
-        srv.store.change(CID, c => {
-            c.startedBy = null;
-        });
-        const res = await post(srv.base, `/m/${tok}`);
-        assert.equal(res.status, 404);
-        assert.equal(res.headers.get('set-cookie'), null);
-        assert.match(await res.text(), /action="\/signin"/);
-        assert.equal(srv.store.getAny(CID).status, 'pending');
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('first use: no room for new clubs', async () => {
-    const srv = await setup({env: {...ENV, MAX_CIRCLES: '1'}});
-    try {
-        const tok1 = seedPending(srv.store, START);
-        const tok2 = seedPending(srv.store, START, {id: CID2, name: 'Spokesmen CC'});
-        await activate(srv, tok1);
-        const res = await post(srv.base, `/m/${tok2}`);
-        assert.equal(res.status, 503);
-        assert.equal(res.headers.get('set-cookie'), null);
-        assert.match(textOf(await res.text()), /The server has no room for new clubs right now\./);
-        assert.equal(srv.store.getAny(CID2).status, 'pending');
+        // GET, POST, and a POST with a name (the name page of before): the Sign in page with the reason
+        const gone = async when => {
+            for (const [what, res] of [['GET', await get(srv.base, `/m/${tok}`)], ['POST', await post(srv.base, `/m/${tok}`)],
+                ['POST with a name', await post(srv.base, `/m/${tok}`, {name: 'Kettenfett RC Zwei'})]]) {
+                assert.equal(res.status, 404, `${when} ${what}`);
+                assert.equal(res.headers.get('set-cookie'), null, `${when} ${what}: no cookie`);
+                const body = await res.text();
+                assert.match(body, /<h1>Sign in<\/h1>/, `${when} ${what}`);
+                assert.ok(textOf(body).includes('This link is no longer valid.'), `${when} ${what}: ${textOf(body)}`);
+                assert.match(body, /<form class="stack" method="post" action="\/signin">/, `${when} ${what}`);
+                assert.doesNotMatch(body, /action="\/m\//, `${when} ${what}: no button that starts it`);
+            }
+            await settle();
+            assert.deepEqual(srv.mailer.sent, [], `${when}: no mail`);
+        };
+        await gone('pending');
+        assert.deepEqual(srv.store.getAny(CID), club, 'the club still pending, its link as it was');
+        assert.equal(clubJson(srv.server.db, CID), row, 'nothing written');
+        assert.deepEqual(srv.store.person(LENA), lena, 'its starter still unconfirmed, without a device');
+        // the sweep takes it within 24 hours; its link then answers the same
+        srv.clock.now = START + TOKEN_MS + 1000;
+        srv.store.sweep();
+        assert.equal(srv.store.getAny(CID), null);
+        await gone('swept');
     } finally {
         await srv.stop();
     }
@@ -485,7 +381,8 @@ test('a refused mail stores no confirmation', async () => {
 
 
 test('a confirmation without mail', async () => {
-    const plain = await startServer({clock: {now: START}});
+    const clock = {now: START};
+    const plain = {...await startServer({clock}), clock};
     STORES.set(plain.base, plain.store);
     try {
         assert.equal(plain.server.mailer, null);
@@ -505,14 +402,14 @@ test('same origin for every POST', async () => {
     try {
         const tok = seedPending(srv.store, START);
         const cookie = await activate(srv, tok);
-        for (const p of [`/m/${tok}`, '/account/device/end-others', '/manage/logout', '/register']) {
-            const res = await post(srv.base, p, {...REG, name: 'Spokesmen CC', email: 'captain@example.org'}, {cookie, site: 'cross-site'});
+        for (const p of [`/m/${tok}`, '/account/device/end-others', '/manage/logout', '/new-club']) {
+            const res = await post(srv.base, p, {name: 'Spokesmen CC', tz: 'Europe/Berlin', riders: 'on', email: 'captain@example.org'}, {cookie, site: 'cross-site'});
             assert.equal(res.status, 403, p);
             assert.equal(res.headers.get('set-cookie'), null, p);
         }
         await settle();
         assert.equal(srv.mailer.sent.length, 0);
-        assert.equal(srv.store.pendingCount(), 0, 'no club registered cross-site');
+        assert.deepEqual([srv.store.activeCount(), srv.store.pendingCount()], [1, 0], 'no club registered cross-site');
         assert.equal((await get(srv.base, '/manage', cookie)).status, 200, 'still signed in');
     } finally {
         await srv.stop();
@@ -726,40 +623,16 @@ test('POST-only routes: a GET of /switch, /logout-all and /manage/logout is 405 
 });
 
 
-// ---- registration and privacy (Task 4) ----
+// ---- the privacy page (Task 4); /register of before (register-simple: Sign in, then Register a club) ----
 
+// What the register form of before sent.
 const REG = {name: 'Kettenfett RC', person: 'Lena', email: 'captain@example.org', tz: 'Europe/Berlin', riders: 'on'};
-const DONE = 'Check your inbox. The link works for 24 hours.';
-const CLOSED = 'Registration is closed.';
-const RIDERS_TEXT = 'I will tell my riders that their Zwift IDs and names are in the plans.';
-const CONFIRM_SENTENCES = [
-    'Open it within 24 hours, on the device you plan on: it starts the club and signs in that device, once.',
-    'Your other devices sign in with a mail to this address.',
-    'Not you? Ignore this mail; nothing is kept after 24 hours.',
-];
-
-const without = (o, k) => Object.fromEntries(Object.entries(o).filter(([key]) => key !== k));
-
-// A register POST; the work after the answer has run when it returns.
-async function register(srv, form = {}, opts = {}) {
-    const res = await post(srv.base, '/register', {...REG, ...form}, opts);
-    const body = await res.text();
-    await settle();
-    return {status: res.status, body, text: textOf(body)};
-}
-
-// Pending clubs straight into the store (made-up ids), each with its own starter and address.
-function seedPendingMany(store, n, now) {
-    for (let i = 0; i < n; i++) {
-        seedPending(store, now, {id: randomId(10), name: `Seeded ${i} CC`, email: `seed${i}@example.org`});
-    }
-}
 
 
-test('register and privacy pages: neutral title, headers, no scripts', async () => {
+test('/signin and privacy pages: neutral title, headers, no scripts', async () => {
     const srv = await setup();
     try {
-        for (const p of ['/register', '/privacy']) {
+        for (const p of ['/signin', '/privacy']) {
             const res = await get(srv.base, p);
             const body = await res.text();
             assert.equal(res.status, 200, p);
@@ -770,438 +643,25 @@ test('register and privacy pages: neutral title, headers, no scripts', async () 
             assert.equal(res.headers.get('content-security-policy'), SEC_HEADERS['Content-Security-Policy'], p);
             assert.equal(res.headers.get('cache-control'), 'no-store', p);
             assert.doesNotMatch(body, /<script/i, p);
-            // register in the narrow column, privacy in the wide one (its table)
+            // sign in in the narrow column, privacy in the wide one (its table)
             assert.match(body, p === '/privacy' ? /<main class="page wide" id="main">/ : /<main class="page narrow" id="main">/, p);
         }
-        const res = await post(srv.base, '/register', REG);
-        assert.match(res.headers.get('content-type'), /^text\/html; charset=utf-8$/);
-        assert.match(await res.text(), /<title>Paceline<\/title>/);
+        // /register of before (a bookmark, a form left open at the deploy): Sign in, whatever the
+        // method; nothing stored, no mail, nothing counted
+        for (const method of ['GET', 'HEAD', 'POST', 'PUT']) {
+            const res = method === 'POST' ? await post(srv.base, '/register', REG)
+                : await fetch(`${srv.base}/register`, {method, redirect: 'manual'});
+            assert.equal(res.status, 303, method);
+            assert.equal(res.headers.get('location'), '/signin', method);
+            assert.equal(res.headers.get('set-cookie'), null, method);
+            assert.equal(await res.text(), '', method);
+        }
         await settle();
-        linksOf(srv.mailer);
+        assert.deepEqual(srv.mailer.sent, [], 'no mail');
+        assert.deepEqual([srv.store.people(), srv.store.pending(), srv.store.active()], [[], [], []], 'nothing stored');
+        assert.deepEqual([rows(srv.server.db, 'SELECT pid FROM people'), rows(srv.server.db, 'SELECT cid FROM clubs')], [[], []], 'nor in paceline.db');
+        assert.deepEqual([srv.server.web.lost.size(), srv.server.web.newClubs.size()], [0, 0], 'counted for no client');
         assert.equal((await post(srv.base, '/privacy')).status, 405);
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('register: the form', async () => {
-    const srv = await setup();
-    try {
-        const body = await (await get(srv.base, '/register')).text();
-        assert.ok(body.includes(RIDERS_TEXT), 'the checkbox text verbatim');
-        assert.match(body, /<form class="stack" method="post" action="\/register">/);
-        assert.match(body, /<input type="text" name="name"[^>]* required/);
-        assert.match(body, /<label class="field">Your name <span class="hint">The other people of your club see it\.<\/span><input type="text" name="person" value="" maxlength="60" required autocomplete="name"><\/label>/);
-        assert.ok(body.indexOf('name="name"') < body.indexOf('name="person"') && body.indexOf('name="person"') < body.indexOf('name="email"'), 'club name, your name, address');
-        assert.ok(textOf(body).includes('We mail a link to your address. Open it and press the button to start the club.'));
-        assert.match(body, /<input type="email" name="email"[^>]* required/);
-        assert.match(body, /<input type="checkbox" name="riders" required>/);
-        assert.match(body, /<select name="tz" required>/);
-        assert.match(body, /<option value="Europe\/Berlin" selected>Europe\/Berlin<\/option>/);
-        assert.equal(body.match(/ selected>/g).length, 1);
-        assert.match(body, /<option value="UTC">UTC<\/option>/, 'UTC for clubs with WTRL/ZRL times');
-        assert.match(body, /<a class="uplink" href="\/privacy">/);
-    } finally {
-        await srv.stop();
-    }
-    // a server zone that the runtime's list leaves out is still offered, and preselected
-    const kolkata = await setup({env: {...ENV, PACELINE_TZ: 'Asia/Kolkata'}});
-    try {
-        const body = await (await get(kolkata.base, '/register')).text();
-        assert.match(body, /<option value="Asia\/Kolkata" selected>/);
-    } finally {
-        await kolkata.stop();
-    }
-});
-
-
-test('register: a new address gets a pending club and a pending person (confirmedAt null) and the confirm mail', async () => {
-    const srv = await setup();
-    try {
-        const res = await postWithHostBody(srv.base, '/register', REG, 'evil.example.org');
-        await settle();
-        assert.equal(res.status, 200);
-        assert.match(textOf(res.body), new RegExp(DONE.replace(/\./g, '\\.')));
-        assert.equal(srv.mailer.sent.length, 1);
-        const [m] = srv.mailer.sent;
-        assert.equal(m.subject, 'Paceline: confirm your club Kettenfett RC');
-        assert.equal(m.kind, 'confirm-club');
-        assert.equal(m.budget, 'new');
-        assert.equal(m.to, 'captain@example.org');
-        assert.match(m.text, /https:\/\/ttt-beta\.example\.org\/m\/[A-Za-z0-9_-]{22}/);
-        assert.doesNotMatch(m.text, /evil/);
-        assert.equal(m.text.match(/https?:\/\/\S+/g).length, 1);
-        // the HTML part (mail-content.mjs): the same link as the button
-        const link = m.text.match(/https?:\/\/\S+/)[0];
-        assert.ok(m.html.includes(`<a class="pl-btn-a" href="${link}"`), 'the link as the button');
-        for (const sentence of CONFIRM_SENTENCES) {
-            assert.ok(m.text.includes(sentence), sentence);
-        }
-        assert.doesNotMatch(m.text, /link for good|bookmark|plan makers/, 'the link works once: nothing to keep');
-        const [tok] = linksOf(srv.mailer);
-
-        const pending = srv.store.pending();
-        assert.equal(pending.length, 1);
-        const [c] = pending;
-        assert.equal(srv.store.activeCount(), 0);
-        assert.deepEqual({name: c.name, tz: c.tz, status: c.status, createdAt: c.createdAt},
-            {name: 'Kettenfett RC', tz: 'Europe/Berlin', status: 'pending', createdAt: new Date(START).toISOString()});
-        assert.equal(Object.hasOwn(c, 'email') || Object.hasOwn(c, 'discord'), false, 'no address and no Discord on the club');
-        assert.deepEqual(c.tokens.map(tk => [tk.kind, tk.state, tk.hash]), [['link', 'pending', tokenHash(tok)]]);
-        // the person who registered: pending (not yet confirmed), the club's Club person and starter
-        const [p] = srv.store.people();
-        assert.deepEqual({name: p.name, email: p.email, confirmedAt: p.confirmedAt, tokens: p.tokens, discord: p.discord},
-            {name: 'Lena', email: 'captain@example.org', confirmedAt: null, tokens: [], discord: null});
-        assert.equal(c.startedBy, p.id);
-        assert.deepEqual(c.members.map(m => [m.pid, m.role, m.teams]), [[p.id, 'club', []]]);
-
-        // the link opens it (Task 3)
-        const open = await get(srv.base, `/m/${tok}`);
-        assert.equal(open.status, 200);
-        assert.match(await open.text(), /Open Kettenfett RC/);
-        await activate(srv, tok);
-        assert.equal(srv.store.get(c.id).status, 'active');
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('register: an internationalized domain', async () => {
-    const srv = await setup();
-    try {
-        const res = await register(srv, {email: ' Captain@Bücher.de '});
-        assert.equal(res.status, 200);
-        assert.match(res.text, /Check your inbox\./);
-        assert.deepEqual(srv.mailer.sent.map(m => m.to), ['Captain@xn--bcher-kva.de']);
-        const [tok] = linksOf(srv.mailer);
-        assert.equal(srv.store.people()[0].email, 'Captain@xn--bcher-kva.de');
-        await activate(srv, tok);
-        // Sign in finds it under the address as typed
-        await post(srv.base, '/signin', {email: 'captain@bücher.de'});
-        await settle();
-        assert.deepEqual(srv.mailer.sent.map(m => [m.subject, m.to]),
-            [['Paceline: confirm your club Kettenfett RC', 'Captain@xn--bcher-kva.de'], ['Sign in to Paceline', 'Captain@xn--bcher-kva.de']]);
-        // a non-ASCII local part cannot be sent (no SMTPUTF8): a form message
-        const bad = await register(srv, {name: 'Spokesmen CC', email: 'kapitän@example.org'});
-        assert.equal(bad.status, 400);
-        assert.match(bad.text, /Enter an e-mail address/);
-        assert.equal(srv.mailer.sent.length, 2);
-        assert.equal(srv.store.people().length, 1);
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('register: the checkbox and the fields are required; "Your name" is required (1 to 60)', async () => {
-    const srv = await setup();
-    try {
-        const cases = [
-            [without(REG, 'riders'), /Tick the box/],
-            [without(REG, 'person'), /Your name: 1 to 60 characters\./],
-            [{...REG, person: '   '}, /Your name: 1 to 60 characters\./],
-            [{...REG, person: 'L'.repeat(61)}, /Your name: 1 to 60 characters\./],
-            [{...REG, email: 'nope'}, /Enter an e-mail address/],
-            [{...REG, tz: 'Mars/Base'}, /Choose a time zone from the list\./],
-            [{...REG, name: 'K'}, /Use 2 to 60 characters/],
-            [{...REG, email: '"><script>alert(1)</script>@example.org'}, /Enter an e-mail address/],
-        ];
-        // each from its own client address: invalid posts count against the per-client limit too
-        for (const [i, [form, message]] of cases.entries()) {
-            const res = await post(srv.base, '/register', form, {xff: `203.0.113.${50 + i}`});
-            const body = await res.text();
-            assert.equal(res.status, 400, JSON.stringify(form));
-            assert.match(textOf(body), message);
-            assert.doesNotMatch(body, /<script/i);
-            assert.match(body, /<form class="stack" method="post" action="\/register">/, 'the form again');
-            assert.ok(body.includes(RIDERS_TEXT));
-        }
-        await settle();
-        // what was typed comes back (from another client address: invalid posts count against the limit)
-        const again = await (await post(srv.base, '/register', {...REG, tz: 'Europe/London', email: 'nope'}, {xff: '203.0.113.20'})).text();
-        assert.match(again, /<input type="text" name="name" value="Kettenfett RC"/);
-        assert.match(again, /<input type="text" name="person" value="Lena"/);
-        assert.match(again, /<input type="email" name="email" value="nope"/);
-        assert.match(again, /<option value="Europe\/London" selected>/);
-        assert.match(again, /<input type="checkbox" name="riders" required checked>/);
-        await settle();
-        assert.equal(srv.mailer.sent.length, 0);
-        assert.equal(srv.store.pendingCount(), 0);
-        assert.deepEqual(srv.store.people(), []);
-        // one name of 60 characters goes, trimmed
-        const sixty = await register(srv, {person: ` ${'L'.repeat(60)} `}, {xff: '203.0.113.21'});
-        assert.equal(sixty.status, 200);
-        assert.equal(srv.store.people()[0].name, 'L'.repeat(60));
-        linksOf(srv.mailer);
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('register: name keys', async () => {
-    const srv = await setup();
-    try {
-        srv.store.create(activeClub({id: CID}));
-        const taken = await register(srv, {name: 'KETTENFETT R.C.', email: 'other@example.org'});
-        assert.equal(taken.status, 409);
-        assert.match(taken.text, /This name is taken\. Choose another\./);
-        assert.match(taken.body, /<input type="text" name="name" value="KETTENFETT R\.C\."/);
-
-        const cyrillic = await register(srv, {name: 'Kettenfеtt RC', email: 'other@example.org'});
-        assert.equal(cyrillic.status, 400);
-        assert.match(cyrillic.text, /Use 2 to 60 characters, in Latin letters or digits\./);
-
-        srv.store.create(activeClub({id: CID2, name: 'Spokesmen CC'}));
-        srv.store.trash(CID2);
-        const trashed = await register(srv, {name: 'spokesmen cc', email: 'other@example.org'});
-        assert.equal(trashed.status, 409);
-        assert.match(trashed.text, /This name is taken\./);
-
-        // a field error comes before the taken name
-        const both = await register(srv, {name: 'Kettenfett RC', email: 'nope'});
-        assert.equal(both.status, 400);
-        assert.equal(srv.mailer.sent.length, 0);
-        assert.equal(srv.store.pendingCount(), 0);
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('register limits are silent', async () => {
-    const srv = await setup();
-    try {
-        // 5 POSTs an hour per client address, whatever they hold: 3 clubs (the most one address
-        // starts a day), then two with a taken name (409), and the 6th gets the neutral answer even
-        // though its name is taken: only the per-address limit answers that way.
-        srv.store.create(activeClub({id: 'q2w3e4r5t6', name: 'Taken CC'}));
-        const first = await register(srv, {name: 'Club 1', email: 'c1@example.org'}, {xff: '203.0.113.7'});
-        assert.equal(first.status, 200);
-        assert.match(first.text, /Check your inbox\. The link works for 24 hours\./);
-        for (let i = 2; i <= 3; i++) {
-            srv.clock.now += 60000;
-            const res = await register(srv, {name: `Club ${i}`, email: `c${i}@example.org`}, {xff: '203.0.113.7'});
-            assert.equal(res.body, first.body, `POST ${i}: the same answer`);
-        }
-        for (let i = 4; i <= 5; i++) {
-            const res = await register(srv, {name: 'Taken CC', email: `c${i}@example.org`}, {xff: '203.0.113.7'});
-            assert.equal(res.status, 409, `POST ${i}`);
-        }
-        const sixth = await register(srv, {name: 'Taken CC', email: 'c6@example.org'}, {xff: '203.0.113.7'});
-        assert.equal(sixth.status, 200);
-        assert.equal(sixth.body, first.body, 'the 6th POST: the same answer');
-        assert.equal(srv.mailer.sent.length, 3);
-        assert.equal(srv.store.pendingCount(), 3);
-        // the limit is per client address
-        const other = await register(srv, {name: 'Club 7', email: 'c7@example.org'}, {xff: '203.0.113.8'});
-        assert.equal(other.body, first.body);
-        assert.equal(srv.mailer.sent.length, 4);
-        // and over an hour later the first address is checked again (a taken name: 409)
-        srv.clock.now = START + 3600000 + 1;
-        assert.equal((await register(srv, {name: 'Taken CC', email: 'c8@example.org'}, {xff: '203.0.113.7'})).status, 409);
-
-        // 20 pending clubs: the 21st gets the same answer and no mail
-        seedPendingMany(srv.store, 19 - srv.store.pendingCount(), srv.clock.now);
-        assert.equal(srv.store.pendingCount(), 19);
-        await register(srv, {name: 'Twentieth CC', email: 'c20@example.org'}, {xff: '203.0.113.10'});
-        assert.equal(srv.store.pendingCount(), 20);
-        assert.equal(srv.mailer.sent.length, 5);
-        const people = srv.store.people().length;
-        const over = await register(srv, {name: 'Twentyfirst CC', email: 'c21@example.org'}, {xff: '203.0.113.11'});
-        assert.equal(over.status, 200);
-        assert.equal(over.body, first.body);
-        assert.equal(srv.mailer.sent.length, 5);
-        assert.equal(srv.store.pendingCount(), 20);
-        assert.equal(srv.store.people().length, people, 'no person either');
-        linksOf(srv.mailer);
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('Review Focus 4: register with CAPTAIN@example.org (Lena\'s address in another case) gets the account-exists mail and no club; the answer is byte for byte the neutral one', async () => {
-    const srv = await setup();
-    try {
-        const neutral = await register(srv, {name: 'Club 1', email: 'c1@example.org'}, {xff: '203.0.113.30'});
-        linksOf(srv.mailer);
-        srv.store.createPerson(newPerson({id: LENA, name: 'Lena', email: 'captain@example.org', now: START, confirmed: true}));
-        const pending = srv.store.pendingCount();
-        const people = srv.store.people().length;
-        const res = await register(srv, {name: 'Sprockets CC', person: 'Someone', email: 'CAPTAIN@example.org'}, {xff: '203.0.113.31'});
-        assert.equal(res.status, 200);
-        assert.equal(res.body, neutral.body, 'the page never tells whether an address has an account');
-        assert.equal(srv.store.pendingCount(), pending, 'no club');
-        assert.equal(srv.store.people().length, people, 'no second person');
-        assert.equal(srv.store.person(LENA).name, 'Lena', 'her account unchanged');
-        assert.equal(srv.mailer.sent.length, 2);
-        const m = srv.mailer.sent[1];
-        assert.deepEqual({kind: m.kind, to: m.to, budget: m.budget}, {kind: 'account-exists', to: 'captain@example.org', budget: 'new'});
-        assert.ok(m.text.includes('You already have a Paceline account: sign in and start the club with New club'), m.text);
-        assert.ok(m.text.includes('https://ttt-beta.example.org/signin'), 'the Sign in page');
-        assert.doesNotMatch(m.text, /\/m\/|\/t\/|\/s\//, 'no token');
-        // C1: it counts for the client's 3 a day like a club, so the third club after it is not
-        // started (else a client could tell an account from no account by its own addresses)
-        for (let i = 2; i <= 4; i++) {
-            await register(srv, {name: `Club ${i}`, email: `c${i}@example.org`}, {xff: '203.0.113.31'});
-        }
-        assert.equal(srv.store.pendingCount(), pending + 2);
-        linksOf(srv.mailer);
-        // and over the client's 3 a day the address with an account gets nothing either
-        const before = srv.mailer.sent.length;
-        const over = await register(srv, {name: 'Sprockets CC', email: 'captain@example.org'}, {xff: '203.0.113.31'});
-        assert.equal(over.body, neutral.body);
-        assert.equal(srv.mailer.sent.length, before, 'no account-exists mail beyond the limit');
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('C1: the client limit answers the same for an address with and without an account (no probing)', async () => {
-    const srv = await setup();
-    try {
-        srv.store.createPerson(newPerson({id: LENA, name: 'Lena', email: 'captain@example.org', now: START, confirmed: true}));
-        // a client registers a probe address, then its own three: what it sees must not depend on
-        // whether the probe address has an account
-        const run = async (probe, xff) => {
-            await register(srv, {name: `Probe ${xff.slice(-2)} CC`, email: probe}, {xff});
-            const mine = [];
-            for (let i = 1; i <= 3; i++) {
-                const to = `own${xff.slice(-2)}${i}@example.org`;
-                const before = srv.mailer.sent.length;
-                await register(srv, {name: `Own ${xff.slice(-2)} ${i} CC`, email: to}, {xff});
-                mine.push(srv.mailer.sent.length > before);
-            }
-            return mine;
-        };
-        const withAccount = await run('captain@example.org', '203.0.113.61');
-        const without = await run('nobody@example.org', '203.0.113.62');
-        assert.deepEqual(withAccount, [true, true, false]);
-        assert.deepEqual(without, withAccount);
-        linksOf(srv.mailer);
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('C2: register with the address of a person never confirmed takes it over: its pending clubs go, the new club is its, the confirm mail goes; counted per client', async () => {
-    const srv = await setup();
-    try {
-        // someone registered Spokesmen CC with Lena's address; she never confirmed it
-        const stale = seedPending(srv.store, START, {id: CID2, name: 'Spokesmen CC'});
-        assert.equal(srv.store.person(LENA).confirmedAt, null);
-        const res = await register(srv, {name: 'Kettenfett RC', person: 'Lena Rad', email: 'Captain@Example.org'}, {xff: '203.0.113.70'});
-        assert.equal(res.status, 200);
-        assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to]), [['confirm-club', 'captain@example.org']], 'the confirm mail, no account-exists');
-        const [tok] = linksOf(srv.mailer);
-        assert.equal(srv.store.getAny(CID2), null, 'the stale pending club went');
-        assert.equal((await get(srv.base, `/m/${stale}`)).status, 404, 'its link with it');
-        const [club] = srv.store.pending();
-        assert.equal(club.name, 'Kettenfett RC');
-        assert.equal(club.startedBy, LENA, 'the same person');
-        assert.deepEqual(club.members.map(m => [m.pid, m.role]), [[LENA, 'club']]);
-        assert.deepEqual(srv.store.people().map(p => [p.id, p.name, p.email, p.confirmedAt]), [[LENA, 'Lena Rad', 'captain@example.org', null]]);
-        assert.equal(srv.server.web.newClubs.size(), 1, 'counted for the client');
-        // the link starts it and confirms her
-        const cookie = await activate(srv, tok);
-        assert.equal(await clubShown(srv, cookie), 'Kettenfett RC');
-        assert.ok(srv.store.person(LENA).confirmedAt);
-        // now confirmed: the next Register with her address gets account-exists, nothing else
-        await register(srv, {name: 'Rollers CC', email: 'captain@example.org'}, {xff: '203.0.113.71'});
-        assert.equal(srv.mailer.sent.at(-1).kind, 'account-exists');
-        assert.equal(srv.store.pendingCount(), 0);
-        // a refused confirm mail of a takeover: the new club goes, and the person with it
-        const stale2 = seedPending(srv.store, START, {id: 'p2r5t8v1w3', name: 'Rollbahn Racing', email: 'second@example.org'});
-        TOKENS.add(stale2);
-        srv.mailer.refuse = true;
-        await register(srv, {name: 'Draft Dodgers', email: 'second@example.org'}, {xff: '203.0.113.72'});
-        assert.equal(srv.store.getAny('p2r5t8v1w3'), null);
-        assert.deepEqual(srv.store.pending(), []);
-        assert.equal(srv.store.person(TOM), null);
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-// M4 (final review): Register takes over only a never-confirmed person that is in pending clubs
-// alone. One that an active or a trashed club lists (an import can leave such a person) counts as an
-// account: the account-exists mail, and nothing changes (its pending club stays, its name too).
-test('M4: register with the address of a never-confirmed person in an active or a trashed club: account-exists, no takeover', async () => {
-    for (const where of ['active', 'trashed']) {
-        const srv = await setup();
-        try {
-            const club = newClub({id: CID, name: 'Kettenfett RC', tz: 'Europe/Berlin', now: START, startedBy: LENA});
-            club.status = 'active';
-            club.confirmedAt = new Date(START).toISOString();
-            addMember(club, LENA, {role: 'club'}, START);
-            srv.store.changeTogether({person: newPerson({id: LENA, name: 'Lena', email: 'captain@example.org', now: START}), club}, () => {});
-            if (where === 'trashed') {
-                srv.store.trash(CID);
-            }
-            seedPending(srv.store, START, {id: CID2, name: 'Spokesmen CC'});
-            assert.equal(srv.store.person(LENA).confirmedAt, null, where);
-            const before = personJson(srv.server.db, LENA);
-            const res = await register(srv, {name: 'Rollers CC', person: 'Lena Rad', email: 'Captain@Example.org'}, {xff: '203.0.113.80'});
-            assert.equal(res.status, 200, where);
-            assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to]), [['account-exists', 'captain@example.org']], where);
-            assert.deepEqual(srv.store.pending().map(c => c.id), [CID2], `${where}: her pending club stays, no new one`);
-            assert.equal(personJson(srv.server.db, LENA), before, `${where}: the person is unchanged`);
-            if (where === 'active') {
-                assert.deepEqual(srv.store.get(CID).members.map(m => m.pid), [LENA]);
-            }
-        } finally {
-            await srv.stop();
-        }
-    }
-});
-
-
-test('register: at most 3 new clubs per client address and day', async () => {
-    const srv = await setup();
-    try {
-        const first = await register(srv, {name: 'Club 1', email: 'c1@example.org'}, {xff: '203.0.113.7'});
-        for (let i = 2; i <= 4; i++) {
-            srv.clock.now += 60000;
-            const res = await register(srv, {name: `Club ${i}`, email: `c${i}@example.org`}, {xff: '203.0.113.7'});
-            assert.equal(res.status, 200);
-            assert.equal(res.body, first.body, `POST ${i}: the same answer`);
-        }
-        assert.equal(srv.store.pendingCount(), 3);
-        assert.equal(srv.mailer.sent.length, 3);
-        // another client address is not affected
-        await register(srv, {name: 'Club 5', email: 'c5@example.org'}, {xff: '203.0.113.8'});
-        assert.equal(srv.store.pendingCount(), 4);
-        // a day after the first one, that address may start a club again (the hourly windows allow it)
-        srv.clock.now = START + 24 * 3600000;
-        await register(srv, {name: 'Club 6', email: 'c6@example.org'}, {xff: '203.0.113.7'});
-        assert.equal(srv.mailer.sent.length, 5);
-        linksOf(srv.mailer);
-        // the address is kept in memory only, never in a club file
-        for (const c of srv.store.pending()) {
-            assert.doesNotMatch(JSON.stringify(c), /203\.0\.113/);
-        }
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('register: a refused mail does not count against the address', async () => {
-    const srv = await setup({refuse: true});
-    try {
-        for (let i = 1; i <= 3; i++) {
-            await register(srv, {name: `Club ${i}`, email: `c${i}@example.org`}, {xff: '203.0.113.7'});
-        }
-        srv.mailer.refuse = false;
-        await register(srv, {name: 'Club 4', email: 'c4@example.org'}, {xff: '203.0.113.7'});
-        assert.equal(srv.store.pendingCount(), 1);
-        linksOf(srv.mailer);
     } finally {
         await srv.stop();
     }
@@ -1211,142 +671,23 @@ test('register: a refused mail does not count against the address', async () => 
 test('rate-limit counters go once their windows have passed', async () => {
     const srv = await setup();
     try {
-        await register(srv, {}, {xff: '203.0.113.7'});
+        const cookie = await activate(srv, seedPending(srv.store, START));
+        const club = await post(srv.base, '/new-club', {name: 'Spokesmen CC', tz: 'Europe/Berlin', riders: 'on'}, {cookie, xff: '203.0.113.7'});
+        assert.equal(club.status, 303, 'Register a club');
         await post(srv.base, '/signin', {email: 'nobody@example.org'}, {xff: '203.0.113.7'});
         await settle();
-        linksOf(srv.mailer);
         const {web} = srv.server;
-        assert.deepEqual([web.register.size(), web.lost.size(), web.newClubs.size()], [1, 1, 1]);
+        assert.deepEqual([web.lost.size(), web.newClubs.size()], [1, 1]);
         srv.clock.now = START + 24 * 3600000 - 1;
         srv.server.sweepLimits();
-        assert.deepEqual([web.register.size(), web.lost.size(), web.newClubs.size()], [1, 1, 1], 'inside the day');
+        assert.deepEqual([web.lost.size(), web.newClubs.size()], [1, 1], 'inside the day');
         srv.clock.now = START + 24 * 3600000;
         const sweeps = srv.mailer.sweeps;
         srv.server.sweepLimits();
-        assert.deepEqual([web.register.size(), web.lost.size(), web.newClubs.size()], [0, 0, 0]);
+        assert.deepEqual([web.lost.size(), web.newClubs.size()], [0, 0]);
         assert.equal(srv.mailer.sweeps, sweeps + 1, 'the mailer\'s counters are swept too');
     } finally {
         await srv.stop();
-    }
-});
-
-
-test('register: a refused confirm mail leaves neither the club nor the person', async () => {
-    const srv = await setup({refuse: true});
-    try {
-        const res = await register(srv);
-        assert.equal(res.status, 200);
-        assert.match(res.text, /Check your inbox\. The link works for 24 hours\./);
-        assert.equal(srv.store.pendingCount(), 0);
-        assert.equal(srv.mailer.sent.length, 0);
-        assert.deepEqual(srv.store.pending(), []);
-        assert.deepEqual(srv.store.people(), []);
-        assert.deepEqual(rows(srv.server.db, 'SELECT pid FROM people'), [], 'nor in paceline.db');
-        assert.deepEqual(rows(srv.server.db, 'SELECT cid FROM clubs'), []);
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('register: person and club in one write: paceline.db refusing the club row leaves no person either', async () => {
-    const srv = await setup();
-    try {
-        const logged = captured.length;
-        const undo = refuseWrites(srv.server.db, 'clubs', ['INSERT']);
-        let res;
-        try {
-            res = await register(srv);
-        } finally {
-            undo();
-        }
-        assert.equal(res.status, 200);
-        assert.deepEqual(rows(srv.server.db, 'SELECT pid FROM people'), [], 'no person row');
-        assert.deepEqual(rows(srv.server.db, 'SELECT cid FROM clubs'), []);
-        assert.deepEqual([srv.store.people(), srv.store.pending()], [[], []], 'nor in memory');
-        assert.equal(srv.mailer.sent.length, 0);
-        assert.equal(captured.slice(logged).length, 1, 'one log line');
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('register: a failed write after the answer', async () => {
-    const srv = await setup();
-    try {
-        const together = srv.store.changeTogether;
-        srv.store.changeTogether = () => {
-            throw new ClubError('too-big');
-        };
-        const logged = captured.length;
-        const res = await register(srv);
-        assert.equal(res.status, 200);
-        assert.match(res.text, /Check your inbox\. The link works for 24 hours\./);
-        assert.deepEqual(captured.slice(logged), ['paceline-server: register: too-big']);
-        assert.equal(srv.mailer.sent.length, 0, 'no mail carries a link that was never stored');
-        srv.store.changeTogether = together;
-    } finally {
-        await srv.stop();
-    }
-});
-
-
-test('register: closed', async () => {
-    const srv = await setup({env: {...ENV, REGISTRATION: 'closed'}});
-    try {
-        const page1 = await get(srv.base, '/register');
-        const body1 = await page1.text();
-        assert.equal(page1.status, 200);
-        assert.match(textOf(body1), /Registration is closed\./);
-        assert.doesNotMatch(body1, /<form/);
-        const res = await register(srv);
-        assert.equal(res.status, 200);
-        assert.match(res.text, /Registration is closed\./);
-        assert.equal(srv.mailer.sent.length, 0);
-        assert.equal(srv.store.pendingCount(), 0);
-
-        // the admin switch (the registration setting) wins over REGISTRATION
-        srv.store.setRegistration('open');
-        assert.match(await (await get(srv.base, '/register')).text(), /<form class="stack" method="post" action="\/register">/);
-        const open = await register(srv);
-        assert.match(open.text, /Check your inbox\./);
-        assert.equal(srv.mailer.sent.length, 1);
-        linksOf(srv.mailer);
-    } finally {
-        await srv.stop();
-    }
-    const switched = await setup();
-    try {
-        switched.store.setRegistration('closed');
-        assert.match(textOf(await (await get(switched.base, '/register')).text()), new RegExp(CLOSED.replace('.', '\\.')));
-        assert.match((await register(switched)).text, /Registration is closed\./);
-        assert.equal(switched.mailer.sent.length, 0);
-    } finally {
-        await switched.stop();
-    }
-    // no room for new clubs
-    const full = await setup({env: {...ENV, MAX_CIRCLES: '1'}});
-    try {
-        full.store.create(activeClub({id: CID}));
-        assert.match((await register(full, {name: 'Spokesmen CC'})).text, /Registration is closed\./);
-        assert.equal(full.mailer.sent.length, 0);
-    } finally {
-        await full.stop();
-    }
-    // without mail
-    const plain = await startServer({clock: {now: START}});
-    try {
-        assert.equal(plain.server.mailer, null);
-        const body = await (await get(plain.base, '/register')).text();
-        assert.match(textOf(body), /Registration is closed\./);
-        assert.doesNotMatch(body, /<form/);
-        const res = await post(plain.base, '/register', REG);
-        assert.match(textOf(await res.text()), /Registration is closed\./);
-        await settle();
-        assert.equal(plain.store.pendingCount(), 0);
-    } finally {
-        await plain.stop();
     }
 });
 
@@ -1390,7 +731,7 @@ test('privacy page', async () => {
         assert.doesNotMatch(text, /400 days|the links of up to 5 clubs/);
         // the sign-in cookies: the code's page, the trip to Discord or Google
         assert.match(text, /__Host-pl_ask holds a random value while this browser signs in by mail, so that only the page that asked can take the code; it goes when the browser closes\./);
-        assert.match(text, /__Host-pl_dc holds a random value for at most 10 minutes on the way to Discord or Google and back\./);
+        assert.match(text, /__Host-pl_dc holds a random value for at most 10 minutes on the way to Discord or Google and back, and another for at most 10 minutes on the Create account page after it\./);
         // and the flash after an action
         assert.match(text, /__Host-pl_flash carries the id of a one-line message after an action for up to 5 minutes/);
         assert.match(body, /<h2>Cookies<\/h2>/);
@@ -1479,25 +820,51 @@ test('privacy page: what the mod sends, the lookup by Zwift ID, where data is pr
 });
 
 
-test('privacy: the account, its devices, Discord and Google (captain accounts)', async () => {
+test('privacy: the account, its devices, Discord and Google (captain accounts; register-simple: a section each, Google first)', async () => {
     const srv = await setup({env: ENV});
     try {
         const body = await (await get(srv.base, '/privacy')).text();
         const text = textOf(body).replaceAll('&#39;', "'");
         // the account's rows, in this order
-        assert.match(body, /<tr><td>Your account&#39;s name and e-mail address<\/td><td>The operator; you, the address masked\. Never in the answers to Paceline or on public pages\.<\/td><td>until the account is deleted, or 30 days after it is in no club and its last sign-in has ended<\/td><\/tr>\n<tr><td>Your account&#39;s signed-in devices: label, signed in, last used \(the label names the browser and system, such as Chrome on Mac, read from the browser; only a hash of the sign-in is stored, its token stays in the browser&#39;s cookie\)<\/td><td>You, in your account<\/td><td>until ended, or 30 days without a visit<\/td><\/tr>\n<tr><td>With Discord: the Discord user ID linked to your account, and its date<\/td><td>The operator; you see since when it is linked, not the ID<\/td><td>until removed or the account is deleted<\/td><\/tr>\n<tr><td>With Google: the Google account ID \(its &quot;sub&quot;\) linked to your account, and its date<\/td><td>The operator; you see since when it is linked, not the ID<\/td><td>until removed or the account is deleted<\/td><\/tr>\n<tr><td>Plans and their versions/);
-        // what the address read from Discord is for: kept for Register and Create account, never a way to sign in
-        assert.match(body, /<h2>Signing in with Discord<\/h2>/);
-        assert.ok(text.includes('The server keeps the user ID as the link to the captain\'s account (in the table), and the address only when you register a club or create an account with Discord: it becomes the account\'s address. Discord never signs in an account by its address, only the account it was added to, and an address that already has a Paceline account is refused there. Discord\'s name, avatar and access token are never kept.'), text);
-        assert.doesNotMatch(text, /never compared with other addresses/);
-        assert.doesNotMatch(text, /compared with the clubs|mark that Discord stays off/);
-        assert.ok(text.includes('a captain\'s name and address from the captain (or the address from Discord or Google, for a club registered or an account created with it)'));
-        // Google: what its screen says Paceline reads, what is kept and for how long, nothing else
-        assert.match(body, /<h2>Signing in with Google<\/h2>/);
-        assert.ok(text.includes('Google\'s own screen tells the captain first that Paceline reads the account\'s e-mail address.'), text);
-        assert.ok(text.includes('with its date, until it is removed or the account is deleted, and the address only when you register a club or create an account with Google: it becomes the account\'s address. Google never signs in an account by its address, only the account it was added to, and an address that already has a Paceline account is refused there. Nothing else from Google is kept: no name, picture or access token.'), text);
-        assert.ok(text.includes('a trip to Discord or Google and back (with Register with Discord or Google, the address it gave until the form is sent)'), text);
-        assert.ok(text.includes('sign-ins under way: a request by mail (the address, and hashes of its link and code)'));
+        assert.match(body, /<tr><td>Your account&#39;s name and e-mail address<\/td><td>The operator; you, in full in Your account; the Club people of each club you are in\. Never in the answers to Paceline or on public pages\.<\/td><td>until the account is deleted, or 30 days after it is in no club and its last sign-in has ended<\/td><\/tr>\n<tr><td>Your account&#39;s signed-in devices: label, signed in, last used \(the label names the browser and system, such as Chrome on Mac, read from the browser; only a hash of the sign-in is stored, its token stays in the browser&#39;s cookie\)<\/td><td>You, in your account<\/td><td>until ended, or 30 days without a visit<\/td><\/tr>\n<tr><td>With Discord: [^<]*<\/td><td>[^<]*<\/td><td>[^<]*<\/td><\/tr>\n<tr><td>With Google: [^<]*<\/td><td>[^<]*<\/td><td>[^<]*<\/td><\/tr>\n<tr><td>Plans and their versions/);
+        // Google and Discord (register-simple, Google's brand check): a section each, Google first,
+        // six labelled points in this order, the way filled in
+        const gAt = body.indexOf('<h2>Google</h2>');
+        const dAt = body.indexOf('<h2>Discord</h2>');
+        assert.ok(gAt > 0 && dAt > gAt, 'Google before Discord');
+        assert.ok(body.indexOf('<h2>When Paceline checks</h2>') < gAt && dAt < body.indexOf('<h2>Looking up a Zwift ID</h2>'), 'after the mod, before the lookup');
+        const labels = ['What we get', 'What we use it for', 'Sharing', 'Protection', 'Keeping and deleting', 'Not done'];
+        const ways = {
+            Google: 'Your Google account\'s ID (its "sub"). Each time you come back from Google also the name and e-mail address Google reports and whether Google has verified the address: we use and keep these only when you make a Paceline account with Google, and drop them otherwise. Google also offers your profile picture with the name; we never read it.',
+            Discord: 'Your Discord user ID. Each time you come back from Discord also the name (its display name, else its username) and e-mail address Discord reports and whether Discord has verified the address: we use and keep these only when you make a Paceline account with Discord, and drop them otherwise.',
+        };
+        for (const [way, get] of Object.entries(ways)) {
+            const sec = new RegExp(`<h2>${way}</h2>\\n<dl class="pv-way">([\\s\\S]*?)</dl>\\n</section>`).exec(body);
+            assert.ok(sec, way);
+            const pairs = [...sec[1].matchAll(/<dt>([^<]*)<\/dt><dd>([^<]*)<\/dd>/g)].map(m => [m[1], m[2].replaceAll('&#39;', "'").replaceAll('&quot;', '"')]);
+            assert.deepEqual(pairs.map(x => x[0]), labels, way);
+            assert.deepEqual(pairs.map(x => x[1]), [get,
+                `To recognise that ${way} account when you sign in with it, and to suggest your name and address when you make an account. A verified address you keep there needs no confirmation mail. Nothing else.`,
+                `With nobody but the processors named above. No page shows the ID, not even Your account, which shows only that ${way} is added and since when.`,
+                `HTTPS only. ${way}'s token is used once to read these details and is never stored; this browser's sign-in is kept on the server only as a hash.`,
+                `The ID until you remove ${way} in Your account, the account is deleted (by you, or as the table says) or the operator changes the account's address; backups as "How long" says. A name or address only if you kept it for your account, and then as any account's (see the table). To have it deleted, ask the contact above.`,
+                'No advertising, no selling or passing on to data brokers, no credit decisions, no training of AI or machine learning models, no use for anything but signing in and making your account.'], way);
+        }
+        for (const s of ['Google\'s token is used once', 'we never read it', 'no training of AI or machine learning models']) {
+            assert.ok(text.includes(s), s);
+        }
+        // the table's rows of the ways, and where a sign-in under way keeps what (Ruling 12, F9)
+        assert.ok(body.includes('<tr><td>With Discord: the Discord user ID added to your account, and its date</td>'
+            + '<td>The operator holds it, but no page shows it: you see that Discord is added and since when</td>'
+            + '<td>until you remove it, the account is deleted (by you, or as the row of the name and address says) or the operator changes the account&#39;s address</td></tr>\n'
+            + '<tr><td>With Google: the Google account ID (its &quot;sub&quot;) added to your account, and its date</td>'
+            + '<td>The operator holds it, but no page shows it: you see that Google is added and since when</td>'
+            + '<td>until you remove it, the account is deleted (by you, or as the row of the name and address says) or the operator changes the account&#39;s address</td></tr>'), 'the ways\' rows');
+        assert.ok(text.includes('sign-ins under way: a request by mail (the address, and hashes of its link and code; for a new account made with Google or Discord, also the name typed and that Google or Discord ID)'
+            + ' and a trip to Discord or Google and back (with Create account, that Google or Discord ID and the name and address it reported until the form is sent)'), text);
+        assert.ok(text.includes('about 24 hours; a sign-in request and its name page 15 minutes, a trip to Discord or Google with its Create account form 10 minutes'), text);
+        assert.ok(text.includes('a captain\'s name and address from the captain (or the name and address Discord or Google suggested, when kept for a new account)'), text);
+        assert.doesNotMatch(text, /Register with|register a club or add|Signing in with (Google|Discord)/);
         assert.ok(text.includes('The mail provider that sends the sign-in and confirmation mails (smtp.example.org).'));
         // nothing on the page still speaks of club links
         assert.doesNotMatch(text, /club link|People with the/);
@@ -1996,17 +1363,15 @@ test('a refused confirmation mail stores no token', async () => {
 // Lena's sign-in working in club `cid`.
 const at = (tok, cid) => `__Host-pl_me=${tok}; __Host-pl_at=${cid}`;
 
-// Kettenfett RC (CID) and Spokesmen CC (CID2), both started by Lena from their registration links on
-// one browser: her device token there.
+// Kettenfett RC (CID) and Spokesmen CC (CID2), both started by Lena (startPending), with one device
+// of hers on one browser: its token.
 async function bothClubs(srv) {
     const first = seedPending(srv.store, START);
     const second = seedPending(srv.store, START, {id: CID2, name: 'Spokesmen CC'});
-    const cookie = await activate(srv, first);
-    const res = await post(srv.base, `/m/${second}`, {}, {cookie});
-    assert.equal(res.status, 303);
-    const tok = tokenOfCookie(cookieOf(res));
-    TOKENS.add(tok);
-    assert.equal(devicesOf(srv.store).length, 1, 'one device: the second start replaced the first');
+    const tok = tokenOfCookie(await activate(srv, first));
+    assert.equal(startPending(srv, second), LENA);
+    assert.equal(devicesOf(srv.store).length, 1, 'one device');
+    assert.deepEqual(srv.store.clubsOf(LENA).map(c => c.cid).sort(), [CID, CID2].sort());
     return tok;
 }
 
@@ -2154,7 +1519,7 @@ test('the sign-in cookie in raw bytes: U+00A0 is no white space; the name twice 
         }
         // nobody: the start page itself, naming no club
         const homeText = await (await get(srv.base, '/', `__Host-pl_me=${a}; __Host-pl_me=${b}`)).text();
-        assert.match(textOf(homeText), /Register a club/);
+        assert.match(textOf(homeText), /Sign in or register/);
         assert.doesNotMatch(homeText, /Kettenfett RC|Spokesmen CC|Rollbahn Racing/);
     } finally {
         await srv.stop();
@@ -2225,67 +1590,98 @@ test('public pages: the app frame, not the plain one', async () => {
             seen.push(what);
         };
         await check('start page', await get(srv.base, '/'), 200);
-        await check('register', await get(srv.base, '/register'), 200);
-        await check('register refused', await post(srv.base, '/register', {...REG, email: 'nope'}), 400);
+        // /register of before: Sign in
+        const reg = await get(srv.base, '/register');
+        assert.deepEqual([reg.status, reg.headers.get('location')], [303, '/signin'], '/register');
         await check('sign in', await get(srv.base, '/signin'), 200);
         await check('sign-in sent', await post(srv.base, '/signin', {email: 'nobody@example.org'}), 200);
+        // a new address: its code answers with the name page
+        const asked = await post(srv.base, '/signin', {email: 'mia@example.org'});
+        await asked.text();
+        await settle();
+        const askPair = asked.headers.getSetCookie().find(l => l.startsWith('__Host-pl_ask=')).split(';')[0];
+        const code = /on the page where you asked for the link: (\d{6})/.exec(srv.mailer.sent.at(-1).text)[1];
+        TOKENS.add(code);
+        await check('create account (mail)', await post(srv.base, '/signin/code', {code}, {cookie: askPair}), 200);
         await check('privacy', await get(srv.base, '/privacy'), 200);
-        await check('bad /m link', await get(srv.base, '/m/AAAAAAAAAAAAAAAAAAAAAA'), 404);
+        const badM = await get(srv.base, '/m/AAAAAAAAAAAAAAAAAAAAAA');
+        const badMBody = await badM.text();
+        assert.ok(textOf(badMBody).includes('This link is no longer valid.'), 'bad /m link: the reason');
+        await check('bad /m link', {status: badM.status, text: async () => badMBody}, 404);
         await check('bad /t link', await get(srv.base, '/t/AAAAAAAAAAAAAAAAAAAAAA'), 404);
         const tok1 = seedPending(srv.store, START);
-        const tok2 = seedPending(srv.store, START, {id: CID2, email: 'second@example.org'});
-        await check('open page', await get(srv.base, `/m/${tok1}`), 200);
         const cookie = await activate(srv, tok1);
-        await check('name page', await post(srv.base, `/m/${tok2}`), 409);
         await check('old link page', await get(srv.base, `/m/${tok1}`), 200);
         await check('old cookie page', await get(srv.base, '/', `__Host-pl_club=${tok1}`), 200);
-        // the club picker and "no club yet" of a person signed in
-        const tok3 = seedPending(srv.store, START, {id: 'p2r5t8v1w3', name: 'Rollbahn Racing'});
-        const started = await post(srv.base, `/m/${tok3}`, {}, {cookie});
-        assert.equal(started.status, 303);
-        const lena = cookieOf(started);
-        TOKENS.add(tokenOfCookie(lena));
+        // the club picker and "no club yet" of a person signed in: Lena in a second club, with a
+        // second device of hers (no club chosen)
+        const lena = await activate(srv, seedPending(srv.store, START, {id: 'p2r5t8v1w3', name: 'Rollbahn Racing'}));
         await check('club picker', await get(srv.base, '/', lena), 200);
         await check('no club page', await post(srv.base, '/manage/club', {club: CID, name: 'X', tz: 'UTC'}, {cookie: lena}), 403);
-        // a browser with a club open: / goes to it; register still works
-        const open = at(tokenOfCookie(lena), CID);
+        // a browser with a club open: / goes to it
+        const open = at(tokenOfCookie(cookie), CID);
         assert.equal((await get(srv.base, '/', open)).headers.get('location'), '/manage');
-        await check('register with a club', await get(srv.base, '/register', open), 200);
         assert.equal((await post(srv.base, '/account/email', {email: 'new@example.org'}, {cookie: open})).status, 303);
-        const change = confirmOf(srv.mailer, 0);
+        const change = confirmOf(srv.mailer, srv.mailer.sent.findIndex(m => m.kind === 'confirm-email'));
         await check('confirm page', await get(srv.base, `/t/${change}`), 200);
         await check('confirm answer', await post(srv.base, `/t/${change}`), 200);
-        await settle();
-        const done = await register(srv, {name: 'Spokesmen CC', person: 'Tom', email: 'spokes@example.org'});
-        assert.equal(done.status, 200);
-        frame(done.body, 'register done');
-        srv.store.setRegistration('closed');
-        await check('register closed', await get(srv.base, '/register'), 200);
-        assert.equal(seen.length, 18);
+        assert.equal(seen.length, 13);
     } finally {
         await srv.stop();
     }
-    const full = await setup({env: {...ENV, MAX_CIRCLES: '1'}});
+    // the Create account page of someone new back from Discord (a fake Discord, no network)
+    const discord = {
+        authorizeUrl: s => `https://discord.test/a?state=${s}`,
+        identify: async () => ({id: '498765432109876543', email: 'mia@example.org', verified: true, name: 'Mia K'}),
+    };
+    const ways = await startServer({env: ENV, clock: {now: START}, mailer: fakeMailer(), discord});
     try {
-        full.store.create(activeClub({id: CID}));
-        const res = await post(full.base, `/m/${seedPending(full.store, START, {id: CID2, name: 'Spokesmen CC', email: 'second@example.org'})}`);
-        assert.equal(res.status, 503);
-        frame(await res.text(), 'no room');
+        const started = await post(ways.base, '/discord/start', {purpose: 'continue'});
+        const state = /state=([A-Za-z0-9_-]{22})$/.exec(started.headers.get('location'))[1];
+        TOKENS.add(state);
+        const back = await get(ways.base, `/discord/back?code=c1&state=${state}`, `__Host-pl_dc=${state}`);
+        assert.equal(back.headers.get('location'), '/signin/new');
+        const dc = back.headers.getSetCookie().find(l => l.startsWith('__Host-pl_dc=')).split(';')[0];
+        TOKENS.add(dc.split('=')[1]);
+        const page = await get(ways.base, '/signin/new', dc);
+        assert.equal(page.status, 200, 'create account (Discord)');
+        const body = await page.text();
+        frame(body, 'create account (Discord)');
+        assert.match(body, /<h1>Create account<\/h1>/);
     } finally {
-        await full.stop();
+        await ways.stop();
     }
 });
 
 
-test('start page: the intro names Paceline and the ZwiftGopher TTT planner, each a link', async () => {
+test('start page: what Paceline is, what the server does, why an account, Google and Discord; one button', async () => {
     const {startServer} = await import('./helpers.mjs');
-    const srv = await startServer();
+    const way = host => ({authorizeUrl: s => `https://${host}/a?state=${s}`, identify: async () => {
+        throw new Error('not asked');
+    }});
+    const plain = await startServer();
+    const both = await startServer({env: ENV, mailer: fakeMailer(), discord: way('discord.test'), google: way('google.test')});
     try {
-        const body = await (await fetch(`${srv.base}/`)).text();
-        assert.match(body, /<h1>Paceline plan server<\/h1>/);
-        assert.ok(body.includes('<p class="prose">For <a href="https://github.com/mafl2k/paceline" rel="noopener noreferrer">Paceline</a>, the TTT mod for Sauce for Zwift.'), body);
-        assert.ok(body.includes('Plan your TTT with the <a href="https://zwiftgopher.com/TTT/" rel="noopener noreferrer">ZwiftGopher TTT planner</a>, and every rider&#39;s Paceline gets the plan 30 minutes before the start.'));
+        for (const [what, srv] of [['no ways', plain], ['Google and Discord on', both]]) {
+            const body = await (await fetch(`${srv.base}/`)).text();
+            assert.equal(body.match(/<h1>/g).length, 1, what);
+            assert.match(body, /<h1>Paceline<\/h1>/, what);
+            const prose = [...body.matchAll(/<p class="prose">([\s\S]*?)<\/p>/g)].map(m => m[1]);
+            assert.equal(prose.length, 3, what);
+            assert.ok(prose[0].startsWith('<a href="https://github.com/mafl2k/paceline" rel="noopener noreferrer">Paceline</a> is a team time trial (TTT) coach for Zwift: '
+                + 'a mod for Sauce for Zwift that shows each rider their pulls and turns in the race.'), prose[0]);
+            assert.ok(prose[1].includes('<a href="https://zwiftgopher.com/TTT/" rel="noopener noreferrer">ZwiftGopher TTT planner</a>'), prose[1]);
+            assert.ok(prose[1].endsWith('Riders need no account.'), prose[1]);
+            assert.ok(prose[2].startsWith('Captains have an account: their name and an e-mail address'), prose[2]);
+            assert.ok(prose[2].endsWith('suggest a name and address for a new account.'), prose[2]);
+            // one button, Sign in or register, to the Sign in page; the footer's Privacy link
+            assert.equal(body.match(/class="btn/g).length, 1, what);
+            assert.match(body, /<a class="btn primary block" href="\/signin">(<svg[\s\S]*?<\/svg>)?Sign in or register<\/a>/, what);
+            assert.match(body, /href="\/privacy"/, what);
+            assert.doesNotMatch(body, /\/google\/start|\/discord\/start|\/register|<script/, what);
+        }
     } finally {
-        await srv.stop();
+        await plain.stop();
+        await both.stop();
     }
 });

@@ -22,7 +22,8 @@ export {andList, quote} from './team-view.mjs';
 // `needsScript` false leaves out the note that the page needs the script: pages that work without it
 // (the Make live and other confirm pages, the rider code, the gone and signed-out pages); a string is
 // the t() key of a note of the page's own (the team page's says what works without it).
-// `script` false leaves out the script itself: the public pages (publicPage) carry none.
+// `script` false leaves out the script itself: the public pages (publicPage) carry none, except
+// Register a club (/new-club, a signed-in page: publicPage's `script`).
 // `cid` (a captain page: the club it shows) names the club in every form that posts to /manage
 // (withClub).
 export function appPage({body, cls = '', refresh = null, refreshS = 30, noscript = true, updated = null, needsScript = true, script = true, cid = null}) {
@@ -328,13 +329,15 @@ export function dstBanner() {
 }
 
 
-// The public pages' frame (the start page, register, sign in, the /m/, /s/ and /t/ pages, privacy):
+// The public pages' frame (the start page, sign in, the /m/, /s/ and /t/ pages, privacy):
 // appPage without the script, `main` (the page's content) in the narrow column, or with `wide` in
 // the wide one (.page.wide, 62rem from 1024 px: the privacy page's table), and a footer with the
 // start page and the privacy page; `here` is the page's own path, left out of the footer. Copy and
 // every value go through esc() in the caller. `bar` (backBar's markup, or '') goes above the page: the
-// privacy page's way back to /manage for a signed-in captain.
-export function publicPage(main, {here = null, wide = false, bar = ''} = {}) {
+// privacy page's way back to /manage for a signed-in captain. `script` true loads the captain pages'
+// script after all (Register a club, a signed-in page: it sets the browser's time zone); the page
+// works without it, so no note says it needs one.
+export function publicPage(main, {here = null, wide = false, bar = '', script = false} = {}) {
     const links = [['/', t('home-heading')], ['/privacy', t('home-privacy')]]
         .filter(([href]) => href !== here)
         .map(([href, text]) => `<a href="${href}">${esc(text)}</a>`);
@@ -342,7 +345,7 @@ export function publicPage(main, {here = null, wide = false, bar = ''} = {}) {
   ${main}
   <footer class="foot">${links.join('')}</footer>
 </main>`;
-    return appPage({body, cls: 'public', needsScript: false, script: false});
+    return appPage({body, cls: 'public', needsScript: false, script});
 }
 
 

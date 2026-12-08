@@ -106,11 +106,12 @@ What is sent, the full reasons and how to export a ride:
 
 <img src="docs/images/sheet-captain.png" width="840" alt="Three phone screens of the plan server. Your club: the hub of Kettenfett RC with Club settings, Nothing to do · next race Thu 19 Nov 19:30, the table of teams racing that day with start, live plan and riders, and the teams Rollers, Sprockets and Cogs, caption 'next race and your teams at a glance'. Plans and races: the team page of Rollers with Team settings, Plan on ZwiftGopher and Upload a file, the race Thu 19 Nov · 19:30, the plan fast with v1 marked LIVE and SENDING (4/6 have it), the plan slow, and the riders on 'fast' v1 with plan code RDXZ23, the one of the mod's demo, starting with Alma Keller at 120 s @ 4.0, caption 'LIVE: riders get this plan'. Make live: 'easy' v2 picked, its plan code against live v1, the rider table with Alma Keller NEW at 60 s @ 3.4 and Gina Hoff crossed out, the lines Alma Keller moves from Sprockets to Rollers and Still to do: Sprockets, and the Make live button, caption 'against the live version: who is new, who is out'.">
 
-1. Register your club on the plan server, [https://ttt.mafl.net](https://ttt.mafl.net), with your
-   name and address, and open the mail's link within 24 hours: it starts the club and signs in that
-   browser. Your other devices sign in with a mail to your own address (its link or its 6-digit
-   code), or with Google or Discord once you added it; one sign-in opens every club you are in. Further
-   captains join by invite from People in Club settings, as Club or as Team for chosen teams.
+1. Sign in or register on the plan server, [https://ttt.mafl.net](https://ttt.mafl.net), with your
+   address: the mail's link or its 6-digit code signs you in (a new address then gives its name and
+   becomes your account), or use Google or Discord. Then **Register a club**: its name, the time
+   zone (your browser's) and the riders box; the club is active at once. One sign-in opens every
+   club you are in. Further captains join by invite from People in Club settings, as Club or as
+   Team for chosen teams.
 2. Add a team and say when it races.
 3. **Plan on ZwiftGopher** opens the planner; the plan you send from there arrives on the team
    page. Or export it as JSON and use **Upload a file**.

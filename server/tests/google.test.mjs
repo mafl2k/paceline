@@ -1,15 +1,15 @@
-// Sign in with Google (captain accounts, Task 10): makeGoogle against a stub fetch, the config, and
-// POST /google/start, GET /google/back with a fake Google (no network), through the routes both
-// ways share (ways-web.mjs): the person a Google account is linked to signs in; any other account
-// signs in nobody, also when Google gives the address of an account (no account attaches itself by
-// address); Register with Google makes a person and its club; Add and Remove on Your account are the
-// signed-in person's; Create account and Sign in from an invite; cancel, errors, the limiter (apart
-// from Discord's), the CSP of pages with both buttons, the C2 takeover of a never-confirmed address
-// (both ways), Add with an operator cookie in the same browser, and what is stored and logged.
+// Continue with Google (captain accounts, Task 10; register-simple, Task 2): makeGoogle against a
+// stub fetch, the config, and POST /google/start, GET /google/back with a fake Google (no network),
+// through the routes both ways share (ways-web.mjs): the person a Google account is linked to signs
+// in; any other account signs in nobody, also when Google gives the address of an account (no account
+// attaches itself by address), and gets Create account with the name and verified address it gave;
+// Add and Remove on Your account are the signed-in person's; Continue from an invite; cancel, errors,
+// the limiter (apart from Discord's), the CSP of pages with both buttons, Add with an operator cookie
+// in the same browser, and what is stored and logged (the picture never).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import util from 'node:util';
-import {startServer, fakeMailer, T, club as activeClub, personJson, changes, rows} from './helpers.mjs';
+import {startServer, fakeMailer, T, club as activeClub, personJson, changes, rows, refuseWrites} from './helpers.mjs';
 import {DC_COOKIE, DiscordError, FLOW_MS} from '../discord.mjs';
 import {GoogleError, makeGoogle} from '../google.mjs';
 import {readConfig, modeLine} from '../config.mjs';
@@ -21,6 +21,8 @@ import {addDevice} from '../devices.mjs';
 import {newPerson} from '../people.mjs';
 import {addInvite, addMember} from '../members.mjs';
 import {newClub} from '../club.mjs';
+import {GOOGLE_G} from '../ways-web.mjs';
+import {APP_CSS} from '../app-css.mjs';
 
 
 // Everything the server logs during this file; the last test checks it for codes, states, subs and addresses.
@@ -47,14 +49,15 @@ const SUB2 = '110000000000000000002';
 const SUB3 = '110000000000000000003';
 // a made-up Discord user id (the both-ways tests)
 const DID = '412345678901234567';
-for (const s of [SUB1, SUB2, SUB3, DID, ADDRESS, MIA_ADDRESS, 'Captain@Example.org', 'spokes@example.org', 'nobody@example.net', 'other@example.net']) {
+// and the names Google reports in this file (never logged either)
+for (const s of [SUB1, SUB2, SUB3, DID, ADDRESS, MIA_ADDRESS, 'Captain@Example.org', 'Captain@example.org', 'spokes@example.org', 'nobody@example.net', 'other@example.net',
+    'Spokes@Example.org', 'Spokes@example.org', 'Mia Keller', 'Lena Keller', 'Made Up']) {
     SECRETS.add(s);
 }
 const MAC_CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const ME_RE = /^__Host-pl_me=([A-Za-z0-9_-]{22}); HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=2592000$/;
 const DC_CLEARED = `${DC_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
-const BUTTON = 'Sign in with Google';
-const NO_ACCOUNT = 'No account is linked to this Google account. Sign in by mail and add Google in your account.';
+const BUTTON = 'Continue with Google';
 const ADDRESS_TAKEN = 'This address has a Paceline account: sign in by mail and add Google in your account';
 const OTHER_ACCOUNT = 'This Google account belongs to another Paceline account.';
 const TOO_MANY = 'Too many tries, wait a bit';
@@ -63,14 +66,12 @@ const CANCELLED = 'Google sign-in was cancelled.';
 const LINK_CANCELLED = 'Add Google was cancelled. Nothing was added.';
 const LINK_DONE = 'Google is added: this Google account signs in to your account.';
 const UNLINK_DONE = 'Google is removed: that account no longer signs in to your account.';
-const UNVERIFIED = 'Google has not verified this account\'s address. Register with the form below instead.';
-const REG_BUTTON = 'Register with Google';
-const CREATE_BUTTON = 'Create account with Google';
+const CREATE_INTRO = 'Google suggested this name and address. Keep them or change them: what you leave here becomes your account\'s.';
+const UNVERIFIED_LINE = 'Google gave no verified address. Type yours: we mail it a code.';
 const GOOGLE_CSP = /form-action 'self'[^;]* https:\/\/accounts\.google\.com[ ;]/;
 const BOTH_CSP = /form-action 'self' https:\/\/accounts\.google\.com https:\/\/discord\.com;/;
 const LINK_FORM = /<form method="post" action="\/google\/start"><input type="hidden" name="purpose" value="link"><button[^>]*type="submit">(?:(?!<\/button>)[\s\S])*Add Google<\/button><\/form>/;
 const UNLINK_FORM = /<form method="post" action="\/account\/google\/remove"><button[^>]*type="submit">(?:(?!<\/button>)[\s\S])*Remove(?:(?!<\/button>)[\s\S])*<\/button><\/form>/;
-const REG_FORM = {google: '1', name: 'Spokesmen CC', person: 'Tom', tz: 'Europe/Berlin', riders: 'on'};
 
 
 // A provider without a network: `answers` maps a code to what identify gives (an Error is thrown;
@@ -240,25 +241,25 @@ function stubFetch({token = {status: 200, body: {access_token: ACCESS, token_typ
 }
 
 
-test('makeGoogle: null without the pair or PUBLIC_URL; the authorize URL has scope openid email, prompt=select_account, the state and the redirect URI', () => {
+test('makeGoogle: null without the pair or PUBLIC_URL; the authorize URL has scope openid email profile, prompt=select_account, the state and the redirect URI', () => {
     assert.equal(makeGoogle({cfg: {google: null, publicUrl: PUBLIC_URL}}), null);
     assert.equal(makeGoogle({cfg: {google: CFG.google, publicUrl: null}}), null);
     assert.equal(makeGoogle({cfg: {}}), null);
     const g = makeGoogle({cfg: CFG, fetch: stubFetch()});
     assert.equal(g.authorizeUrl('AbCdEfGhIjKlMnOpQrStUv'),
         'https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=made-up-client.apps.googleusercontent.com'
-        + '&scope=openid%20email&prompt=select_account&state=AbCdEfGhIjKlMnOpQrStUv&redirect_uri=https%3A%2F%2Fttt-beta.example.org%2Fgoogle%2Fback');
+        + '&scope=openid%20email%20profile&prompt=select_account&state=AbCdEfGhIjKlMnOpQrStUv&redirect_uri=https%3A%2F%2Fttt-beta.example.org%2Fgoogle%2Fback');
     const u = new URL(g.authorizeUrl('AbCdEfGhIjKlMnOpQrStUv'));
-    assert.equal(u.searchParams.get('scope'), 'openid email');
+    assert.equal(u.searchParams.get('scope'), 'openid email profile');
     assert.equal(u.searchParams.get('prompt'), 'select_account');
     assert.equal(u.searchParams.get('redirect_uri'), REDIRECT);
 });
 
 
-test('makeGoogle identify with a stub fetch: the token request holds the grant, code and redirect URI; email_verified false gives verified false; a 401 throws GoogleError without the token', async () => {
+test('makeGoogle identify with a stub fetch: the token request holds the grant, code and redirect URI; the name, never the picture; email_verified false gives verified false; a 401 throws GoogleError without the token', async () => {
     const f = stubFetch();
     const g = makeGoogle({cfg: CFG, fetch: f});
-    assert.deepEqual(await g.identify('made-up-google-code-1'), {sub: SUB1, email: 'Captain@Example.org', verified: true});
+    assert.deepEqual(await g.identify('made-up-google-code-1'), {sub: SUB1, email: 'Captain@Example.org', verified: true, name: null});
     assert.equal(f.calls.length, 2);
     const [tok, me] = f.calls;
     assert.equal(tok.url, TOKEN_URL);
@@ -277,10 +278,15 @@ test('makeGoogle identify with a stub fetch: the token request holds the grant, 
     assert.ok(me.init.signal instanceof AbortSignal, 'the userinfo call has a timeout');
     // verified only for email_verified === true
     for (const [answer, want] of [
-        [{sub: SUB2, email: 'other@example.net', email_verified: false}, {sub: SUB2, email: 'other@example.net', verified: false}],
-        [{sub: SUB2, email: 'other@example.net', email_verified: 'true'}, {sub: SUB2, email: 'other@example.net', verified: false}],
-        [{sub: SUB2, email: 'other@example.net'}, {sub: SUB2, email: 'other@example.net', verified: false}],
-        [{sub: SUB2, email_verified: true}, {sub: SUB2, email: null, verified: false}],
+        [{sub: SUB2, email: 'other@example.net', email_verified: false}, {sub: SUB2, email: 'other@example.net', verified: false, name: null}],
+        [{sub: SUB2, email: 'other@example.net', email_verified: 'true'}, {sub: SUB2, email: 'other@example.net', verified: false, name: null}],
+        [{sub: SUB2, email: 'other@example.net'}, {sub: SUB2, email: 'other@example.net', verified: false, name: null}],
+        [{sub: SUB2, email_verified: true}, {sub: SUB2, email: null, verified: false, name: null}],
+        // the name as Google gives it (profile), exactly these four fields: the picture is never read
+        [{sub: 'g-1', email: 'Lena@Example.org', email_verified: true, name: 'Lena Keller', picture: 'https://lh3.example/p.png'},
+            {sub: 'g-1', email: 'Lena@Example.org', verified: true, name: 'Lena Keller'}],
+        [{sub: SUB2, email: 'other@example.net', email_verified: true, name: ''}, {sub: SUB2, email: 'other@example.net', verified: true, name: null}],
+        [{sub: SUB2, email: 'other@example.net', email_verified: true, name: {given: 'Lena'}}, {sub: SUB2, email: 'other@example.net', verified: true, name: null}],
     ]) {
         assert.deepEqual(await makeGoogle({cfg: CFG, fetch: stubFetch({me: {status: 200, body: answer}})}).identify('c'), want, JSON.stringify(answer));
     }
@@ -336,11 +342,14 @@ test('Google off: no button anywhere; /google/start and /google/back answer 404'
             seed(srv.store, {google: {sub: SUB1, at: '2026-11-20T10:00:00.000Z'}});
             const tok = inviteOf(srv.store);
             const cookie = deviceCookie(srv.store, LENA, CID);
-            for (const [p, c] of [['/', null], ['/signin', null], ['/register', null], [`/i/${tok}`, null], ['/account', cookie]]) {
+            for (const [p, c] of [['/', null], ['/signin', null], [`/i/${tok}`, null], ['/account', cookie]]) {
                 const page = await get(srv.base, p, {cookie: c ?? undefined});
                 const body = await page.text();
                 assert.equal(page.status, 200, p);
-                assert.ok(!textOf(body).includes('Google'), `${p}: ${textOf(body)}`);
+                // the start page's text says what Google and Discord are for on every server (no
+                // button there, register-simple); every other page names Google nowhere
+                assert.ok(p === '/' || !textOf(body).includes('Google'), `${p}: ${textOf(body)}`);
+                assert.doesNotMatch(body, /class="btn gbtn|Continue with Google/, p);
                 assert.doesNotMatch(body, /\/google\//, p);
                 assert.doesNotMatch(page.headers.get('content-security-policy'), /google/, p);
             }
@@ -355,22 +364,44 @@ test('Google off: no button anywhere; /google/start and /google/back answer 404'
 });
 
 
-test('Google on from the config: the Sign in page has Sign in with Google then Sign in with Discord; /google/start goes to accounts.google.com with the state', async () => {
+test('Google on from the config: the Sign in page has Continue with Google then Continue with Discord; /google/start goes to accounts.google.com with the state', async () => {
     const srv = await startServer({env: {...ENV, GOOGLE_CLIENT_ID: CFG.google.user, GOOGLE_CLIENT_SECRET: CFG.google.pass},
         clock: {now: START}, mailer: fakeMailer(), discord: fakeDiscord()});
     try {
         const page = await get(srv.base, '/signin');
         const body = await page.text();
-        assert.match(body, /<form method="post" action="\/google\/start"><input type="hidden" name="purpose" value="signin"><button[^>]*type="submit">[^<]*Sign in with Google<\/button><\/form>/);
-        assert.ok(body.indexOf('Sign in with Google') < body.indexOf('Sign in with Discord'), 'Google first');
-        assert.ok(body.indexOf('action="/signin"') < body.indexOf('Sign in with Google'), 'under the mail form');
+        // Google's button in Google's own look (its branding guidelines): the standard colour "G" from
+        // Google's download bundle inline, then the text; Discord's our secondary button
+        const g = '<form method="post" action="/google/start"><input type="hidden" name="purpose" value="continue">'
+            + `<button class="btn gbtn block" type="submit">${GOOGLE_G}<span>Continue with Google</span></button></form>`;
+        assert.ok(body.includes(g), body);
+        assert.ok(GOOGLE_G.startsWith('<svg class="g" viewBox="10 10 20 20" width="20" height="20" fill="none" aria-hidden="true" focusable="false">'), GOOGLE_G.slice(0, 200));
+        // the bundle's logo: its "G" outline as the mask, the conic gradient (app.css .g-conic) and the
+        // six blurred ellipses in its colours; no style attribute (CSP style-src 'self')
+        assert.ok(GOOGLE_G.includes('<path d="M29.3987 18.1814H19.9849V22.0445H25.3598C25.1286 23.294 24.4294 24.3596 23.3676 25.0712'), 'the G outline');
+        assert.ok(GOOGLE_G.includes('<div xmlns="http://www.w3.org/1999/xhtml" class="g-conic"></div>'), 'the gradient');
+        assert.deepEqual([...GOOGLE_G.matchAll(/<ellipse [^>]*fill="(#[0-9A-F]{6})"/g)].map(m => m[1]), ['#3186FF', '#3186FF', '#FF4641', '#FF5B8B', '#3186FF', '#FF4641']);
+        assert.equal(GOOGLE_G.match(/<\/svg>/g).length, 1);
+        assert.doesNotMatch(body, /\sstyle=/, 'no style attribute on the page');
+        assert.match(body, /<form method="post" action="\/discord\/start"><input type="hidden" name="purpose" value="continue"><button class="btn secondary block" type="submit">Continue with Discord<\/button><\/form>/);
+        assert.ok(body.indexOf('class="btn gbtn block"') < body.indexOf('class="btn secondary block"'), 'Google\'s button before Discord\'s');
+        // its colours: white, the grey stroke and the dark text; dark: #131314, #8E918F, #E3E3E3
+        assert.ok(APP_CSS.includes('.btn.gbtn{background:#fff;color:#1f1f1f;border-color:#747775}'));
+        const dark = APP_CSS.indexOf('@media (prefers-color-scheme:dark){.btn.gbtn{background:#131314;color:#e3e3e3;border-color:#8e918f}');
+        assert.ok(dark > APP_CSS.indexOf('.btn.gbtn{background:#fff'), 'the dark rule after the light one');
+        assert.ok(APP_CSS.includes('.btn.gbtn .g{width:20px;height:20px;flex:none}'));
+        assert.ok(APP_CSS.includes('.btn.gbtn .g mask{mask-type:alpha}'));
+        assert.ok(APP_CSS.includes('.btn.gbtn .g-conic{background:conic-gradient(from 90deg,rgba(255, 70, 65, 1) 0deg,'), 'the bundle\'s gradient');
+        assert.ok(body.indexOf('Continue with Google') < body.indexOf('Continue with Discord'), 'Google first');
+        assert.ok(body.indexOf('action="/signin"') < body.indexOf('Continue with Google'), 'under the mail form');
+        assert.doesNotMatch(body, /name="(\d+)"/, 'no stray hidden fields');
         assert.doesNotMatch(body, /<script/i);
         assert.match(page.headers.get('content-security-policy'), BOTH_CSP);
         const res = await post(srv.base, '/google/start', {purpose: 'signin'});
         assert.equal(res.status, 303);
         const loc = new URL(res.headers.get('location'));
         assert.equal(loc.origin + loc.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
-        assert.equal(loc.searchParams.get('scope'), 'openid email');
+        assert.equal(loc.searchParams.get('scope'), 'openid email profile');
         assert.equal(loc.searchParams.get('prompt'), 'select_account');
         assert.equal(loc.searchParams.get('redirect_uri'), REDIRECT);
         const state = loc.searchParams.get('state');
@@ -401,7 +432,7 @@ test('POST /google/start: same origin, a known purpose; link needs a signed-in p
         assert.equal(res.status, 303);
         const state = /state=([A-Za-z0-9_-]{22})$/.exec(res.headers.get('location'))[1];
         SECRETS.add(state);
-        assert.deepEqual(srv.server.web.discordFlows.take(state, START), {provider: 'google', purpose: 'link', pid: LENA, back: '/account', next: null, name: null});
+        assert.deepEqual(srv.server.web.discordFlows.take(state, START), {provider: 'google', purpose: 'link', pid: LENA, back: '/account', next: null});
         srv.store.change(CID, c => {
             allowSupport(c, '', START);
         });
@@ -465,26 +496,52 @@ test('a forged or missing state, or an expired flow, signs in nobody and asks Go
 
 // ---- signing in ----
 
-test('a linked Google account signs in its person and mails "Chrome on Mac signed in to your Paceline account with Google."; an unlinked one gets the no-account line, also when its address is Lena\'s', async () => {
+// The registration cookie of a return for someone new (303 /signin/new), as a Cookie pair.
+function newcomerOf(res) {
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), '/signin/new');
+    assert.equal(setCookie(res, '__Host-pl_me'), undefined, 'nobody signed in');
+    const line = setCookie(res, DC_COOKIE);
+    const m = new RegExp(`^${DC_COOKIE}=([A-Za-z0-9_-]{22}); HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600$`).exec(line ?? '');
+    assert.ok(m, line);
+    SECRETS.add(m[1]);
+    return `${DC_COOKIE}=${m[1]}`;
+}
+
+// The Create account page of a registration cookie.
+async function createPage(srv, dc) {
+    const page = await get(srv.base, '/signin/new', {cookie: dc});
+    assert.equal(page.status, 200);
+    return page.text();
+}
+
+
+test('a linked Google account signs in its person (whatever it reports now) and mails "Chrome on Mac signed in to your Paceline account with Google."; an unlinked one gets Create account with the name and verified address it gave, also when that is Lena\'s', async () => {
     const srv = await setup({google: fakeGoogle({
-        g1: {sub: SUB1, email: 'other@example.net', verified: true},
-        u1: {sub: SUB2, email: 'Captain@Example.org', verified: true},
-        u2: {sub: SUB2, email: ADDRESS, verified: false},
-        u3: {sub: SUB2, email: null, verified: false},
+        g1: {sub: SUB1, email: 'other@example.net', verified: false, name: 'Lena Keller'},
+        u1: {sub: SUB2, email: 'Captain@Example.org', verified: true, name: 'Mia Keller'},
+        u2: {sub: SUB2, email: ADDRESS, verified: false, name: 'Mia Keller'},
+        u3: {sub: SUB2, email: null, verified: false, name: null},
+        u4: {sub: SUB2, email: MIA_ADDRESS, verified: true, name: 'Mia Keller'},
     })});
     try {
         seed(srv.store, {google: {sub: SUB1, at: '2026-11-20T10:00:00.000Z'}});
-        // unlinked: nobody, nothing stored, whatever the address
+        // unlinked: Create account, nobody signed in, nothing stored, whatever the address
         const before = [changes(srv.server.db), personJson(srv.server.db, LENA)];
-        for (const code of ['u1', 'u2', 'u3']) {
+        for (const code of ['u1', 'u2', 'u3', 'u4']) {
             const {res} = await signInWith(srv, code);
-            assert.equal(res.status, 200, code);
-            const body = await res.text();
-            assert.ok(textOf(body).includes(NO_ACCOUNT), code);
-            assert.ok(body.includes(BUTTON), 'the Sign in page with its Google button');
-            assert.match(res.headers.get('content-security-policy'), GOOGLE_CSP);
-            assert.equal(setCookie(res, '__Host-pl_me'), undefined, code);
-            assert.equal(setCookie(res, DC_COOKIE), DC_CLEARED, code);
+            const body = await createPage(srv, newcomerOf(res));
+            assert.match(body, /<h1>Create account<\/h1>/, code);
+            assert.match(body, new RegExp(`name="name" value="${code === 'u3' ? '' : 'Mia Keller'}"`), code);
+            const verified = {u1: 'Captain@example.org', u4: MIA_ADDRESS}[code];
+            if (verified) {
+                assert.ok(body.includes(`name="email" value="${verified}"`), code);
+                assert.ok(body.includes(esc(CREATE_INTRO)), code);
+            } else {
+                assert.ok(body.includes('name="email" value=""'), code);
+                assert.ok(body.includes(UNVERIFIED_LINE), code);
+                assert.ok(!body.includes(ADDRESS), `${code}: an unverified address is not offered`);
+            }
         }
         assert.deepEqual([changes(srv.server.db), personJson(srv.server.db, LENA)], before, 'nothing stored or linked');
         assert.equal(srv.store.personByGoogle(SUB2), null);
@@ -501,6 +558,7 @@ test('a linked Google account signs in its person and mails "Chrome on Mac signe
         assert.deepEqual(lena.log.at(-1), {at: new Date(START).toISOString(), what: 'device-signin-google', label: 'Chrome on Mac', by: LENA});
         assert.deepEqual(lena.google, {sub: SUB1, at: '2026-11-20T10:00:00.000Z'}, 'the link stays as it was');
         assert.equal(lena.email, ADDRESS, 'Google\'s address changes nothing');
+        assert.equal(lena.name, 'Lena', 'nor its name');
         const sent = notices(srv.mailer);
         assert.equal(srv.mailer.sent.length, 1);
         assert.deepEqual(sent.map(m => [m.to, m.budget, m.subject]), [[ADDRESS, 'notice', 'Paceline: signed in with Google']]);
@@ -511,221 +569,132 @@ test('a linked Google account signs in its person and mails "Chrome on Mac signe
         const account = textOf(await (await get(srv.base, '/account', {cookie: `${pair}; __Host-pl_at=${CID}`})).text());
         assert.match(account, /Signed in with Google/);
         assert.match(account, /Signed in with Google: Chrome on Mac/);
-        assert.deepEqual(srv.google.calls, ['u1', 'u2', 'u3', 'g1']);
+        assert.deepEqual(srv.google.calls, ['u1', 'u2', 'u3', 'u4', 'g1']);
     } finally {
         await srv.stop();
     }
 });
 
 
-// ---- Register with Google ----
-
-// The registration cookie of a verified register return (303 to /register?google=1), as a Cookie pair.
-function registrationOf(res) {
-    assert.equal(res.status, 303);
-    assert.equal(res.headers.get('location'), '/register?google=1');
-    const line = setCookie(res, DC_COOKIE);
-    const m = new RegExp(`^${DC_COOKIE}=([A-Za-z0-9_-]{22}); HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600$`).exec(line ?? '');
-    assert.ok(m, line);
-    SECRETS.add(m[1]);
-    return `${DC_COOKIE}=${m[1]}`;
-}
-
-async function registerBack(srv, code = 'r1', {way = 'google'} = {}) {
-    const {state, dc} = await begin(srv, {purpose: 'register', way});
-    return back(srv, {code, state}, {cookie: dc, way});
-}
-
-
-test('register with Google: a verified address without an account makes person and club in one write; Lena\'s address gets the address-taken line; an unverified address registers nothing', async () => {
-    const srv = await setup({google: fakeGoogle({
-        r1: {sub: SUB1, email: 'spokes@example.org', verified: true},
-        r2: {sub: SUB2, email: 'Captain@Example.org', verified: true},
-        r3: {sub: SUB3, email: 'nobody@example.net', verified: false},
-        r4: {sub: SUB3, email: null, verified: false},
-    })});
-    try {
-        seed(srv.store);
-        // the start page and the register page carry the button
-        for (const p of ['/', '/register']) {
-            const page = await get(srv.base, p);
-            const body = await page.text();
-            assert.match(body, /<form method="post" action="\/google\/start"><input type="hidden" name="purpose" value="register"><button[^>]*type="submit">[^<]*Register with Google<\/button><\/form>/, p);
-            assert.match(page.headers.get('content-security-policy'), GOOGLE_CSP, p);
-        }
-        // Lena's address (any case): refused, nothing stored, Google not linked to her
-        const lena = [personJson(srv.server.db, LENA), changes(srv.server.db)];
-        const taken = await registerBack(srv, 'r2');
-        assert.equal(taken.status, 409);
-        const takenBody = await taken.text();
-        assert.ok(textOf(takenBody).includes(ADDRESS_TAKEN), textOf(takenBody));
-        assert.match(takenBody, /<input type="email" name="email"/, 'the plain form');
-        assert.equal(setCookie(taken, DC_COOKIE), DC_CLEARED);
-        // not verified (or no address): the plain form with the reason
-        for (const code of ['r3', 'r4']) {
-            const res = await registerBack(srv, code);
-            assert.equal(res.status, 200, code);
-            const body = await res.text();
-            assert.ok(body.includes(esc(UNVERIFIED)), code);
-            assert.ok(!body.includes('nobody@example.net'), 'the unverified address is not shown');
-            assert.equal(setCookie(res, DC_COOKIE), DC_CLEARED);
-        }
-        assert.deepEqual([personJson(srv.server.db, LENA), changes(srv.server.db)], lena, 'nothing stored');
-        assert.equal(srv.store.personByGoogle(SUB2), null);
-
-        const reg = registrationOf(await registerBack(srv, 'r1'));
-        const form = await get(srv.base, '/register?google=1', {cookie: reg});
-        const body = await form.text();
-        assert.equal(form.status, 200);
-        assert.ok(textOf(body).includes('spokes@example.org'), 'the address is shown');
-        assert.ok(textOf(body).includes('Google has verified this address.'), textOf(body));
-        assert.doesNotMatch(body, /name="email"/);
-        assert.match(body, /<input type="hidden" name="google" value="1">/);
-        assert.ok(!body.includes(REG_BUTTON), 'no second Google button');
-        // a Discord form field does not use a Google registration (Discord is off here: there is none)
-        const {google: g, ...plain} = REG_FORM;
-        assert.equal(g, '1');
-        const crossed = await post(srv.base, '/register', {...plain, discord: '1'}, {cookie: reg});
-        assert.equal(crossed.status, 400);
-        assert.equal(srv.store.active().filter(c => c.name === 'Spokesmen CC').length, 0, 'nothing started');
-
-        const writes = changes(srv.server.db);
-        const res = await post(srv.base, '/register', REG_FORM, {cookie: reg});
-        assert.equal(res.status, 303, await res.clone().text());
-        assert.equal(res.headers.get('location'), '/manage');
-        assert.equal(setCookie(res, DC_COOKIE), DC_CLEARED);
-        const {token} = meCookieOf(res);
-        const [club] = srv.store.active().filter(c => c.name === 'Spokesmen CC');
-        const tom = srv.store.personByGoogle(SUB1);
-        const at = new Date(START).toISOString();
-        assert.deepEqual({name: tom.name, email: tom.email, google: tom.google, discord: tom.discord, confirmedAt: tom.confirmedAt},
-            {name: 'Tom', email: 'spokes@example.org', google: {sub: SUB1, at}, discord: null, confirmedAt: at});
-        assert.deepEqual(club.members.map(m => [m.pid, m.role]), [[tom.id, 'club']]);
-        assert.equal(club.status, 'active');
-        assert.deepEqual(tom.log.map(l => [l.what, l.by]), [['google-added', tom.id], ['device-signin-google', tom.id]]);
-        assert.deepEqual(devices(srv.store, tom.id).map(d => [d.hash, d.via]), [[tokenHash(token), 'google']]);
-        assert.deepEqual(personOf(srv, tom.id).google, {sub: SUB1, at});
-        assert.equal(changes(srv.server.db) - writes, 2 + 1, 'the person row and the club row together, then the device');
-        assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to, m.budget]), [['welcome', 'spokes@example.org', 'new']]);
-        assert.ok(srv.mailer.sent[0].text.includes('Spokesmen CC is set up; you can also sign in by mail. On a device without Google, or when Google is down'), srv.mailer.sent[0].text);
-        // used once
-        const again = await post(srv.base, '/register', {...REG_FORM, name: 'Cogs CC'}, {cookie: reg});
-        assert.equal(again.status, 400);
-        assert.equal(srv.store.active().filter(c => c.name === 'Cogs CC').length, 0);
-    } finally {
-        await srv.stop();
+// A person who registered a club by mail before this version and never confirmed it (Tom as Thomas,
+// spokes@example.org) with that club, pending; `status` 'active' or 'trashed' makes it a club that
+// counts (a never-confirmed person it lists is no one to reuse: takeoverOf). Stored with `person`
+// (or for an existing Tom, `pid`).
+function tomsClub(srv, status = 'pending', {store = true} = {}) {
+    const at = START - 3600000;
+    const club = newClub({id: CID, name: 'Old Wheels', tz: 'Europe/Berlin', now: at, startedBy: TOM});
+    if (status !== 'pending') {
+        club.status = 'active';
+        club.confirmedAt = new Date(at).toISOString();
     }
-});
+    addMember(club, TOM, {role: 'club'}, at);
+    if (store) {
+        const tom = srv.store.person(TOM);
+        srv.store.changeTogether(tom === null ? {person: newPerson({id: TOM, name: 'Thomas', email: 'spokes@example.org', now: at}), club} : {pid: TOM, club}, () => {});
+        if (status === 'trashed') {
+            srv.store.trash(CID);
+        }
+    }
+    return club;
+}
+
+// setup with `answers` for the way `way` (the other one off).
+const setupWay = (way, answers) => setup(way === 'google' ? {google: fakeGoogle(answers)} : {google: null, discord: fakeDiscord(answers)});
 
 
-// C2: a verified address that belongs to a person never confirmed (only pending clubs) is taken
-// over, as Register by mail does; a confirmed person's stays refused. Both ways.
-test('C2: Register with Discord or Google takes over a never-confirmed address (its pending club goes); a confirmed one stays address-taken', async () => {
+test('kept, both ways: the address of a person never confirmed is that person again (confirmed, renamed, the way added), its pending club dropped in the same write', async () => {
     for (const way of ['google', 'discord']) {
         const ID = way === 'google' ? {sub: SUB1} : {id: DID};
-        const answers = {r1: {...ID, email: 'Spokes@Example.org', verified: true}};
-        const srv = await setup(way === 'google' ? {google: fakeGoogle(answers)} : {google: null, discord: fakeDiscord(answers)});
+        const srv = await setupWay(way, {r1: {...ID, email: 'Spokes@Example.org', verified: true, name: 'Made Up'}});
         try {
-            // Tom registered by mail and never confirmed: a pending club, an unconfirmed person
-            const asked = await post(srv.base, '/register', {name: 'Old Wheels', person: 'Thomas', email: 'spokes@example.org', tz: 'Europe/Berlin', riders: 'on'});
-            assert.equal(asked.status, 200);
-            await new Promise(r => setImmediate(r));
-            const old = srv.store.personByAddress('spokes@example.org');
-            assert.ok(old && old.confirmedAt === null, 'a person never confirmed');
-            const [pending] = srv.store.pending();
-            assert.ok(pending, 'its pending club');
-            srv.mailer.sent.length = 0;
+            tomsClub(srv);
+            const old = srv.store.person(TOM);
+            assert.ok(old.confirmedAt === null && srv.store.getAny(CID).status === 'pending', way);
+            const {res: back1} = await signInWith(srv, 'r1', {way});
+            const dc = newcomerOf(back1);
+            const page = await createPage(srv, dc);
+            assert.ok(page.includes('name="email" value="Spokes@example.org"'), way);
 
-            const reg = registrationOf2(await registerBack(srv, 'r1', {way}), way);
-            const res = await post(srv.base, '/register', {[way]: '1', name: 'Spokesmen CC', person: 'Tom', tz: 'Europe/Berlin', riders: 'on'}, {cookie: reg});
+            // one write: paceline.db refusing the club's delete changes the person neither
+            const undo = refuseWrites(srv.server.db, 'clubs', ['DELETE']);
+            let refused;
+            try {
+                refused = await post(srv.base, '/signin/new', {name: 'Tom', email: 'Spokes@example.org'}, {cookie: dc});
+            } finally {
+                undo();
+            }
+            assert.equal(refused.status, 500, way);
+            assert.equal(setCookie(refused, '__Host-pl_me'), undefined, `${way}: nobody signed in`);
+            assert.deepEqual(srv.store.person(TOM), old, `${way}: Tom as he was`);
+            assert.equal(JSON.parse(personJson(srv.server.db, TOM)).confirmedAt, null, way);
+            assert.equal(srv.store.getAny(CID).status, 'pending', `${way}: the pending club stays`);
+            assert.deepEqual(rows(srv.server.db, 'SELECT cid FROM clubs'), [{cid: CID}], way);
+
+            // the page sent again: Tom, confirmed, with the way; his pending club gone
+            const writes = changes(srv.server.db);
+            const res = await post(srv.base, '/signin/new', {name: 'Tom', email: 'Spokes@example.org'}, {cookie: dc});
             assert.equal(res.status, 303, `${way}: ${await res.clone().text()}`);
             assert.equal(res.headers.get('location'), '/manage');
-            meCookieOf(res);
-            const tom = srv.store.person(old.id);
+            assert.equal(setCookie(res, DC_COOKIE), DC_CLEARED);
+            const {token} = meCookieOf(res);
             const at = new Date(START).toISOString();
-            assert.equal(tom.id, old.id, `${way}: the same person`);
-            assert.equal(srv.store.people().length, 1);
-            assert.deepEqual({name: tom.name, confirmedAt: tom.confirmedAt, link: tom[way]}, {name: 'Tom', confirmedAt: at, link: {...ID, at}}, way);
-            assert.equal(srv.store.pending().length, 0, `${way}: the old pending club went`);
-            assert.equal(srv.store.get(pending.id), null);
-            const [club] = srv.store.active();
-            assert.deepEqual([club.name, club.startedBy, club.members.map(m => [m.pid, m.role])], ['Spokesmen CC', tom.id, [[tom.id, 'club']]]);
-            assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to]), [['welcome', tom.email]]);
-
-            // now confirmed: another registration with that address is refused
-            const answers2 = {r2: {...(way === 'google' ? {sub: SUB2} : {id: '498765432109876543'}), email: 'spokes@example.org', verified: true}};
-            Object.assign(answers, answers2);
-            const writes = changes(srv.server.db);
-            const refused = await registerBack(srv, 'r2', {way});
-            assert.equal(refused.status, 409, way);
-            const label = way === 'google' ? 'Google' : 'Discord';
-            assert.ok(textOf(await refused.text()).includes(`This address has a Paceline account: sign in by mail and add ${label} in your account`), way);
-            assert.equal(changes(srv.server.db), writes, `${way}: nothing stored`);
+            const tom = srv.store.person(TOM);
+            assert.deepEqual({name: tom.name, email: tom.email, confirmedAt: tom.confirmedAt, link: tom[way]},
+                {name: 'Tom', email: 'Spokes@example.org', confirmedAt: at, link: {...ID, at}}, `${way}: the same person, as left on the page`);
+            assert.deepEqual(JSON.parse(personJson(srv.server.db, TOM))[way], {...ID, at}, `${way}: stored`);
+            assert.equal(srv.store.people().length, 1, `${way}: no second person`);
+            assert.deepEqual(devices(srv.store, TOM).map(d => [d.hash, d.via]), [[tokenHash(token), way]]);
+            assert.equal(srv.store.getAny(CID), null, `${way}: the pending club went`);
+            assert.equal(srv.store.pendingCount(), 0);
+            assert.deepEqual(rows(srv.server.db, 'SELECT cid FROM clubs'), [], `${way}: its row too`);
+            assert.equal(changes(srv.server.db) - writes, 2 + 1, `${way}: the person and the club's delete in one write, then the device`);
+            assert.deepEqual(srv.mailer.sent, [], `${way}: no mail`);
         } finally {
             await srv.stop();
         }
     }
 });
 
-// M4 (final review): a never-confirmed person that an active or a trashed club lists is no one
-// Register may take over: with either way the register page says the address has an account, and
-// nothing is stored; a register form already open when such a club came gets the same on its POST.
-test('M4: Register with Discord or Google: a never-confirmed address in an active or a trashed club is address-taken, no takeover', async () => {
+
+test('kept, both ways: a person never confirmed whom an active or a trashed club lists is refused as an account (way-address-taken), nothing made', async () => {
     for (const way of ['google', 'discord']) {
-        for (const where of ['active', 'trashed', 'after-start']) {
+        for (const where of ['active', 'trashed', 'after-page']) {
+            const what = `${way} ${where}`;
             const ID = way === 'google' ? {sub: SUB1} : {id: DID};
-            const answers = {r1: {...ID, email: 'Spokes@Example.org', verified: true}};
-            const srv = await setup(way === 'google' ? {google: fakeGoogle(answers)} : {google: null, discord: fakeDiscord(answers)});
+            const label = way === 'google' ? 'Google' : 'Discord';
+            const srv = await setupWay(way, {r1: {...ID, email: 'Spokes@Example.org', verified: true, name: 'Made Up'}});
             try {
-                const tom = newPerson({id: TOM, name: 'Thomas', email: 'spokes@example.org', now: START});
-                const club = newClub({id: CID, name: 'Old Wheels', tz: 'Europe/Berlin', now: START, startedBy: TOM});
-                club.status = 'active';
-                club.confirmedAt = new Date(START).toISOString();
-                addMember(club, TOM, {role: 'club'}, START);
-                const label = way === 'google' ? 'Google' : 'Discord';
-                const taken = `This address has a Paceline account: sign in by mail and add ${label} in your account`;
-                if (where === 'after-start') {
-                    srv.store.createPerson(tom);
-                    const reg = registrationOf2(await registerBack(srv, 'r1', {way}), way);
-                    srv.store.changeTogether({pid: TOM, club}, () => {});
-                    const writes = changes(srv.server.db);
-                    const res = await post(srv.base, '/register', {[way]: '1', name: 'Spokesmen CC', person: 'Tom', tz: 'Europe/Berlin', riders: 'on'}, {cookie: reg});
-                    assert.equal(res.status, 409, `${way} ${where}`);
-                    assert.ok(textOf(await res.text()).includes(taken), `${way} ${where}`);
-                    assert.equal(changes(srv.server.db), writes, `${way} ${where}: nothing stored`);
+                let dc;
+                if (where === 'after-page') {
+                    // the club came while the Create account page was open
+                    srv.store.createPerson(newPerson({id: TOM, name: 'Thomas', email: 'spokes@example.org', now: START - 3600000}));
+                    dc = newcomerOf((await signInWith(srv, 'r1', {way})).res);
+                    await createPage(srv, dc);
+                    tomsClub(srv, 'active');
                 } else {
-                    srv.store.changeTogether({person: tom, club}, () => {});
-                    if (where === 'trashed') {
-                        srv.store.trash(CID);
-                    }
-                    const writes = changes(srv.server.db);
-                    const refused = await registerBack(srv, 'r1', {way});
-                    assert.equal(refused.status, 409, `${way} ${where}`);
-                    assert.ok(textOf(await refused.text()).includes(taken), `${way} ${where}`);
-                    assert.equal(changes(srv.server.db), writes, `${way} ${where}: nothing stored`);
+                    tomsClub(srv, where);
+                    dc = newcomerOf((await signInWith(srv, 'r1', {way})).res);
+                    await createPage(srv, dc);
                 }
-                assert.equal(srv.store.person(TOM).name, 'Thomas', `${way} ${where}`);
-                assert.equal(srv.store.person(TOM).confirmedAt, null, `${way} ${where}`);
-                assert.equal(srv.store.active().length, where === 'trashed' ? 0 : 1, `${way} ${where}`);
-                assert.deepEqual(srv.mailer.sent, [], `${way} ${where}`);
+                const writes = changes(srv.server.db);
+                const res = await post(srv.base, '/signin/new', {name: 'Tom', email: 'Spokes@example.org'}, {cookie: dc});
+                assert.equal(res.status, 409, what);
+                assert.ok(textOf(await res.text()).includes(`This address has a Paceline account: sign in by mail and add ${label} in your account`), what);
+                assert.equal(setCookie(res, '__Host-pl_me'), undefined, `${what}: nobody signed in`);
+                assert.equal(changes(srv.server.db), writes, `${what}: nothing stored`);
+                const tom = srv.store.person(TOM);
+                assert.deepEqual([tom.name, tom.confirmedAt, tom[way] ?? null], ['Thomas', null, null], what);
+                assert.equal(way === 'google' ? srv.store.personByGoogle(SUB1) : srv.store.personByDiscord(DID), null, what);
+                assert.equal(srv.store.people().length, 1, what);
+                assert.deepEqual([srv.store.getAny(CID)?.status ?? null, srv.store.trashed().map(c => c.id)],
+                    where === 'trashed' ? [null, [CID]] : ['active', []], `${what}: the club as it was`);
+                assert.deepEqual(srv.mailer.sent, [], what);
             } finally {
                 await srv.stop();
             }
         }
     }
 });
-
-
-// registrationOf for either way.
-function registrationOf2(res, way) {
-    assert.equal(res.status, 303);
-    assert.equal(res.headers.get('location'), `/register?${way}=1`);
-    const line = setCookie(res, DC_COOKIE);
-    const m = new RegExp(`^${DC_COOKIE}=([A-Za-z0-9_-]{22});`).exec(line ?? '');
-    assert.ok(m, line);
-    SECRETS.add(m[1]);
-    return `${DC_COOKIE}=${m[1]}`;
-}
 
 
 // ---- Add and Remove on Your account ----
@@ -797,9 +766,10 @@ test('Add Google in the account; one Tom holds gets "This Google account belongs
         assert.ok(textOf(gone).includes(UNLINK_DONE), textOf(gone));
         assert.match(gone, LINK_FORM);
         assert.match(again.headers.get('content-security-policy'), GOOGLE_CSP);
+        // that account signs in to nothing now: it gets Create account
         const {res: none} = await signInWith(srv, 'c2');
-        assert.equal(none.status, 200);
-        assert.ok(textOf(await none.text()).includes(NO_ACCOUNT));
+        newcomerOf(none);
+        assert.equal(srv.store.personByGoogle(SUB2), null);
         // Remove again: nothing linked, nothing changes
         const mails = srv.mailer.sent.length;
         const twice = await post(srv.base, '/account/google/remove', {}, {cookie});
@@ -849,7 +819,7 @@ test('Add with an operator cookie in the same browser: the captain\'s own sign-i
 
 // ---- from an invite ----
 
-test('Create account with Google from an invite; Sign in with Google from an invite lands back on the question', async () => {
+test('Continue with Google from an invite lands back on the question; a Create account start from before is a continue', async () => {
     const srv = await setup({google: fakeGoogle({
         k1: {sub: SUB2, email: MIA_ADDRESS, verified: true},
         s1: {sub: SUB1, email: 'other@example.net', verified: true},
@@ -862,24 +832,21 @@ test('Create account with Google from an invite; Sign in with Google from an inv
         const body = await page.text();
         assert.equal(page.status, 200);
         assert.match(page.headers.get('content-security-policy'), GOOGLE_CSP);
-        assert.match(body, new RegExp(`<button class="btn secondary block" type="submit" formaction="/google/start" formnovalidate name="purpose" value="create">[^<]*${CREATE_BUTTON}</button>`));
-        assert.match(body, new RegExp(`<form method="post" action="/google/start"><input type="hidden" name="purpose" value="signin"><input type="hidden" name="invite" value="${tok}"><button[^>]*type="submit">[^<]*Sign in with Google</button></form>`));
+        assert.ok(!body.includes('value="create"') && !body.includes('value="signin"'), 'one purpose');
+        assert.ok(body.includes(`<form method="post" action="/google/start"><input type="hidden" name="purpose" value="continue"><input type="hidden" name="invite" value="${tok}">`
+            + `<button class="btn gbtn block" type="submit">${GOOGLE_G}<span>Continue with Google</span></button></form>`), body);
         assert.doesNotMatch(body, /<script/i);
 
-        // Create account: a new person, Google linked, the verified address confirmed, back on the question
-        const {state, dc} = await begin(srv, {purpose: 'create', form: {invite: tok, name: 'Mia'}});
-        const res = await back(srv, {code: 'k1', state}, {cookie: dc});
-        assert.equal(res.status, 303, await res.clone().text());
-        assert.equal(res.headers.get('location'), `/i/${tok}`);
-        const {pair, token} = meCookieOf(res);
-        const mia = srv.store.personByGoogle(SUB2);
-        const at = new Date(START).toISOString();
-        assert.deepEqual({name: mia.name, email: mia.email, google: mia.google, confirmedAt: mia.confirmedAt},
-            {name: 'Mia', email: MIA_ADDRESS, google: {sub: SUB2, at}, confirmedAt: at});
-        assert.deepEqual(devices(srv.store, mia.id).map(d => [d.hash, d.via]), [[tokenHash(token), 'google']]);
-        assert.deepEqual(srv.store.clubsOf(mia.id), [], 'Join is its own step');
-        assert.deepEqual(srv.mailer.sent, [], 'no mail');
-        assert.ok(textOf(await (await get(srv.base, `/i/${tok}`, {cookie: pair})).text()).includes('Join Kettenfett RC as Club?'));
+        // a start for the purpose create (a Create account form from before, Ruling 7): a continue
+        // that keeps the invite; nothing stored, nothing asked of Google yet
+        const people = srv.store.people().length;
+        const create = await post(srv.base, '/google/start', {purpose: 'create', invite: tok, name: 'Mia'});
+        assert.equal(create.status, 303);
+        const state = new URL(create.headers.get('location')).searchParams.get('state');
+        assert.match(state, TOKEN_RE);
+        SECRETS.add(state);
+        assert.deepEqual(srv.server.web.discordFlows.take(state, START), {provider: 'google', purpose: 'continue', pid: null, back: null, next: `/i/${tok}`});
+        assert.equal(srv.store.people().length, people);
 
         // Sign in with Google from Tom's invite: Lena signs in and is back on its question
         const tok2 = inviteOf(srv.store, CID2, TOM);
@@ -890,16 +857,7 @@ test('Create account with Google from an invite; Sign in with Google from an inv
         const lena = meCookieOf(signed);
         assert.ok(textOf(await (await get(srv.base, `/i/${tok2}`, {cookie: lena.pair})).text()).includes('Join Spokesmen CC as Club?'));
         assert.deepEqual(notices(srv.mailer).map(m => m.to), [ADDRESS]);
-
-        // Lena's address with an unlinked Google account: refused on the invite page, nothing stored
-        srv.google.identify = async () => ({sub: SUB3, email: 'Captain@Example.org', verified: true});
-        const writes = changes(srv.server.db);
-        const third = await begin(srv, {purpose: 'create', form: {invite: tok, name: 'Lena two'}});
-        const refused = await back(srv, {code: 'k3', state: third.state}, {cookie: third.dc});
-        assert.equal(refused.status, 409);
-        const refusedText = textOf(await refused.text());
-        assert.ok(refusedText.includes(ADDRESS_TAKEN) && refusedText.includes('Join Kettenfett RC as Club?'), refusedText);
-        assert.equal(changes(srv.server.db), writes);
+        assert.deepEqual(srv.google.calls, ['s1']);
     } finally {
         await srv.stop();
     }
@@ -948,8 +906,8 @@ test('cancel (error=access_denied) is a cancel; a Google error is "Google did no
         assert.ok(textOf(await held.text()).includes(TOO_MANY));
         assert.equal(setCookie(held, '__Host-pl_me'), undefined);
         const viaDiscord = await signInWith(srv, 'd1', {xff, way: 'discord'});
-        assert.equal(viaDiscord.res.status, 200, 'Discord\'s returns count apart');
-        assert.ok(textOf(await viaDiscord.res.text()).includes('No account is linked to this Discord account.'));
+        newcomerOf(viaDiscord.res);
+        assert.equal(srv.store.personByDiscord(DID), null, 'Discord\'s returns count apart: Create account, nothing linked');
         // 20 Discord returns from another client do not hold back its Google returns
         const other = '203.0.113.8';
         for (let i = 0; i < 20; i++) {
@@ -982,13 +940,22 @@ test('the CSP form-action of a page with both buttons allows https://discord.com
         seed(srv.store);
         const tok = inviteOf(srv.store);
         const cookie = deviceCookie(srv.store, LENA, CID);
-        for (const [p, c] of [['/', null], ['/signin', null], ['/register', null], [`/i/${tok}`, null], ['/account', cookie]]) {
+        for (const [p, c] of [['/signin', null], [`/i/${tok}`, null], ['/account', cookie]]) {
             const page = await get(srv.base, p, {cookie: c ?? undefined});
             const body = await page.text();
             assert.equal(page.status, 200, p);
             assert.match(page.headers.get('content-security-policy'), BOTH_CSP, p);
             assert.match(body, /action="\/google\/start"|formaction="\/google\/start"/, p);
             assert.match(body, /action="\/discord\/start"|formaction="\/discord\/start"/, p);
+        }
+        // the start page carries no way button any more (Register with … went, and with it the
+        // register page: /register leads to Sign in): the plain CSP
+        for (const p of ['/']) {
+            const page = await get(srv.base, p);
+            const body = await page.text();
+            assert.equal(page.status, 200, p);
+            assert.doesNotMatch(body, /\/(google|discord)\/start/, p);
+            assert.doesNotMatch(page.headers.get('content-security-policy'), /google|discord/, p);
         }
         // the account page with Google added carries only Add Discord: only discord.com
         srv.store.changePerson(LENA, p => {
@@ -1009,7 +976,7 @@ test('the CSP form-action of a page with both buttons allows https://discord.com
 
 // ---- what is stored and logged ----
 
-test('through the real makeGoogle (stub fetch): no Google token, picture or address is stored', async () => {
+test('through the real makeGoogle (stub fetch): no Google token, picture or address is stored; a reported name only as kept on Create account', async () => {
     const f = stubFetch({me: {status: 200, body: {sub: SUB2, email: 'Other@Example.net', email_verified: true, picture: 'https://example.net/made-up.png', name: 'Made Up'}}});
     const google = makeGoogle({cfg: CFG, fetch: f});
     const srv = await setup({google});
@@ -1030,6 +997,33 @@ test('through the real makeGoogle (stub fetch): no Google token, picture or addr
         SECRETS.add('Other@Example.net');
     } finally {
         await srv.stop();
+    }
+    // someone new: before Create account the reported name and the picture are in no row; the page
+    // offers the name and address, never the picture; only what is sent is kept
+    const g2 = makeGoogle({cfg: CFG, fetch: stubFetch({me: {status: 200, body: {sub: SUB3, email: 'Other@Example.net', email_verified: true, picture: 'https://example.net/made-up.png', name: 'Made Up'}}})});
+    const fresh = await setup({google: g2});
+    try {
+        const res = await post(fresh.base, '/google/start', {purpose: 'continue'});
+        const state = new URL(res.headers.get('location')).searchParams.get('state');
+        SECRETS.add(state);
+        const dc = newcomerOf(await back(fresh, {code: 'made-up-google-code-5', state}, {cookie: `${DC_COOKIE}=${state}`}));
+        SECRETS.add('made-up-google-code-5');
+        const stored = () => rows(fresh.server.db, 'SELECT json FROM people').map(r => r.json).join('');
+        assert.equal(stored(), '', 'no person row yet');
+        const page = await createPage(fresh, dc);
+        assert.ok(page.includes('name="name" value="Made Up"') && page.includes('name="email" value="Other@example.net"'), page);
+        assert.ok(!page.includes('made-up.png'), 'the picture is never shown');
+        const made = await post(fresh.base, '/signin/new', {name: 'Mia', email: 'Other@example.net'}, {cookie: dc});
+        assert.equal(made.status, 303, await made.clone().text());
+        meCookieOf(made);
+        const json = stored();
+        assert.ok(json.includes('"name":"Mia"') && json.includes(SUB3), json);
+        for (const s of [ACCESS, 'made.up.jwt', 'made-up.png', 'Made Up', 'made-up-google-code-5']) {
+            assert.ok(!json.includes(s), s);
+            assert.ok(!captured.some(l => l.includes(s)), `${s} in the log`);
+        }
+    } finally {
+        await fresh.stop();
     }
 });
 

@@ -13,13 +13,15 @@
 // remove it. With a club open in this browser the page is in that club's captain frame (accountPage),
 // else a public page (publicPage); it needs no script either way. Every value goes through esc().
 // Nothing here logs an address or a token.
-// New club, /new-club (spec "Creating an account"): a signed-in person starts another club with
-// name, time zone and the riders box, no address and no mail. Register's checks (web.mjs
-// newClubRefusal: the registration switch, the fields, 3 new clubs a day per client, the server's
-// room) and the person's own (at most MAX_STARTED clubs it started still active or pending, at most
-// MAX_CLUBS_PER_PERSON clubs); the club starts at once, active, the person its Club person and
-// starter, and this browser works in it. Linked from the start page's picker and no-club page and
-// from Your clubs here.
+// Register a club, /new-club (register-simple spec "Register a club"; captain accounts' New club): a
+// signed-in person starts a club with name, time zone and the riders box, no address and no mail.
+// The page loads the captain pages' script, which sets the time zone to the browser's on a freshly
+// drawn form (data-browser-zone, never on a refusal's redraw); without it the server's zone stays.
+// The checks of a new club (web.mjs newClubRefusal: the registration switch, the fields, 3 new clubs
+// a day per client, the server's room) and the person's own (at most MAX_STARTED active clubs it started,
+// at most MAX_CLUBS_PER_PERSON clubs); the club starts at once, active, the person its Club person
+// and starter, and this browser works in it. Linked from the start page's picker and no-club page
+// and from Your clubs here.
 import {readBody, BODY_MS, html, parseForm, parseCookies, sameOrigin} from './http.mjs';
 import {esc, t, maskAddress} from './pages.mjs';
 import {publicPage, flashBlock, postForm, armForm, th, moreFold, signedOutPage, sevLine, captainPage, placeNav, footer, confirmPage} from './ui.mjs';
@@ -158,7 +160,7 @@ function devicesCard(person, hash, now, tz) {
 // server refuses the last Club person's). A club's name is the way into it: a POST /switch styled
 // as a link (web.mjs switchClub: that club open, then /manage); the club open now (`open`, its id,
 // or null) is no button, and a small tag after its role says it is open now. Leave asks first in its place (armForm), and the server asks without
-// the script (leave: no confirm=1). New club under them, in the style of the hub's "Add a team".
+// the script (leave: no confirm=1). Register a club under them, in the style of the hub's "Add a team".
 function clubsCard(store, clubs, open) {
     const rows = clubs.map(({cid, role, teams}) => {
         const club = store.get(cid);
@@ -537,11 +539,13 @@ const FORMS = {
 };
 
 
-// ---- New club ----
+// ---- Register a club ----
 
-// The New club form: the club's name, the time zone and the riders box as on the register form,
-// filled with what was typed before a refusal (`error`, copy, on top); the way back to Your account.
-function newClubPage(ctx, {name = '', tz = ctx.cfg.tz, riders = false, error = null} = {}) {
+// The Register a club form: the club's name, the time zone and the riders box, filled with what was
+// typed before a refusal (`error`, copy, on top); the way back to Your account. It loads the script
+// on every draw; `fresh` (the GET only) marks the zone select for the browser's zone (zoneSelect
+// `browser`), so a redraw keeps the zone that was sent.
+function newClubPage(ctx, {name = '', tz = ctx.cfg.tz, riders = false, error = null, fresh = false} = {}) {
     const top = error ? `${flashBlock({kind: 'err', text: error})}
     ` : '';
     return publicPage(`<section class="card">
@@ -550,13 +554,13 @@ function newClubPage(ctx, {name = '', tz = ctx.cfg.tz, riders = false, error = n
     <form class="stack" method="post" action="${NEW_CLUB}">
       <label class="field">${esc(t('name-label'))} <span class="hint">${esc(t('name-hint'))}</span><input type="text" name="name" value="${esc(name)}" maxlength="60" required autocomplete="organization"></label>
       <label class="field">${esc(t('register-tz-label'))} <span class="hint">${esc(t('register-tz-hint'))}</span>
-        ${zoneSelect(ctx.cfg, tz)}</label>
+        ${zoneSelect(ctx.cfg, tz, null, {browser: fresh})}</label>
       <label class="choice"><input type="checkbox" name="riders" required${riders ? ' checked' : ''}><span>${esc(t('register-riders'))}</span></label>
       <a class="uplink" href="/privacy">${ic('info')}${esc(t('register-privacy'))}</a>
       <button class="btn primary block" type="submit">${ic('plus')}${esc(t('new-club-button'))}</button>
     </form>
     <a class="uplink" href="${PATH}">${ic('users')}${esc(t('account-link'))}</a>
-  </section>`);
+  </section>`, {script: true});
 }
 
 
@@ -578,7 +582,7 @@ function startClub(req, res, ctx, me, form) {
         }
         return null;
     };
-    const refused = newClubRefusal(ctx, typed, name, {ip, person: false, address: false, own});
+    const refused = newClubRefusal(ctx, typed, name, {ip, own});
     if (refused !== null) {
         const page = refused.page === 'closed' ? registerClosedPage()
             : refused.page === 'room' ? noRoomPage() : newClubPage(ctx, {...typed, error: refused.text});
@@ -603,7 +607,7 @@ async function handleNewClub(req, res, ctx, method) {
         if (meOf(req, ctx) === null) {
             redirect(res, '/signin');
         } else {
-            html(res, 200, registrationOpen(ctx) ? newClubPage(ctx) : registerClosedPage());
+            html(res, 200, registrationOpen(ctx) ? newClubPage(ctx, {fresh: true}) : registerClosedPage());
         }
         return;
     }

@@ -752,28 +752,19 @@ export function openStore({db, now, archive = null}) {
         return {result, club: c};
     }
 
-    // Removes a pending club. With `person` (a pid): that person's row too, in the same
-    // transaction, when it is in no other club, trash included (a registration whose confirm mail
-    // was refused).
-    function removePending(cid, {person = null} = {}) {
+    // Removes a pending club (one left from before register-simple: the sweep, /admin Purge); its
+    // people stay (the sweep takes a person in no club). false when `cid` is no pending club.
+    function removePending(cid) {
         const c = clubs.get(cid);
         if (!c || c.status !== 'pending') {
             return false;
         }
-        const dropPerson = person !== null && persons.has(person) && !inOtherClub(person, cid);
         db.tx(() => {
             q.delClub.run(cid);
             dropSeen(cid);
-            if (dropPerson) {
-                q.delPerson.run(person);
-            }
             db.afterCommit(() => {
                 clubs.delete(cid);
                 unindex(cid);
-                if (dropPerson) {
-                    persons.delete(person);
-                    unindexPerson(person);
-                }
             });
         });
         return true;
@@ -848,14 +839,15 @@ export function openStore({db, now, archive = null}) {
         return false;
     }
 
-    // The pending and active clubs the person started (the trash does not count).
+    // The active clubs the person started (a pending one and the trash do not count; register-simple
+    // Settled 5).
     function startedCount(pid) {
         if (typeof pid !== 'string') {
             return 0;
         }
         let n = 0;
         for (const c of clubs.values()) {
-            n += c.startedBy === pid ? 1 : 0;
+            n += c.startedBy === pid && c.status === 'active' ? 1 : 0;
         }
         return n;
     }
