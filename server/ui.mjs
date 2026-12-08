@@ -300,8 +300,8 @@ export function placeNav(club, trail, {back = true} = {}) {
 
 // The captain pages' footer. `others` (the person's other clubs, [{id, name}]) come first, each a
 // one-button POST /switch with its club id (never a token in the page); then Your account
-// (/account, account.mjs), Privacy and one Log out (this browser's sign-in, for every club). In the
-// operator view (`operator` set) only Privacy: the club switch, the account and Log out belong to
+// (/account, account.mjs), Privacy, Impressum and one Log out (this browser's sign-in, for every club). In the
+// operator view (`operator` set) only Privacy and Impressum: the club switch, the account and Log out belong to
 // the captain's own sign-in. `here` is the page's own path: on Your account ('/account') its link
 // is marked as the page (aria-current). `club` (the club's name) is no
 // longer shown; it stays for the callers.
@@ -309,6 +309,7 @@ export function footer({others = [], operator = null, here = null} = {}) {
     if (operator) {
         return `<footer class="foot">
     <a href="/privacy">${esc(t('home-privacy'))}</a>
+    <a href="/imprint">${esc(t('home-imprint'))}</a>
   </footer>`;
     }
     // the other clubs as their own group, set apart from Privacy and Log out
@@ -318,6 +319,7 @@ export function footer({others = [], operator = null, here = null} = {}) {
     return `<footer class="foot">
     ${sw}<a href="/account"${here === '/account' ? ' aria-current="page"' : ''}>${esc(t('account-link'))}</a>
     <a href="/privacy">${esc(t('home-privacy'))}</a>
+    <a href="/imprint">${esc(t('home-imprint'))}</a>
     <form method="post" action="/manage/logout"><button type="submit">${ic('logout')}${esc(t('manage-logout'))}</button></form>
   </footer>`;
 }
@@ -332,13 +334,13 @@ export function dstBanner() {
 // The public pages' frame (the start page, sign in, the /m/, /s/ and /t/ pages, privacy):
 // appPage without the script, `main` (the page's content) in the narrow column, or with `wide` in
 // the wide one (.page.wide, 62rem from 1024 px: the privacy page's table), and a footer with the
-// start page and the privacy page; `here` is the page's own path, left out of the footer. Copy and
+// start page, the privacy page and the imprint; `here` is the page's own path, left out of the footer. Copy and
 // every value go through esc() in the caller. `bar` (backBar's markup, or '') goes above the page: the
 // privacy page's way back to /manage for a signed-in captain. `script` true loads the captain pages'
 // script after all (Register a club, a signed-in page: it sets the browser's time zone); the page
 // works without it, so no note says it needs one.
 export function publicPage(main, {here = null, wide = false, bar = '', script = false} = {}) {
-    const links = [['/', t('home-heading')], ['/privacy', t('home-privacy')]]
+    const links = [['/', t('home-heading')], ['/privacy', t('home-privacy')], ['/imprint', t('home-imprint')]]
         .filter(([href]) => href !== here)
         .map(([href, text]) => `<a href="${href}">${esc(text)}</a>`);
     const body = `${bar ? `${bar}\n` : ''}<main class="page ${wide ? 'wide' : 'narrow'}" id="main">

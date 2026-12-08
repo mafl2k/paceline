@@ -57,6 +57,7 @@
 //   SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS   mail needs SMTP_HOST, MAIL_FROM and PUBLIC_URL;
 //                       without them: no mail, no registration
 //   MAIL_FROM (an address, 'Name <address>' allowed), MAIL_MAX_PER_DAY (200), REGISTRATION (open), PRIVACY_CONTACT
+//   IMPRINT             the imprint on /imprint, lines split with |
 //   OPERATOR_EMAIL      the notice of every Remove a rider (erasures.mjs); default the address in PRIVACY_CONTACT
 //   ADMIN_USER, ADMIN_PASS        default the UPLOAD_USER/UPLOAD_PASS pair
 //   TRUSTED_PROXY_HOPS            default 1
@@ -65,7 +66,7 @@
 //
 //   GET /healthz   ok
 //   GET /, GET/POST /m/<token>, GET/POST /signin, POST /signin/code, POST /signin/name,
-//   GET/POST /s/<token>, GET /privacy   the pages (web.mjs); GET/POST /lost answers 303 to /, /register
+//   GET/POST /s/<token>, GET /privacy, GET /imprint   the pages (web.mjs); GET/POST /lost answers 303 to /, /register
 //                       (any method) 303 to /signin
 //   POST /discord/start, GET /discord/back   Discord: continue (sign in, or Create account), link (ways-web.mjs); 404 while Discord is off
 //   POST /google/start, GET /google/back     Google: the same (ways-web.mjs); 404 while Google is off

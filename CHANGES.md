@@ -53,6 +53,7 @@ store and both parts for the GitHub and GitLab releases (`node scripts/changes.m
 - Google and Discord are ways in on the same page: "Continue with Google" and "Continue with Discord" sign in the account they were added to, and for anyone else open Create account with the name and address Google or Discord gave, both to keep or change. Kept as given, the account is made at once with that way added; a changed or unverified address first gets a code by mail. Nothing from Google or Discord is kept unless you keep it there, and Google's picture is never read.
 - There is no separate Register page and no confirmation mail for a new club any more: Register leads to Sign in, and a club still waiting for its confirmation when this version arrives goes within 24 hours, and its link says "This link is no longer valid." at once; sign in and use Register a club.
 - The start page says what Paceline and this plan server are for, why captains have an account and what Google and Discord are used for, with one button, Sign in or register. The privacy page has a section each for Google and Discord: what is read, what for, with whom it is shared, how it is protected, how long it is kept and what is never done. "Continue with Google" has Google's own look.
+- Every page has an Impressum in its footer, with the operator's name, postal address and contact, and the start page says in two short lines what Paceline and this server are, with links to Sauce for Zwift and the ZwiftGopher TTT planner.
 
 ## 0.3.7 (2026-11-25)
 

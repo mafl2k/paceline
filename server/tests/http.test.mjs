@@ -171,7 +171,7 @@ test('readConfig: empty is unset, bad values stop the start', () => {
     const empty = readConfig(Object.fromEntries(['PORT', 'PUBLIC_URL', 'PACELINE_HOST', 'PACELINE_TZ', 'MAX_CIRCLES',
         'LOG_MAX_FILE_MB', 'LOG_MAX_TOTAL_MB', 'LOG_MAX_CIRCLE_MB', 'LOG_RETENTION_DAYS', 'MOD_MIN_VERSION', 'MOD_NOTICE',
         'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS', 'MAIL_FROM',
-        'MAIL_MAX_PER_DAY', 'REGISTRATION', 'PRIVACY_CONTACT', 'PRIVACY_WHERE', 'ADMIN_USER', 'ADMIN_PASS', 'UPLOAD_USER', 'UPLOAD_PASS',
+        'MAIL_MAX_PER_DAY', 'REGISTRATION', 'PRIVACY_CONTACT', 'PRIVACY_WHERE', 'IMPRINT', 'ADMIN_USER', 'ADMIN_PASS', 'UPLOAD_USER', 'UPLOAD_PASS',
         'TRUSTED_PROXY_HOPS', 'CODE_SECRET', 'BACKUP_RETENTION_MONTHS'].map(k => [k, '']).concat([['DATA_DIR', DATA_DIR]])));
     assert.deepEqual(empty, cfg);
 
@@ -219,6 +219,23 @@ test('readConfig: CODE_SECRET needs 32 characters, and is never printed', () => 
     assert.ok(!on.includes(secret));
     const off = modeLine(readConfig({DATA_DIR}));
     assert.match(off, /private clubs: off \(no CODE_SECRET\)/);
+});
+
+
+test('readConfig: IMPRINT is lines split at |, trimmed, 1000 characters at most, no control characters', () => {
+    const DATA_DIR = '/tmp/paceline-config-test';
+    const imp = env => readConfig({DATA_DIR, ...env}).imprint;
+    assert.equal(imp({}), null);
+    assert.equal(imp({IMPRINT: ''}), null);
+    assert.equal(imp({IMPRINT: ' | |  '}), null, 'only separators and spaces counts as unset');
+    assert.deepEqual(imp({IMPRINT: ' Kim Example |Musterweg 1|| 12345 Beispielstadt '}), ['Kim Example', 'Musterweg 1', '12345 Beispielstadt']);
+    assert.ok(Object.isFrozen(imp({IMPRINT: 'x'})));
+    assert.deepEqual(imp({IMPRINT: 'x'.repeat(1000)}), ['x'.repeat(1000)]);
+    assert.throws(() => readConfig({DATA_DIR, IMPRINT: 'x'.repeat(1001)}), e => /IMPRINT is too long/.test(e.message) && !e.message.includes('xxx'));
+    for (const bad of ['one\ntwo', 'tab\there', 'nul\u0000', 'c1\u0085', 'sep\u2028x']) {
+        assert.throws(() => readConfig({DATA_DIR, IMPRINT: bad}), /IMPRINT has control characters/, JSON.stringify(bad));
+    }
+    assert.doesNotMatch(modeLine(readConfig({DATA_DIR, IMPRINT: 'Somewhere'})), /Somewhere|IMPRINT/);
 });
 
 

@@ -138,6 +138,20 @@ export function readConfig(env) {
         throw new Error('PRIVACY_WHERE has control characters: use plain text on one line');
     }
 
+    // The imprint (/imprint, the German Impressum): the operator's name, postal address and contact as
+    // free text, its lines split at '|' (an env value has no line breaks): trimmed lines, empty ones
+    // dropped, at most 1000 characters, no control characters. The page escapes it; unset, it names
+    // PRIVACY_CONTACT. The message does not repeat the value.
+    const imprintRaw = get('IMPRINT')?.trim() || null;
+    if (imprintRaw !== null && imprintRaw.length > 1000) {
+        throw new Error('IMPRINT is too long: it takes at most 1000 characters');
+    }
+    if (imprintRaw !== null && /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(imprintRaw)) {
+        throw new Error('IMPRINT has control characters: use one line, its lines split with |');
+    }
+    const imprintLines = imprintRaw === null ? [] : imprintRaw.split('|').map(l => l.trim()).filter(Boolean);
+    const imprint = imprintLines.length > 0 ? Object.freeze(imprintLines) : null;
+
     // Continue with Discord (discord.mjs): the application's client id (`user`) and secret (`pass`),
     // both or neither. Never logged; the start line says on or off.
     const discord = pair('DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET');
@@ -165,6 +179,7 @@ export function readConfig(env) {
         privacyContact: get('PRIVACY_CONTACT'),
         operatorEmail,
         privacyWhere,
+        imprint,
         admin: op.login,
         adminFallback: op.fallback,
         trustedProxyHops: int('TRUSTED_PROXY_HOPS', 1),

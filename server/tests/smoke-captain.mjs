@@ -998,9 +998,9 @@ try {
     await open('/');
     report(await pathOf() === '/manage' && await signedIn(), 'two clubs: / opens the one worked in, Kettenfett RC', await pathOf());
     await clean('/manage (two clubs)');
-    const want = JSON.stringify(['Spokesmen CC', 'Your account', 'Privacy', 'Log out']);
+    const want = JSON.stringify(['Spokesmen CC', 'Your account', 'Privacy', 'Impressum', 'Log out']);
     let items = await tab.evaluate(footItems);
-    report(items === want, 'at 390 the overview\'s footer: the other club, Your account, Privacy, Log out', items);
+    report(items === want, 'at 390 the overview\'s footer: the other club, Your account, Privacy, Impressum, Log out', items);
     await open('/manage', {w: 1280});
     items = await tab.evaluate(footItems);
     report(items === want && await tab.evaluate('document.querySelector("aside.side footer.foot").getClientRects().length > 0'),
@@ -1017,7 +1017,7 @@ try {
     tab.logs.length = 0;
     await clean('/manage (Spokesmen CC)');
     items = await tab.evaluate(footItems);
-    report(items === JSON.stringify(['Kettenfett RC', 'Your account', 'Privacy', 'Log out']), 'Spokesmen CC\'s footer offers Kettenfett RC', items);
+    report(items === JSON.stringify(['Kettenfett RC', 'Your account', 'Privacy', 'Impressum', 'Log out']), 'Spokesmen CC\'s footer offers Kettenfett RC', items);
     await follow(`[...${visibleSwitch}.click()`);
     report(await pathOf() === '/manage' && await signedIn(), 'switched back to Kettenfett RC', await pathOf());
     // Your account in two clubs: Kettenfett RC "open now", Spokesmen CC's name the way into it (a

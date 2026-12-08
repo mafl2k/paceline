@@ -3026,11 +3026,11 @@ test('privacy: a signed-in captain has a way back to the teams; the public page 
     assert.ok(mine.includes('<nav class="topbar plain" aria-label="Back">'), mine);
     assert.ok(mine.includes('<a class="back" href="/manage">'), mine);
     assert.ok(textOf(element(mine, '<nav class="topbar plain"')).includes('All teams'));
-    assert.ok(mine.includes('<footer class="foot"><a href="/">Paceline</a></footer>'), 'the public footer stays');
+    assert.ok(mine.includes('<footer class="foot"><a href="/">Paceline</a><a href="/imprint">Impressum</a></footer>'), 'the public footer stays');
     const anon = await (await srv.get('/privacy', null)).text();
     assert.ok(!anon.includes('topbar'), anon);
     assert.ok(!anon.includes('href="/manage"'), anon);
-    assert.ok(anon.includes('<footer class="foot"><a href="/">Paceline</a></footer>'));
+    assert.ok(anon.includes('<footer class="foot"><a href="/">Paceline</a><a href="/imprint">Impressum</a></footer>'));
 });
 
 

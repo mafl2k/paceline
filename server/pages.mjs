@@ -16,12 +16,12 @@ const DELETE_KEPT = 'Versions used in a ride recording stay with it for analysis
 // key -> template; `{name}` placeholders are filled once by t().
 export const T = {
     'home-heading': 'Paceline',
-    'home-what': '{paceline} is a team time trial (TTT) coach for Zwift: a mod for Sauce for Zwift that shows each rider their pulls and turns in the race.',
-    'home-server': 'This server holds the team plans. A club\'s captains plan their TTT, with the {planner} or by uploading a file, and every rider the plan lists gets it in Paceline before the start. Riders need no account.',
-    'home-captains': 'Captains have an account: their name and an e-mail address, which signs them in and gets the notices of their account. Google or Discord can be a quicker way in: they only tell this server which Google or Discord account it is, and suggest a name and address for a new account.',
+    'home-what': '{paceline} is a {sauce} mod: a team time trial (TTT) coach that shows each rider their pulls and turns in the race.',
+    'home-server': 'This server holds the team plans made with the {planner} and sends them to the mod.',
     'home-start': 'Sign in or register',
     'home-paceline': 'Paceline',
     'home-planner': 'ZwiftGopher TTT planner',
+    'home-sauce': 'Sauce for Zwift',
     // GET / of a person signed in: the club picker (several clubs, none chosen), or no club yet
     'home-pick-heading': 'Your clubs',
     'home-pick-open': 'Open',
@@ -29,6 +29,13 @@ export const T = {
     'home-no-club-invite': 'A club\'s captain can also invite you: the invite comes by mail or as a link.',
     'home-signin': 'Sign in',
     'home-privacy': 'Privacy',
+    'home-imprint': 'Impressum',
+
+    // the imprint /imprint (Impressum, § 5 DDG); its lines come from IMPRINT
+    'imprint-heading': 'Impressum',
+    'imprint-intro': 'Legal notice (Impressum) of this Paceline plan server, a free, non-commercial service.',
+    'imprint-contact': 'Contact: {contact}',
+    'imprint-none': 'The operator of this server has not given the details here yet.',
 
     // a /t/ link that is no live confirmation (web.mjs badLinkPage)
     'link-bad': 'This link is not valid.',

@@ -485,6 +485,7 @@ div.race.later{padding-top:.5rem;border-top:1px solid var(--border)}
 .crumbs [aria-current]{color:var(--text)}
 .crumbs .sep{color:var(--muted);font-weight:400}
 
+.imprint{font-style:normal;line-height:1.6;margin:0 0 .75rem}
 .foot{display:flex;flex-wrap:wrap;justify-content:center;gap:0 .25rem;padding-top:.5rem;font-size:.9375rem}
 .foot a,.foot button{display:inline-flex;align-items:center;gap:.375rem;min-height:var(--tap);padding:0 .625rem;color:var(--muted);background:none;border:0;font:inherit;font-size:.9375rem;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:.25em;cursor:pointer}
 .foot form{display:contents}

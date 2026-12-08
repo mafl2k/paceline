@@ -841,20 +841,20 @@ function sendButton(store, club, tok) {
 // Where the start page links to: the mod's public repository and the planner the plans come from.
 const PACELINE_URL = 'https://github.com/mafl2k/paceline';
 const PLANNER_URL = 'https://zwiftgopher.com/TTT/';
+const SAUCE_URL = 'https://www.sauce.llc/products/sauce4zwift/';
 
 
 // The start page, for a browser without a club open (GET / sends one with a club to /manage): the
-// Paceline logo (only here; user, 22 Nov 2026), what Paceline and this server are for, why captains
-// have an account and what Google and Discord are used for (what Google's brand check reads), and
-// one button, Sign in or register (Google and Discord are on the Sign in page); the footer's Privacy.
+// Paceline logo (only here; user, 22 Nov 2026), what Paceline and this server are for in two short
+// lines (user, 8 Dec 2026: no more), and one button, Sign in or register (Google and Discord are on the Sign in page); the
+// footer's Privacy and Impressum.
 function homePage() {
     const ext = (href, key) => `<a href="${href}" rel="noopener noreferrer">${esc(t(key))}</a>`;
     const prose = s => `<p class="prose">${s}</p>`;
     // the hand-drawn banner (docs/images/banner.png at 832 x 260), as wide as the card under it
     const logo = `<img class="home-logo" src="${logoHref}" alt="Paceline" width="832" height="260">`;
-    return publicPage(logo + card(t('home-heading'), `${prose(th('home-what', {paceline: ext(PACELINE_URL, 'home-paceline')}))}
+    return publicPage(logo + card(t('home-heading'), `${prose(th('home-what', {paceline: ext(PACELINE_URL, 'home-paceline'), sauce: ext(SAUCE_URL, 'home-sauce')}))}
     ${prose(th('home-server', {planner: ext(PLANNER_URL, 'home-planner')}))}
-    ${prose(esc(t('home-captains')))}
     <a class="btn primary block" href="/signin">${ic('lock')}${esc(t('home-start'))}</a>`), {here: '/'});
 }
 
@@ -1031,6 +1031,22 @@ const confirmDonePage = (heading, text, err) => publicPage(card(heading, err ? s
 
 
 export const registerClosedPage = () => publicPage(card(t('register-heading'), sevLine('neutral', 'info', t('register-closed'))));
+
+
+// The imprint (Impressum): the lines of IMPRINT (the operator's name, postal address, contact), and
+// PRIVACY_CONTACT under them when it is not one of them; without IMPRINT, a note that the operator
+// has not given them, and the contact when there is one.
+function imprintPage({cfg}) {
+    const lines = cfg.imprint ?? [];
+    const contact = cfg.privacyContact && !lines.includes(cfg.privacyContact)
+        ? `<p>${esc(t('imprint-contact', {contact: cfg.privacyContact}))}</p>` : '';
+    const main = lines.length > 0
+        ? `<address class="imprint">${lines.map(esc).join('<br>')}</address>`
+        : `<p>${esc(t('imprint-none'))}</p>`;
+    return publicPage(card(t('imprint-heading'), `<p class="prose">${esc(t('imprint-intro'))}</p>
+    ${main}
+    ${contact}`), {here: '/imprint'});
+}
 
 
 const PRIVACY_ROWS = ['club', 'people', 'address', 'devices', 'discord', 'google', 'sheets', 'inbox', 'zglink', 'code', 'delivery', 'recordings', 'deleted', 'backups', 'limits'];
@@ -1843,6 +1859,14 @@ export async function handleWeb(req, res, ctx, p, method) {
     // Ruling 7): Sign in, whatever the method; Register a club follows the sign-in
     if (p === '/register') {
         redirect(res, '/signin');
+        return true;
+    }
+    if (p === '/imprint') {
+        if (method === 'GET') {
+            html(res, 200, imprintPage(ctx));
+        } else {
+            methodNotAllowed(res, 'GET');
+        }
         return true;
     }
     if (p === '/privacy') {

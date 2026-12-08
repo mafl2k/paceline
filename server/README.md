@@ -99,7 +99,7 @@ so link previews and mail scanners do no harm. Pages carry `noindex`, `Referrer-
 no-referrer` and a neutral title.
 
 <p>
-<img src="../docs/images/public-home-390-light.png" width="260" alt="The start page at phone width, signed out: the hand-drawn Paceline banner, then a card headed Paceline with three paragraphs: Paceline is a team time trial (TTT) coach for Zwift, a mod for Sauce for Zwift that shows each rider their pulls and turns in the race; this server holds the team plans, made with the ZwiftGopher TTT planner or uploaded, and riders need no account; captains have an account with their name and an e-mail address, and Google or Discord can be a quicker way in that only says which account it is and suggests a name and address for a new account. Under them one blue button, Sign in or register, and Privacy in the footer">
+<img src="../docs/images/public-home-390-light.png" width="260" alt="The start page at phone width, signed out: the hand-drawn Paceline banner, then a card headed Paceline with two lines: Paceline is a Sauce for Zwift mod, a team time trial (TTT) coach that shows each rider their pulls and turns in the race; this server holds the team plans made with the ZwiftGopher TTT planner and sends them to the mod. Under them one blue button, Sign in or register, and Privacy and Impressum in the footer">
 <img src="../docs/images/public-signin-390-light.png" width="260" alt="The Sign in page at phone width on a server with Google and Discord on: the heading Sign in, the line Enter your e-mail address. We mail it a link and a code: they sign you in, or make your account if you have none yet., the field E-mail address, the blue button Continue, then Continue with Google in Google's own look, white with a grey border and the colour G logo, and the bordered button Continue with Discord under it; Paceline and Privacy in the footer">
 </p>
 
@@ -151,6 +151,7 @@ no-referrer` and a neutral title.
 | `POST /admin/open` | Open club (`cid`) of a club whose help request runs: the operator view of `/manage` for an hour, no sign-in made (below) |
 | `/admin/recordings?cid=<cid>`, `/admin/recordings/file`, `/admin/recordings/race` | an active club's recordings for the operator to download (below, Recordings for analysis) |
 | `/privacy` | what is kept, who sees it, for how long and where it is processed; signed in a back bar to `/manage` |
+| `/imprint` | the Impressum: the lines of `IMPRINT` and `PRIVACY_CONTACT`; linked from every footer |
 
 **Several clubs, one person.** A captain has one account (a person: name, address, devices) and may
 be in several clubs, each with a role (Club, or Team with its teams). One browser is signed in as one
@@ -2044,6 +2045,7 @@ password.
 | `PACELINE_TZ` | `Europe/Berlin` | default time zone for new clubs; also the clock of the nightly dump |
 | `PRIVACY_CONTACT` | – | operator name and address for the privacy page, e.g. `Example Operator <privacy@example.org>`; also named in the mail to an old address after a change |
 | `OPERATOR_EMAIL` | the first address in `PRIVACY_CONTACT` | where the notice of every Remove a rider goes (an address); without both, no notice is sent |
+| `IMPRINT` | – | the imprint (Impressum) on `/imprint`, linked from every footer: the operator's name, postal address and contact, its lines split with `\|` (an env value has no line breaks), at most 1000 characters, no control characters; shown as written (escaped), `PRIVACY_CONTACT` under it unless it is one of the lines. Unset: the page says the details are not given yet |
 | `PRIVACY_WHERE` | – | where the data is processed: one line of plain text for the privacy page, at most 500 characters, no control characters; shown as written (escaped). Unset: the page says to ask the contact |
 | `ADMIN_USER`, `ADMIN_PASS` | the `UPLOAD_USER` / `UPLOAD_PASS` pair | operator login, set together; a password starting with `change-me` stops the start. Make the password long and random: the login throttle lets correct credentials through, so it cannot stop guessing |
 | `TRUSTED_PROXY_HOPS` | 1 | proxies in front of the server: the client address is the `X-Forwarded-For` entry this far from the end. If real client addresses do not arrive, per-address limits act globally (see Limits); the wrong-code limit never counts private addresses, so behind a proxy that hides the client it is off |

@@ -1654,7 +1654,7 @@ test('public pages: the app frame, not the plain one', async () => {
 });
 
 
-test('start page: what Paceline is, what the server does, why an account, Google and Discord; one button', async () => {
+test('start page: what Paceline is, what the server does; one button', async () => {
     const {startServer} = await import('./helpers.mjs');
     const way = host => ({authorizeUrl: s => `https://${host}/a?state=${s}`, identify: async () => {
         throw new Error('not asked');
@@ -1667,21 +1667,49 @@ test('start page: what Paceline is, what the server does, why an account, Google
             assert.equal(body.match(/<h1>/g).length, 1, what);
             assert.match(body, /<h1>Paceline<\/h1>/, what);
             const prose = [...body.matchAll(/<p class="prose">([\s\S]*?)<\/p>/g)].map(m => m[1]);
-            assert.equal(prose.length, 3, what);
-            assert.ok(prose[0].startsWith('<a href="https://github.com/mafl2k/paceline" rel="noopener noreferrer">Paceline</a> is a team time trial (TTT) coach for Zwift: '
-                + 'a mod for Sauce for Zwift that shows each rider their pulls and turns in the race.'), prose[0]);
+            assert.equal(prose.length, 2, what);
+            assert.equal(prose[0], '<a href="https://github.com/mafl2k/paceline" rel="noopener noreferrer">Paceline</a> is a <a href="https://www.sauce.llc/products/sauce4zwift/" rel="noopener noreferrer">Sauce for Zwift</a> mod: '
+                + 'a team time trial (TTT) coach that shows each rider their pulls and turns in the race.', what);
             assert.ok(prose[1].includes('<a href="https://zwiftgopher.com/TTT/" rel="noopener noreferrer">ZwiftGopher TTT planner</a>'), prose[1]);
-            assert.ok(prose[1].endsWith('Riders need no account.'), prose[1]);
-            assert.ok(prose[2].startsWith('Captains have an account: their name and an e-mail address'), prose[2]);
-            assert.ok(prose[2].endsWith('suggest a name and address for a new account.'), prose[2]);
+            assert.equal(prose[1], 'This server holds the team plans made with the <a href="https://zwiftgopher.com/TTT/" rel="noopener noreferrer">ZwiftGopher TTT planner</a> and sends them to the mod.', what);
             // one button, Sign in or register, to the Sign in page; the footer's Privacy link
             assert.equal(body.match(/class="btn/g).length, 1, what);
             assert.match(body, /<a class="btn primary block" href="\/signin">(<svg[\s\S]*?<\/svg>)?Sign in or register<\/a>/, what);
-            assert.match(body, /href="\/privacy"/, what);
+            assert.match(body, /<footer class="foot"><a href="\/privacy">Privacy<\/a><a href="\/imprint">Impressum<\/a><\/footer>/, what);
             assert.doesNotMatch(body, /\/google\/start|\/discord\/start|\/register|<script/, what);
         }
     } finally {
         await plain.stop();
         await both.stop();
+    }
+});
+
+
+test('imprint: the lines of IMPRINT, the contact under them, linked from every footer', async () => {
+    const {startServer} = await import('./helpers.mjs');
+    const set = await startServer({env: {...ENV, IMPRINT: 'Kim Example | Musterweg 1 |  | 12345 Beispielstadt | Germany', PRIVACY_CONTACT: 'Kim Example <kim@example.org>'}});
+    const none = await startServer({env: {PRIVACY_CONTACT: ''}});
+    try {
+        const body = await (await fetch(`${set.base}/imprint`)).text();
+        assert.equal(body.match(/<h1>/g).length, 1);
+        assert.match(body, /<h1>Impressum<\/h1>/);
+        assert.ok(body.includes('Legal notice (Impressum) of this Paceline plan server, a free, non-commercial service.'));
+        assert.ok(body.includes('<address class="imprint">Kim Example<br>Musterweg 1<br>12345 Beispielstadt<br>Germany</address>'), body);
+        assert.ok(body.includes('<p>Contact: Kim Example &lt;kim@example.org&gt;</p>'), body);
+        // its own footer leaves itself out
+        assert.match(body, /<footer class="foot"><a href="\/">Paceline<\/a><a href="\/privacy">Privacy<\/a><\/footer>/);
+        assert.doesNotMatch(body, /<script/);
+        // only GET
+        const post = await fetch(`${set.base}/imprint`, {method: 'POST', redirect: 'manual'});
+        assert.equal(post.status, 405);
+        // the privacy page links it
+        assert.match(await (await fetch(`${set.base}/privacy`)).text(), /<a href="\/imprint">Impressum<\/a>/);
+
+        const empty = await (await fetch(`${none.base}/imprint`)).text();
+        assert.ok(empty.includes('<p>The operator of this server has not given the details here yet.</p>'), empty);
+        assert.doesNotMatch(empty, /<address|Contact:/);
+    } finally {
+        await set.stop();
+        await none.stop();
     }
 });
