@@ -18,6 +18,15 @@ store and both parts for the GitHub and GitLab releases (`node scripts/changes.m
 
 ### Mod
 
+- The windows show rider names without team tags, emojis and the junk Zwift leaves on cut-off names (`Tom Baker [XYZ]` shows as `Tom Baker`, very long names end in `…`), so the Info window's text gets larger.
+- In a wide Info window the letters get wider when there is room, at the same text size.
+
+### Server
+
+## 0.3.8 (2026-12-10)
+
+### Mod
+
 - Every Paceline build, betas too, gets its plans from the usual plan server; another server (such as the beta server) only when you type it under Advanced, and that stays across updates.
 - With another plan server than the usual one, the Info window says "Custom server: …" in its bottom line until the recording starts, and the settings say it too.
 - A plan from the plan server ends when its race is over (at the latest 12 hours after its start), so the windows never start a later race with last week's plan.

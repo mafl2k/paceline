@@ -678,7 +678,10 @@ says "Finish – rotation off".
 **Paceline Info** is the status box. Every line keeps its place, so the box never jumps. The text is
 narrow and bold, in Sauce's own font, and grows and shrinks with the window. Make the window bigger
 for bigger text. Every line stays on one row. The text grows until the window's width or its height
-is used up, and the rider names are the boldest. On top is what stays the same during the ride, in
+is used up, and the rider names are the boldest. Names show without team tags and emojis
+(`Tom Baker [XYZ]` is `Tom Baker`), and a name longer than 20 characters is cut with `…`, so one long
+name never makes the text small; the settings keep the full name. Where a wide, flat window leaves room,
+the letters get wider at the same size. On top is what stays the same during the ride, in
 the order you ride: the wheel you follow, then you. Below, set apart, is the live part.
 [The pictures](../README.md) on the front page show how the rider lines are laid out. In `60s@4.4`
 the pull time comes first, then the target without its unit, which **Pull target** decides (see

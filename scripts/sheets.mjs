@@ -32,7 +32,7 @@ export const SHEETS = {
     ]]},
     info: {width: 800, rows: [[
         {src: 'info.png', title: 'Info', caption: ['Wheel: whose wheel you follow by the plan', 'Front: who pulls, seconds left']},
-        {src: 'info-captain.png', title: 'Info, captain mode', caption: ['amber →: your wheel is gone, follow Dana', 'below the dashed line: dropped riders']},
+        {src: 'info-captain.png', title: 'Info, captain mode', caption: ['amber →: your wheel is gone, follow Cleo', 'below the line: dropped riders']},
     ]]},
     signals: {width: 720, rows: [[
         {src: 'signal-wheel.png', title: 'Wheel cue', caption: ['amber: your plan wheel dropped,', 'find this wheel instead']},

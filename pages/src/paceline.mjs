@@ -52,6 +52,8 @@ import {gapView} from './engine/gaps.mjs';
 import {ownPower, freshHistory} from './engine/sensors.mjs';
 import {pullerAvgW, pullerDiffText} from './engine/pullerdiff.mjs';
 import {cueView, dropWheel, linePlace} from './engine/wheelcue.mjs';
+import {shortName, shortFirstName} from './engine/shortname.mjs';
+import {widestFit, FIT_WDTH_MIN} from './engine/fitwidth.mjs';
 import {initialPipeline, pipelineSample, pipelinePlan, pipelineStep, groupIds as pipelineGroupIds,
         cueGroupIds as pipelineCueGroupIds}
     from './engine/pipeline.mjs';
@@ -432,10 +434,11 @@ function gapAmount(g) {
 }
 
 
-// A plan rider's first name (the gap warning), '?' when unknown.
+// A plan rider's first name (the gap warning, the wheel cue): the first word with a letter of his short
+// name (shortname.mjs), '?' when unknown.
 function firstName(id) {
     const r = plan?.riders.find(x => x.id === id);
-    return r ? String(r.name).trim().split(/\s+/)[0] : '?';
+    return r ? shortFirstName(r.name) : '?';
 }
 
 
@@ -1548,7 +1551,8 @@ function renderRotation(now) {
         textLine(wheelEl, S.noRotation, true);
     } else {
         const shown = wf.live || wf.planned;
-        riderLine(wheelEl, shown, wf.live ? fmt('wheelSwap', {planned: wf.planned.name, live: wf.live.name}) : wf.planned.name, null);
+        const planned = shortName(wf.planned.name);
+        riderLine(wheelEl, shown, wf.live ? fmt('wheelSwap', {planned, live: shortName(wf.live.name)}) : planned, null);
         wheelEl.querySelector('.pl-rot-name').classList.toggle('pl-warn', !!wf.live);
     }
     // Next (for the captain, who calls who follows, how hard and how long): the full pull line;
@@ -1561,7 +1565,7 @@ function renderRotation(now) {
         textLine(nextEl, S.orderOffPlan, true);
     } else if (cn) {
         const nx = cn.rider;
-        riderLine(nextEl, nx, nx.id === selfId ? S.frontYou : nx.name, pullOf(nx));
+        riderLine(nextEl, nx, nx.id === selfId ? S.frontYou : shortName(nx.name), pullOf(nx));
     } else {
         textLine(nextEl, S.noRotation, true);
     }
@@ -1594,7 +1598,7 @@ function renderRotation(now) {
         textLine(frontEl, S.noRotation, true);
         return;
     }
-    riderLine(frontEl, view.puller, view.mine ? S.frontYou : view.puller.name, frontValue(view, now));
+    riderLine(frontEl, view.puller, view.mine ? S.frontYou : shortName(view.puller.name), frontValue(view, now));
 }
 
 
@@ -1802,7 +1806,7 @@ function renderTable(now) {
         setText(c.label, '');    // the place says it (user, 13 Nov 2026)
         setText(c.num, fmt('place', {n: row.number}));
         paint(c.sw, row.rider.color);
-        setText(c.name, row.rider.name);
+        setText(c.name, shortName(row.rider.name));
         let value = row.finished ? {clock: S.groupFinished} : row.gap ? {clock: groupRowText(row.gap)} :
             row.gapM !== null ? {clock: fmt('gapM', {m: row.gapM})} : row.pull ? pullOf(row.rider) : null;
         if (i === frontRow) {
@@ -1851,6 +1855,8 @@ function fitInfo() {
         return;
     }
     fitKey = key;
+    // The size is always fitted at the CSS width ("wdth" 70); the letters widen afterwards (fitwidth.mjs).
+    box.style.fontVariationSettings = '';
     const planEl = $('#pl-line-plan');
     planEl.style.fontSize = '';
     box.style.fontSize = `${FIT_BASE_PX}px`;
@@ -1879,6 +1885,12 @@ function fitInfo() {
         px--;
     }
     box.style.fontSize = `${px}px`;
+    // At that size, the letters as wide as still fits (user, 10 Dec 2026), measured with the probes.
+    const wdth = widestFit(w => {
+        box.style.fontVariationSettings = `"wdth" ${w}`;
+        return scaleAt(px) >= 1;
+    });
+    box.style.fontVariationSettings = wdth === FIT_WDTH_MIN ? '' : `"wdth" ${wdth}`;
     for (const p of probes) {
         p.remove();
     }
@@ -1932,9 +1944,10 @@ function contentSize(box, probes) {
 
 // Hidden copies of the live lines at their widest, in the grid so they widen its columns but
 // without height: Front with the plan's longest name and a clock, Next with the longest name and
-// pull.
+// pull. The names as the lines show them (short, shortname.mjs), so a team tag never makes the text small.
 function fitProbes() {
     const riders = plan ? plan.riders : [];
+    const names = riders.map(r => shortName(r.name));
     const longest = xs => xs.reduce((a, b) => (b.length > a.length ? b : a), '');
     const grid = $('#pl-grid');
     const make = (src, name, value) => {
@@ -1952,20 +1965,20 @@ function fitProbes() {
     };
     const pulls = riders.map(r => pullOf(r));
     const widest = (key) => longest(pulls.map(p => p[key] ?? ''));
-    const out = [make('#pl-line-front', longest([S.frontYou, ...riders.map(r => r.name)]), {clock: '\u2212000s'})];
+    const out = [make('#pl-line-front', longest([S.frontYou, ...names]), {clock: '\u2212000s'})];
     // Captain table: any rider can be in its larger top rows.
     const row = $('#pl-table').firstElementChild;
     if (tableFront() && row) {
         const probe = row.cloneNode(true);
         probe.classList.add('pl-probe', 'pl-top');
         const c = cellsOf(probe);
-        setText(c.name, longest(riders.map(r => r.name)));
+        setText(c.name, longest(names));
         setValue(c, {secs: widest('secs'), target: widest('target') || null});
         $('#pl-table').append(probe);
         out.push(probe);
     }
     if (riders.length) {
-        out.push(make('#pl-line-next', longest(riders.map(r => r.name)),
+        out.push(make('#pl-line-next', longest(names),
                       {secs: widest('secs'), target: widest('target') || null}));
     }
     return out;
