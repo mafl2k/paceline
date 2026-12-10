@@ -20,12 +20,13 @@ import {DatabaseSync} from 'node:sqlite';
 import {writeBackup} from './dump.mjs';
 import {racesStep} from './migrate-races.mjs';
 import {planTypesStep} from './migrate-plan-types.mjs';
+import {accountsStep} from './migrate-accounts.mjs';
 
 export const DB_FILE = 'paceline.db';
 
 // Times in *_at TEXT columns are ISO strings, in INTEGER columns epoch ms. trash.slugs and
 // archive.past_sigs are JSON arrays, settings.value is JSON, archive.version is the archived
-// version's JSON and archive.bytes its UTF-8 length.
+// version's JSON and archive.bytes its UTF-8 length, people.json a person's JSON.
 export const MIGRATIONS = [
     `CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -59,6 +60,15 @@ CREATE TABLE archive (cid TEXT NOT NULL, slug TEXT NOT NULL, id TEXT NOT NULL, p
     // the database (dumps/paceline-pre-plan-types-<date>.db; from schema 2, the pre-races backup
     // covers both steps).
     {backup: 'pre-plan-types', run: planTypesStep},
+    // 5 (captain accounts, 1 Dec 2026): the people, one JSON row per person (people.mjs). SQL only:
+    // the conversion of the clubs' addresses into people is a step of its own
+    // (migrate-accounts.mjs).
+    'CREATE TABLE people (pid TEXT PRIMARY KEY, json TEXT NOT NULL) STRICT;',
+    // 6 (captain accounts, 1 Dec 2026): every club in clubs and trash converted to accounts: its
+    // address becomes a person "Captain" with the Club role in its clubs, its Discord link and devices
+    // move to that person (migrate-accounts.mjs), after a backup of the database
+    // (dumps/paceline-pre-accounts-<date>.db; from schema 4, that backup covers steps 5 and 6).
+    {backup: 'pre-accounts', run: accountsStep},
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

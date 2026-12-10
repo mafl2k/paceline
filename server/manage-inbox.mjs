@@ -12,7 +12,8 @@ import {SHEET_RE, isSlug, parseEventUrl, randomId} from './ids.mjs';
 import {assignChoices, chosenDate, drawnStart} from './preselect.mjs';
 import {storeResult, entryGonePage, storeAsk} from './store-form.mjs';
 import {ridersLine} from './team-view.mjs';
-import {clubErrorText, field, postedClub, frameOf} from './manage-page.mjs';
+import {clubErrorText, field, postedClub, frameOf, refuse, actingAs} from './manage-page.mjs';
+import {allowed} from './members.mjs';
 import {redirectWithFlash} from './flash.mjs';
 import {confirmPage} from './ui.mjs';
 import {cockpitPath} from './team-page.mjs';
@@ -256,7 +257,9 @@ function inboxDiscard(req, res, ctx, cid, form, id) {
 
 
 // The routes of /manage/inbox/<raw>[/discard] (`raw` the path segment as sent), after clubGate.
-// `method` has HEAD as GET.
+// `method` has HEAD as GET. Each needs the role's 'inbox' in the entry's team (an entry of no team:
+// the Club role), and a Store its 'plan' in the team it stores into (members.mjs allowed): else 403
+// with the hub and "Not allowed in your role", nothing changed.
 export async function handleInbox(req, res, ctx, cid, raw, discard, method) {
     let id;
     try {
@@ -267,6 +270,10 @@ export async function handleInbox(req, res, ctx, cid, raw, discard, method) {
     if (method === 'GET' && !discard) {
         if (!SHEET_RE.test(id)) {
             html(res, 404, entryGonePage(ctx.store.get(cid), frameOf(ctx, cid)));
+            return;
+        }
+        if (!entryAllowed(ctx, cid, ctx.who, id)) {
+            refuse(res, ctx, cid, t('role-not-allowed'), {status: 403});
             return;
         }
         inboxGet(req, res, ctx, cid, id);
@@ -282,13 +289,30 @@ export async function handleInbox(req, res, ctx, cid, raw, discard, method) {
     if (!who) {
         return;
     }
+    // the role as it is now: an entry of a team the person may not work in (or of no team, for the
+    // Team role), and a Store into such a team, are refused with nothing changed
+    const acting = {...ctx, who, store: who.scope === 'club' ? actingAs(ctx.store, who.pid) : ctx.store};
     if (!SHEET_RE.test(id)) {
-        html(res, 404, entryGonePage(ctx.store.get(who.circle), frameOf(ctx, who.circle)));
+        html(res, 404, entryGonePage(ctx.store.get(who.circle), frameOf(acting, who.circle)));
+        return;
+    }
+    const into = field(form, 'team');
+    if (!entryAllowed(acting, who.circle, who, id) || (!discard && into !== '' && !allowed(who, 'plan', into))) {
+        refuse(res, acting, who.circle, t('role-not-allowed'), {status: 403});
         return;
     }
     if (discard) {
-        inboxDiscard(req, res, ctx, who.circle, form, id);
+        inboxDiscard(req, res, acting, who.circle, form, id);
     } else {
-        inboxStore(req, res, ctx, who.circle, form, id);
+        inboxStore(req, res, acting, who.circle, form, id);
     }
+}
+
+
+// May the principal `who` work on entry `id` of club `cid` (members.mjs allowed 'inbox' in the
+// entry's team; an entry of no team is the Club role's)? An entry that is gone says yes: the
+// routes answer that it is gone, as before.
+function entryAllowed(ctx, cid, who, id) {
+    const entry = entryOf(ctx.store.get(cid), id, ctx.now);
+    return entry === null || allowed(who, 'inbox', entry.team);
 }

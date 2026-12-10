@@ -67,7 +67,7 @@ test('writeDump: dumps/paceline-<local date>.db through a dot temp file; a copy 
         assert.equal(copy.prepare('SELECT COUNT(*) AS n FROM clubs').get().n, 1);
         assert.equal(copy.prepare('SELECT cid FROM clubs').get().cid, CID);
         assert.equal(copy.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
-        assert.equal(SCHEMA_VERSION, 4);
+        assert.equal(SCHEMA_VERSION, 6);
         assert.equal(copy.prepare('PRAGMA journal_mode').get().journal_mode, 'delete');
     } finally {
         copy.close();
@@ -156,7 +156,7 @@ test('writeBackup: dumps/paceline-<name>-<UTC date>.db, a complete copy of the d
             copy.close();
         }
     };
-    assert.deepEqual(read(), {clubs: [CID], version: 4});
+    assert.deepEqual(read(), {clubs: [CID], version: SCHEMA_VERSION});
     // a second call replaces it (also a leftover temp file and its journal)
     db.sql.prepare('INSERT INTO clubs (cid, json) VALUES (?, ?)').run('p2m8c4t1v9', '{}');
     const left = path.join(dumps, '.paceline-pre-races-2026-11-21.db.tmp');
@@ -164,7 +164,7 @@ test('writeBackup: dumps/paceline-<name>-<UTC date>.db, a complete copy of the d
     fs.writeFileSync(left + '-journal', 'its journal');
     writeBackup(db.sql, dir, 'pre-races', T('2026-11-21T08:00:00Z'));
     assert.deepEqual(fs.readdirSync(dumps), ['paceline-pre-races-2026-11-21.db']);
-    assert.deepEqual(read(), {clubs: [CID, 'p2m8c4t1v9'], version: 4});
+    assert.deepEqual(read(), {clubs: [CID, 'p2m8c4t1v9'], version: SCHEMA_VERSION});
     // a name pruneDumps would not find is refused
     for (const name of ['races', 'pre-', 'pre-../x', 'pre-Races', '2026-11-21']) {
         assert.throws(() => writeBackup(db.sql, dir, name, T('2026-11-21T08:00:00Z')), TypeError, name);

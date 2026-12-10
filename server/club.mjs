@@ -190,9 +190,11 @@ export function convertClub(club, now = Date.now()) {
 }
 
 
-// A pending club. The page checks the name key and the address; an id or zone the server cannot
-// use is a programming error.
-export function newClub({id, name, email, tz, now}) {
+// A pending club, without members or invites yet; `startedBy` is the person who starts it (the
+// 3-started rule). It has no address and no Discord link of its own: those are its people's
+// (people.mjs); an `email` an old caller still passes is ignored. The page checks the name key; an
+// id or zone the server cannot use is a programming error.
+export function newClub({id, name, tz, now, startedBy = null}) {
     if (typeof id !== 'string' || !CID_RE.test(id)) {
         throw new TypeError(`bad club id ${id}`);
     }
@@ -204,8 +206,8 @@ export function newClub({id, name, email, tz, now}) {
         throw new ClubError('bad-name', {min: 2, max: 60});
     }
     return {
-        id, name: clean, status: 'pending', email, tz, createdAt: iso(now), confirmedAt: null, riderCode: null, tokens: [],
-        teams: {}, sheets: {}, log: [], inbox: [],
+        id, name: clean, status: 'pending', tz, createdAt: iso(now), confirmedAt: null, riderCode: null, tokens: [],
+        teams: {}, sheets: {}, log: [], inbox: [], members: [], invites: [], startedBy,
     };
 }
 

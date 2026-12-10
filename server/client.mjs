@@ -2,9 +2,10 @@
 // captain pages need it (plan versions spec decision 13): the Store form redraws itself when a
 // choice changes, the team pages reload themselves, the team page swaps its panel in place (team
 // cockpit spec §6) and an action that asks first does so in its place (arm in place, UI panel wave
-// 2). Every such action also works without it, as a plain link or a plain POST the server answers
-// with its page. It writes text only through textContent and builds elements with createElement;
-// every text comes from the server's page or a data-* attribute.
+// 2); on Register a club it sets the time zone to the browser's (browserZone). Every such action
+// also works without it, as a plain link or a plain POST the server answers with its page. It
+// writes text only through textContent and builds elements with createElement; every text comes
+// from the server's page or a data-* attribute.
 // It inserts HTML the server sent, parsed, and never builds any: the cockpit's panel comes as the
 // server drew it (the fragment), parsed with DOMParser, and goes in as nodes.
 // Without a DOM (node --test) importing it gives the pure helpers and does nothing else.
@@ -370,6 +371,19 @@ export function timeoutSignal(ms, g = globalThis) {
 }
 
 
+// Register a club's time zone (register-simple Ruling 11): the zone to set the select to, or null to
+// leave it. `browser` the browser's zone (Intl), `offered` the select's option values, `drawn` the one
+// the server marked selected, `current` the select's value now: only an untouched select moves (a
+// form the browser restored, or one redrawn after a refusal, keeps its zone), and only to a zone
+// the list offers (an alias such as Asia/Calcutta is not in it).
+export function zonePick({browser, offered, current, drawn}) {
+    if (typeof browser !== 'string' || browser === '' || !offered.includes(browser)) {
+        return null;
+    }
+    return current === drawn && browser !== drawn ? browser : null;
+}
+
+
 // The AbortController of the Store form bindAssign bound last (its listeners go with the form a swap
 // replaces); declared before the start, which binds the first.
 let boundAssign = null;
@@ -390,6 +404,31 @@ if (typeof document !== 'undefined') {
     copyButtons();
     panel();
     rhythmChoice();
+    openOverlays();
+    browserZone();
+}
+
+
+// Register a club (select[data-browser-zone], drawn fresh by the server): the browser's own time zone
+// when the list offers it and the select is untouched (zonePick). Without the script, or with a zone
+// the list lacks, the server's zone stays.
+function browserZone() {
+    const select = document.querySelector('select[data-browser-zone]');
+    if (select === null) {
+        return;
+    }
+    let browser = null;
+    try {
+        browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch {
+        return;
+    }
+    const options = [...select.options];
+    const drawn = options.find(o => o.defaultSelected)?.value ?? null;
+    const zone = zonePick({browser, offered: options.map(o => o.value), current: select.value, drawn});
+    if (zone !== null) {
+        select.value = zone;
+    }
 }
 
 
@@ -790,6 +829,38 @@ function submitOnce() {
             b.disabled = false;
         }
     });
+}
+
+
+// ---- overlays (native popovers: the club settings' Invite form) ----
+// One drawn open (after a refused invite, or ?invite=1 from the hub: data-open on its popover) is
+// shown on load, the focus in it, so the message and the form are what the captain sees and hears
+// first. Every open puts the focus on the popover (a dialog: a screen reader announces it; the browser
+// gives it back to the button that opened it on close). Closed again (Esc, Close, a click outside)
+// with no button that opened it, the focus would fall to the page's start: it goes to the popover's
+// own opening button instead. Without the script
+// (or a browser without popovers) the page shows the flash and the button opens the form.
+function openOverlays() {
+    for (const el of document.querySelectorAll('[popover][id]')) {
+        el.addEventListener('toggle', e => {
+            // opened: the focus on it; closed with the focus still on the hidden popover, or fallen to
+            // the page's start: on its button
+            const at = document.activeElement;
+            if (e.newState === 'open' && !el.contains(at)) {
+                el.focus({preventScroll: true});
+            } else if (e.newState === 'closed' && (at === null || at === document.body || el.contains(at))) {
+                document.querySelector(`[popovertarget="${CSS.escape(el.id)}"]:not([popovertargetaction])`)?.focus();
+            }
+        });
+    }
+    for (const el of document.querySelectorAll('[popover][data-open]')) {
+        try {
+            el.showPopover();
+            el.focus({preventScroll: true});
+        } catch {
+            // no popover support, or shown already: the page as it is
+        }
+    }
 }
 
 

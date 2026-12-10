@@ -39,8 +39,9 @@ same numbers. Times are race times from the roll-off (`+mm:ss`).
 
 Each check that needs the plan uses the plan active at that second. The race window runs from
 the roll-off to the finish line (not to the start of finish mode). Pulls that start in finish mode
-(the last 500 m, where the rotation and the countdown are muted by design) are listed apart and
-left out of checks 2, 3 and 4. The gap check needs no such rule: finish mode turns it off.
+(recorded `det.finish`, where the rotation and the countdown are muted by design: the last 500 m
+until the finish rule of 27 Nov 2026, since then from the line, or earlier when the order breaks up
+in the last kilometre) are listed apart and left out of checks 2, 3 and 4. The gap check needs no such rule: finish mode turns it off.
 
 1. **Overview**: team, event, mod version, plan codes over time, roll-off (the engine's start, else
    my first 10 km/h), finish line, duration, holes (> 3 s without fresh data of mine), riders
@@ -110,10 +111,15 @@ left out of checks 2, 3 and 4. The gap check needs no such rule: finish mode tur
    learned and the fixed countdown can be compared on one ride. A recording without `det.old.cd` or `det.cdOld`
    has no shadow. The same measurement as the validation of 21 Nov 2026, on the recorder's view.
 5. **Gaps**: real gaps (smoothed ≥ 10 m, 15 m on a hill, for ≥ 5 s); warnings as shown
-   (`det.gap`) and as the current engine gives them (replay), timed against the raw gap's 8 m,
+   (`det.gap`) and as the current engine gives them (replay: the warnings its windows would show,
+   so with an engine that has end gaps, `turns.mjs` `endGaps`, only critical gaps in the last 2 km
+   and none in the sprint; the old core replayed here has none, so every warning of its gap state
+   counts; the real gaps are measured on the gap state's rows either way), timed against the raw gap's 8 m,
    judged by what followed (important: the raw gap reached 10 m within 15 s; stable: it moved no
    more than 2 m in the 5 s before), closing excursions (who closed them), a drop counter per rider,
-   and the critical drops in the last 500 m (muted by design, listed only). A "gap" the rider
+   and the critical drops in the last 500 m (listed only: the old core replayed here mutes them in
+   its finish mode; the mod since 27 Nov 2026 still warns critical gaps there until the sprint, so a
+   recorded one shows in `det.gap` too). A "gap" the rider
    behind rode in full draft (median ≥ 50 W) is no gap: someone without data, or not in the plan,
    was in between; such gaps are listed apart and their warnings left out, unless a warning stays
    on into a real gap of the same rider (then it warned of that one). My own gap is not counted

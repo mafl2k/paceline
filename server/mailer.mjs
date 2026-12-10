@@ -8,8 +8,18 @@ const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 // Mails to one address (lower-cased): 3 per hour, 10 per day.
 const ADDRESS_WINDOWS = [{ms: HOUR_MS, max: 3}, {ms: DAY_MS, max: 10}];
-// Registration confirmations ('new') have a budget of their own, so a flood of sign-ups cannot use
-// up the mail that gets a captain back into their club (and the other way round). The operator's
+// Sign-in mails (kind 'sign-in', web.mjs mailSignIn) have their own per-address limit, apart from the
+// shared one: a captain signing in on a few devices must not use up the club mails, nor the other way
+// round. It holds for every sign-in mail, whichever day total it draws from ('signin' for an account's
+// address, 'new' for a new one): else the shared window of an address would tell whether it has an
+// account (three asks, then an invite to it goes or not).
+const SIGNIN_ADDRESS_WINDOWS = [{ms: HOUR_MS, max: 5}, {ms: DAY_MS, max: 20}];
+// The notices of a Discord sign-in ('notice', web.mjs discordNotice) have one of their own as well,
+// the same size: whoever holds a linked Discord account must not use up the sign-in mails that let
+// the mailbox owner back in.
+const NOTICE_ADDRESS_WINDOWS = [{ms: HOUR_MS, max: 5}, {ms: DAY_MS, max: 20}];
+// The sign-in mails of new addresses ('new') have a day total of their own, so a flood of sign-ups
+// cannot use up the mail that gets a captain back into their club (and the other way round). The operator's
 // notices of removals ('operator', erasures.mjs) have one too (OPERATOR_PER_DAY) and no per-address
 // limit: every one carries a line the operator needs after a full restore, and captains removing
 // riders must not use up the club mails.
@@ -27,11 +37,16 @@ const BUDGET_KEY = 'all';
 // must not keep the process alive.
 export function makeMailer({cfg, now, transport = sendMail, schedule = (fn, ms) => setTimeout(fn, ms).unref()}) {
     const perAddress = makeLimiter(ADDRESS_WINDOWS);
+    const signinPerAddress = makeLimiter(SIGNIN_ADDRESS_WINDOWS);
+    const noticePerAddress = makeLimiter(NOTICE_ADDRESS_WINDOWS);
     // budget -> {max per day, limiter of one key}
     const budgets = {
         new: {max: NEW_PER_DAY, hits: makeLimiter([{ms: DAY_MS, max: NEW_PER_DAY}])},
         other: {max: cfg.mailMaxPerDay, hits: makeLimiter([{ms: DAY_MS, max: cfg.mailMaxPerDay}])},
         operator: {max: OPERATOR_PER_DAY, hits: makeLimiter([{ms: DAY_MS, max: OPERATOR_PER_DAY}])},
+        // its own daily total, capped like 'other' but counted apart
+        signin: {max: cfg.mailMaxPerDay, hits: makeLimiter([{ms: DAY_MS, max: cfg.mailMaxPerDay}])},
+        notice: {max: cfg.mailMaxPerDay, hits: makeLimiter([{ms: DAY_MS, max: cfg.mailMaxPerDay}])},
     };
     const from = addressOf(cfg.mailFrom);
     const queue = [];        // jobs waiting for the worker
@@ -114,15 +129,15 @@ export function makeMailer({cfg, now, transport = sendMail, schedule = (fn, ms) 
         const t = now();
         const key = to.toLowerCase();
         // Check every limit first and count only when all pass (a refused mail uses nothing up).
-        const limited = budget !== 'operator';
-        const allowed = (!limited || ADDRESS_WINDOWS.every(w => perAddress.count(key, t, w.ms) < w.max))
+        const [addressHits, windows] = budget === 'operator' ? [null, []]
+            : budget === 'signin' || kind === 'sign-in' ? [signinPerAddress, SIGNIN_ADDRESS_WINDOWS]
+                : budget === 'notice' ? [noticePerAddress, NOTICE_ADDRESS_WINDOWS] : [perAddress, ADDRESS_WINDOWS];
+        const allowed = windows.every(w => addressHits.count(key, t, w.ms) < w.max)
             && budgets[budget].hits.count(BUDGET_KEY, t, DAY_MS) < budgets[budget].max;
         if (!allowed) {
             return false;
         }
-        if (limited) {
-            perAddress.add(key, t);
-        }
+        addressHits?.add(key, t);
         budgets[budget].hits.add(BUDGET_KEY, t);
         queue.push({kind, to, data, attempt: 0});
         queueMicrotask(pump);
@@ -141,7 +156,8 @@ export function makeMailer({cfg, now, transport = sendMail, schedule = (fn, ms) 
     // Drops limit counters past their windows (addresses kept in memory at most a day); the keys dropped.
     function sweep() {
         const t = now();
-        return perAddress.sweep(t) + budgets.new.hits.sweep(t) + budgets.other.hits.sweep(t) + budgets.operator.hits.sweep(t);
+        return perAddress.sweep(t) + signinPerAddress.sweep(t) + noticePerAddress.sweep(t) + budgets.new.hits.sweep(t)
+            + budgets.other.hits.sweep(t) + budgets.operator.hits.sweep(t) + budgets.signin.hits.sweep(t) + budgets.notice.hits.sweep(t);
     }
 
     return {send, results: () => log.map(r => ({...r})), close, sweep};

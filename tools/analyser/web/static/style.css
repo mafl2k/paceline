@@ -1,0 +1,205 @@
+/* The analyser pages' look: the colour tokens of the timeline-v3 page (light, dark by the system, dark by
+   data-theme), its controls and its SVG text. Colours are classes, never style attributes (the pages are served with
+   Content-Security-Policy default-src 'self'). */
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10);
+  --p1: #2a78d6; --p2: #eb6834; --p3: #1baf7a; --p4: #eda100; --p5: #e87ba4; --p6: #008300; --p7: #6250d6; --p8: #e34948;
+  --on-p4: #0b0b0b; --on-p: #ffffff;
+  --truth: #c3c2b7; --crit: #d03b3b; --serious: #ec835a; --silent: #52514e; --nj: #e1e0d9; --wash: #898781;
+  --hatch: rgba(255,255,255,0.75); --hl: rgba(42,120,214,0.10); --alt: #898781; --alt-op: 0.16;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+    --p1: #3987e5; --p2: #d95926; --p3: #199e70; --p4: #c98500; --p5: #d55181; --p6: #0ca30c; --p7: #9085e9; --p8: #e66767;
+    --on-p4: #ffffff; --on-p: #ffffff;
+    --truth: #5a5955; --crit: #d03b3b; --serious: #ec835a; --silent: #c3c2b7; --nj: #2c2c2a; --wash: #898781;
+    --hatch: rgba(0,0,0,0.55); --hl: rgba(57,135,229,0.16); --alt: #a3a29b; --alt-op: 0.16;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+  --p1: #3987e5; --p2: #d95926; --p3: #199e70; --p4: #c98500; --p5: #d55181; --p6: #0ca30c; --p7: #9085e9; --p8: #e66767;
+  --on-p4: #ffffff; --on-p: #ffffff;
+  --truth: #5a5955; --crit: #d03b3b; --serious: #ec835a; --silent: #c3c2b7; --nj: #2c2c2a; --wash: #898781;
+  --hatch: rgba(0,0,0,0.55); --hl: rgba(57,135,229,0.16); --alt: #a3a29b; --alt-op: 0.16;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { background: var(--page); }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1480px; margin: 0 auto; padding: 20px 16px 48px; }
+h1 { font-size: 22px; margin: 0 0 6px; }
+h2 { font-size: 17px; margin: 28px 0 8px; }
+a { color: var(--p1); }
+
+/* The page's head: the element's name and the links to the other pages. */
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
+.elements { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; }
+.elements a[aria-current="page"] { color: var(--ink); font-weight: 600; text-decoration: none; }
+.notice { color: var(--ink2); font-size: 13px; }
+
+/* The controls, sticky on top as in timeline-v3. */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 0 4px; position: sticky; top: 0;
+           z-index: 5; background: var(--page); padding: 8px 0; border-bottom: 1px solid var(--grid); }
+.field { display: inline-flex; align-items: center; gap: 6px; }
+.flabel { font-size: 12px; color: var(--ink2); }
+.extra { display: contents; }
+select { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--border);
+         border-radius: 6px; padding: 3px 6px; max-width: 22em; }
+button { font: inherit; }
+/* One width whatever run it names, so flipping A and B never reflows the control row (a long name is cut with …). */
+.toggle { font-size: 13px; color: var(--surface); background: var(--ink); border: 1px solid var(--ink); border-radius: 6px;
+          padding: 4px 10px; cursor: pointer; width: 22em; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+          white-space: nowrap; text-align: left; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button { font-size: 13px; color: var(--ink); background: transparent; border: 0; border-right: 1px solid var(--border);
+              padding: 5px 10px; cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button:hover { background: var(--hl); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+button:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--p1); outline-offset: 2px; }
+.badge { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--ink2); }
+
+/* An answer the server refused, and a run a side does not have. */
+.error { margin: 10px 0; padding: 8px 12px; border: 1px solid var(--crit); border-radius: 8px; color: var(--ink); background: var(--surface); }
+.side-error { margin: 8px 0 4px; color: var(--crit); font-size: 13px; }
+
+/* The chart. */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 12px 8px; margin-top: 10px; }
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; width: 100%; touch-action: pan-y; user-select: none; }
+svg text { font: 11px system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--ink2); }
+svg .grid { stroke: var(--grid); stroke-width: 1; }
+svg .base { stroke: var(--axis); stroke-width: 1; }
+svg text.lanelab { fill: var(--ink); }
+svg text.lanelab.muted, svg text.missinglab { fill: var(--muted); }
+svg text.scale { font-size: 10px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+svg .hit { fill: transparent; }
+svg.lanes { cursor: crosshair; }
+svg .brush { fill: var(--hl); stroke: var(--p1); stroke-width: 1; pointer-events: none; }
+.chart svg:focus-visible { outline: 2px solid var(--p1); outline-offset: 2px; }
+/* The hover cursor and its readout; a halo of the surface colour keeps the text legible over the lanes. */
+svg .cursor { pointer-events: none; }
+svg .cursorline { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.6; }
+svg text.readout { font-size: 11px; font-weight: 600; fill: var(--ink); font-variant-numeric: tabular-nums;
+                   paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+
+/* Positions: colour p1..p8 over and over, the #k label beside it. */
+.p1 { fill: var(--p1); } .p2 { fill: var(--p2); } .p3 { fill: var(--p3); } .p4 { fill: var(--p4); }
+.p5 { fill: var(--p5); } .p6 { fill: var(--p6); } .p7 { fill: var(--p7); } .p8 { fill: var(--p8); }
+svg .line.sp1 { stroke: var(--p1); } svg .line.sp2 { stroke: var(--p2); } svg .line.sp3 { stroke: var(--p3); }
+svg .line.sp4 { stroke: var(--p4); } svg .line.sp5 { stroke: var(--p5); } svg .line.sp6 { stroke: var(--p6); }
+svg .line.sp7 { stroke: var(--p7); } svg .line.sp8 { stroke: var(--p8); }
+svg text.poslab { font-size: 10px; font-weight: 600; fill: var(--on-p); pointer-events: none; }
+svg text.poslab.on-p4 { fill: var(--on-p4); }
+
+/* Lane kinds. */
+svg .flag { fill: var(--silent); }
+svg .line { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
+svg .level { stroke: var(--ink2); stroke-width: 1; stroke-dasharray: 4 3; }
+svg .stairgrid { stroke: var(--grid); stroke-width: 1; }
+svg .stair { fill: none; stroke-linejoin: round; }
+svg .stair.s-ladder { stroke: var(--axis); stroke-width: 7; stroke-opacity: 0.9; }
+svg .stair.s-ref { stroke: var(--ink2); stroke-width: 1.5; stroke-dasharray: 3 2; }
+svg .stair.s-engine { stroke: var(--crit); stroke-width: 2; }
+svg .missing { fill: var(--nj); fill-opacity: 0.5; stroke: var(--grid); stroke-dasharray: 3 3; }
+svg .band { fill: var(--muted); fill-opacity: 0.35; }
+svg .band.k-chaos { fill: var(--crit); }
+svg .band.k-hill { fill: var(--p4); }
+svg .band.k-downhill { fill: var(--p3); }
+svg .band.k-wrongPuller { fill: var(--p7); }
+svg .band.k-chg-signals { fill: var(--p3); fill-opacity: 0.35; }
+svg .band.k-chg-fallback { fill: var(--serious); fill-opacity: 0.55; }
+svg .band.k-chg-nodata { fill: var(--wash); fill-opacity: 0.35; }
+svg .band.k-chg-rule { fill: var(--p1); fill-opacity: 0.3; }
+svg .band.k-chg-score { fill: var(--p4); fill-opacity: 0.35; }
+svg .band.k-chg-other { fill: var(--p7); fill-opacity: 0.3; }
+svg .band.k-unjudged { fill: var(--wash); }
+svg .band.muted { fill: var(--muted); fill-opacity: 0.18; stroke: var(--muted); stroke-opacity: 0.5; stroke-dasharray: 2 2; }
+svg text.bandlab { font-size: 10px; font-weight: 600; fill: var(--ink); pointer-events: none; }
+svg text.bandlab.muted { fill: var(--muted); font-weight: 400; }
+
+/* The marker row of the seconds where A and B differ. */
+svg .markbg { fill: var(--page); stroke: var(--grid); }
+svg .win { fill: var(--hl); stroke: var(--p1); stroke-width: 1; pointer-events: none; }
+svg .mark { cursor: pointer; }
+svg .markhit { fill: transparent; }
+svg .markbar { fill: var(--crit); }
+svg .mark:hover .markbar { fill: var(--ink); }
+
+@media (forced-colors: active) { .seg button[aria-pressed="true"] { outline: 2px solid; } }
+
+/* The start page: its tables. Row and cell states are classes (no style attributes). */
+.card h2 { margin-top: 0; }
+.scroll { overflow-x: auto; }
+table.grid { border-collapse: collapse; font-size: 13px; width: 100%; }
+table.grid th, table.grid td { padding: 3px 8px; border-bottom: 1px solid var(--grid); text-align: left; vertical-align: top; }
+table.grid th { font-weight: 600; color: var(--ink2); }
+table.grid th.fig { text-align: center; border-left: 1px solid var(--grid); }
+table.grid th.ab { text-align: right; font-weight: 400; font-size: 11px; }
+table.grid td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.figures td.name { white-space: nowrap; }
+table.figures tr.group th { background: var(--page); color: var(--ink); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+table.figures tr.total td, table.figures tr.total { font-weight: 600; }
+table.figures tr.kind td.name { padding-left: 22px; color: var(--ink2); }
+table.grid tr.muted td { color: var(--muted); }
+table.grid tr.muted td.name { text-decoration: line-through; }
+table.grid tr.is-picked td { background: var(--hl); }
+td.stale { font-style: italic; color: var(--muted); }
+td.differs { color: var(--ink); }
+.badge.mark-stale { border-color: var(--serious); color: var(--ink); margin-left: 6px; }
+.badge.mark-gone { border-color: var(--crit); color: var(--ink); margin-left: 6px; }
+.badge.mark-plain { margin-left: 6px; }
+
+/* The Pull page: the list of pulls (a row picks its window), the false pulls of the shown run marked, the others
+   muted, and the riders of the window with their roles. Position chips are classes p1..p8 (no style attributes). */
+table.pulls tr.pick { cursor: pointer; }
+table.pulls tr.pick:hover td { background: var(--hl); }
+table.pulls tr.has-mine td:first-child { box-shadow: inset 3px 0 0 var(--crit); }
+button.linkish { font-size: 13px; color: var(--p1); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+button.linkish[aria-pressed="true"] { color: var(--ink); font-weight: 600; text-decoration: none; }
+ul.fps, ul.roles { list-style: none; margin: 0; padding: 0; }
+ul.fps li { overflow-wrap: anywhere; }
+ul.fps li.fp.mine { color: var(--ink); }
+ul.fps li.fp.other { color: var(--muted); }
+ul.roles { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 8px; font-size: 13px; color: var(--ink2); }
+.pos { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chip { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.chip.p1 { background: var(--p1); } .chip.p2 { background: var(--p2); } .chip.p3 { background: var(--p3); }
+.chip.p4 { background: var(--p4); } .chip.p5 { background: var(--p5); } .chip.p6 { background: var(--p6); }
+.chip.p7 { background: var(--p7); } .chip.p8 { background: var(--p8); }
+.badge.mark-stall { border-color: var(--crit); color: var(--ink); margin-left: 6px; }
+.badge.mark-in { margin-left: 6px; }
+svg .band.k-pull { fill: var(--p1); fill-opacity: 0.25; }
+@media (forced-colors: active) { .chip { forced-color-adjust: none; } }
+
+/* The Ladder page: the stretch of every pull (misfits marked), the new section being drawn, the editor of the item
+   picked and the lists of proposals and sections. */
+svg .band.k-stretch { fill: var(--p1); fill-opacity: 0.14; stroke: var(--surface); stroke-width: 1; }
+svg .band.k-misfit { fill: var(--serious); fill-opacity: 0.5; stroke: var(--surface); stroke-width: 1; }
+svg .band.k-new { fill: var(--hl); stroke: var(--p1); stroke-width: 1; stroke-dasharray: 4 2; }
+input[type="text"] { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--border);
+                     border-radius: 6px; padding: 3px 6px; font-variant-numeric: tabular-nums; }
+input[type="text"]:disabled, select:disabled { color: var(--ink2); background: var(--page); }
+input:focus-visible { outline: 2px solid var(--p1); outline-offset: 2px; }
+button.act { font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px;
+             padding: 4px 10px; cursor: pointer; }
+button.act:hover { background: var(--hl); }
+button.act.primary { color: var(--surface); background: var(--ink); border-color: var(--ink); }
+button.act:disabled { opacity: 0.45; cursor: default; }
+.editor h2 { margin: 0 0 6px; }
+.editor-fields, .editor-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 6px 0; }
+.notice.saved { color: var(--ink); border-left: 3px solid var(--p3); padding-left: 8px; }
+table.sections tr.pick { cursor: pointer; }
+table.sections tr.pick:hover td { background: var(--hl); }
+.badge.st-accepted { border-color: var(--p3); color: var(--ink); }
+.badge.st-overlaps { border-color: var(--serious); color: var(--ink); }
+.badge.st-unsaved { border-color: var(--p4); color: var(--ink); }

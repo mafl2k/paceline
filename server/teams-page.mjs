@@ -13,7 +13,7 @@
 // px). Pure: it reads the club and the checks it is given, and the clock is passed in. Every value
 // goes through esc().
 import {esc, t} from './pages.mjs';
-import {captainPage, flashBlock, hidden, sevLine, freshLine, footer, dstBanner} from './ui.mjs';
+import {captainPage, flashBlock, hidden, sevLine, freshLine, footer, dstBanner, shownTeams} from './ui.mjs';
 import {ic} from './icons.mjs';
 import {teamView, teamRow, teamOrder, refreshDue, nextRace, nextRaceAt, foldedTeams, SEV} from './team-view.mjs';
 import {localHHMM, localLabel, localDate, addDays, dstChangedRecently} from './time.mjs';
@@ -25,11 +25,19 @@ const RACE_DAYS = 7;
 
 
 // The club name with `kicker` above it; without one an empty kicker from 1024 px keeps the title
-// where it is on every captain page.
-function clubHead(club, kicker) {
+// where it is on every captain page. Beside it Club settings and, with `invite` (the Club role, not
+// the operator view), "Invite someone": the club settings with the Invite overlay open (?invite=1,
+// settings-page.mjs inviteSheet; no #fragment: Chrome's scroll to it takes the focus off the
+// overlay the script just focused). On phones the two
+// are stacked at the head's right, from 1024 px both beside the title.
+function clubHead(club, kicker, invite = false) {
+    const add = invite ? `
+      <a class="btn quiet small" href="/manage/settings?invite=1">${ic('plus')}${esc(t('people-invite-open'))}</a>` : '';
     return `<header class="clubhead">
     <div>${kicker === null ? '<p class="kicker desk"></p>' : `<p class="kicker">${esc(kicker)}</p>`}<h1>${esc(club.name)}</h1></div>
-    <a class="btn quiet small" href="/manage/settings">${ic('settings')}${esc(t('tp-club-settings'))}</a>
+    <div class="clubacts${invite ? ' two' : ''}">
+      <a class="btn quiet small" href="/manage/settings">${ic('settings')}${esc(t('tp-club-settings'))}</a>${add}
+    </div>
   </header>`;
 }
 
@@ -196,13 +204,13 @@ const STEPS = [['fr-step-team', 'fr-step-team-sub'], ['fr-step-plan', 'fr-step-p
 
 // No teams yet: the three steps and the add-team form (it posts like the new-team page's, with the
 // same race rhythm).
-function firstRun(club, {now, seen, flash, others}) {
+function firstRun(club, {now, seen, flash, others, operator, teams = null}) {
     const steps = STEPS.map(([title, sub], i) => `<li${i === 0 ? ' class="now"' : ''}><span class="stepnum">${i + 1}</span>`
         + `<span><strong>${esc(t(title))}</strong><span class="sub">${esc(t(sub))}</span></span></li>`);
     const main = `<main class="page" id="main">
-  ${clubHead(club, t('fr-welcome'))}
+  ${clubHead(club, t('fr-welcome'), !operator)}
   ${flashBlock(flash)}
-  <p class="banner info" role="note">${ic('info')}<span>${esc(t('fr-bookmark', {club: club.name}))}</span></p>
+  <p class="banner info" role="note">${ic('info')}<span>${esc(t('fr-device', {club: club.name}))}</span></p>
   <section class="card onboard" aria-labelledby="steps-h">
     <h2 id="steps-h">${esc(t('fr-steps'))}</h2>
     <ol class="steps">
@@ -217,29 +225,47 @@ function firstRun(club, {now, seen, flash, others}) {
       <button class="btn primary block" type="submit">${ic('plus')}${esc(t('team-add'))}</button>
     </form>
   </section>
-  ${footer({club: club.name, others})}
+  ${footer({club: club.name, others, operator})}
 </main>`;
-    return captainPage(club, {now, seen, others, here: '/manage', herePage: true, main, cls: 'firstrun'});
+    return captainPage(club, {now, seen, others, operator, teams, here: '/manage', herePage: true, main, cls: 'firstrun'});
+}
+
+
+// A Team person without a team in this club (its last one was deleted or taken from its grant):
+// the club, "No team is shared with you yet", the footer. Never reloads itself.
+function noTeam(club, {now, seen, flash, others, operator, teams}) {
+    const main = `<main class="page" id="main">
+  ${clubHead(club, null)}
+  ${flashBlock(flash)}
+  ${sevLine('neutral', 'info', t('hub-no-team'), 'nothing')}
+  ${footer({club: club.name, others, operator})}
+</main>`;
+    return captainPage(club, {now, seen, others, operator, teams, here: '/manage', herePage: true, main, cls: 'teamspage'});
 }
 
 
 // The hub of `club`, or its first run when it has no teams. `seen` is store.seenOf(cid); `refresh`
 // false keeps it from reloading itself (a refusal answers a POST: its URL must not be reloaded).
-export function teamsPage(club, {now, seen = {}, flash = null, refresh = true, others = []}) {
-    const slugs = teamOrder(club, now);
+// `teams` and `role` (frameOf's): a Team person's hub lists only its teams (their to-dos, received
+// plans and races; the sidebar's rows too), has no "Add a team", and without any team says "No team
+// is shared with you yet" instead of the first run.
+export function teamsPage(club, {now, seen = {}, flash = null, refresh = true, others = [], operator = null, teams = null, role = 'club'}) {
+    const slugs = shownTeams(teamOrder(club, now), teams);
+    const isClub = role === 'club';
     if (!slugs.length) {
-        return firstRun(club, {now, seen, flash, others});
+        return isClub ? firstRun(club, {now, seen, flash, others, operator})
+            : noTeam(club, {now, seen, flash, others, operator, teams});
     }
-    const day = nextRace(club, now);
+    const day = nextRace(club, now, slugs);
     const updated = localHHMM(now, club.tz);
-    const folded = foldedTeams(club, now);
+    const folded = new Set([...foldedTeams(club, now)].filter(s => slugs.includes(s)));
     // one view per team, drawn once: the blocks, the tiles and the sidebar's rows
     const views = slugs.map(s => teamView(club, s, {now, seen}));
     const rows = views.map(teamRow);
     const rowOf = new Map(rows.map(r => [r.slug, r]));
     const todo = todoHtml(club, views, now);
     const received = receivedHtml(views);
-    const next = nextRaceAt(club, now);
+    const next = nextRaceAt(club, now, slugs);
     const nothing = todo || received ? ''
         : sevLine('ok', 'checkCircle', next === null ? t('hub-nothing-none') : t('hub-nothing', {race: localLabel(next, club.tz)}), 'nothing');
     const blocks = [nothing, todo, received, ...racesHtml(club, views, now)].filter(Boolean);
@@ -252,7 +278,7 @@ export function teamsPage(club, {now, seen = {}, flash = null, refresh = true, o
       ${slugs.filter(s => folded.has(s)).map(tileOf).join('\n      ')}
     </ul></details>`;
     const main = `<main class="page wide" id="main">
-  ${clubHead(club, day === null ? null : t('teams-next', {day}))}
+  ${clubHead(club, day === null ? null : t('teams-next', {day}), isClub && !operator)}
   ${freshLine(updated, '/manage')}
   ${dstChangedRecently(club.tz, now) ? dstBanner() : ''}
   ${flashBlock(flash)}
@@ -263,8 +289,8 @@ export function teamsPage(club, {now, seen = {}, flash = null, refresh = true, o
       ${tiles.join('\n      ')}
     </ul>${other}
   </section>
-  <a class="btn secondary hub-add" href="/manage/new-team">${ic('plus')}${esc(t('team-add-heading'))}</a>
-  ${footer({club: club.name, others})}
+  ${isClub ? `<a class="btn secondary hub-add" href="/manage/new-team">${ic('plus')}${esc(t('team-add-heading'))}</a>
+  ` : ''}${footer({club: club.name, others, operator})}
 </main>`;
-    return captainPage(club, {now, seen, others, here: '/manage', herePage: true, main, rows, cls: 'teamspage', refresh: refresh && refreshDue(club, now) ? '/manage' : null, updated});
+    return captainPage(club, {now, seen, others, operator, teams, here: '/manage', herePage: true, main, rows, cls: 'teamspage', refresh: refresh && refreshDue(club, now) ? '/manage' : null, updated});
 }

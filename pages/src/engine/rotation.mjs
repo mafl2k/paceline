@@ -114,6 +114,10 @@ export const DRAFT_FRONT_W = 5;        // my draft (W) at most this, averaged ov
 export const DRAFT_N = 3;
 export const DRAFT_RUN_N = 2;          // draft-only start after this many samples in a row
 export const BEHIND_MAX_AGE_MS = 2000; // a teammate behind me this fresh confirms my draft
+export const DRAFT_LEAD_M = 6;         // ... and no teammate more than this far ahead of me (race of 3 Dec 2026: a
+                                       // rider who lost the wheel had no draft 12-15 m behind the front and was
+                                       // taken as pulling; real own starts across ten races: the front at most 3 m
+                                       // ahead, the wrong ones 12-20 m)
 export const PRESENT_GRACE_MS = 20000;
 export const SUSTAIN_S = 8;
 export const SUSTAIN_TARGET_FRAC = 0.85;
@@ -614,10 +618,18 @@ export function draftMean(drafts) {
 }
 
 
-// My draft says I lead: draft ~0 and a fresh teammate behind me.
+// My draft says I lead: draft ~0, a fresh teammate behind me and none more than DRAFT_LEAD_M ahead of me (no draft
+// because I lost the wheel is no lead). A chain without road positions (x) is not checked for that.
 export function draftFront({drafts, chain, selfId}) {
     const m = draftMean(drafts);
-    return m !== null && m <= DRAFT_FRONT_W && teammateBehind(chain, selfId, BEHIND_MAX_AGE_MS);
+    return m !== null && m <= DRAFT_FRONT_W && teammateBehind(chain, selfId, BEHIND_MAX_AGE_MS) && !leftBehind(chain, selfId);
+}
+
+
+// A teammate in my chain is more than DRAFT_LEAD_M ahead of me on the road.
+function leftBehind(chain, selfId) {
+    const me = (chain || []).find(c => c.id === selfId);
+    return Number.isFinite(me?.x) && (chain || []).some(c => c.id !== selfId && Number.isFinite(c.x) && c.x - me.x > DRAFT_LEAD_M);
 }
 
 
@@ -668,13 +680,15 @@ export function lineIds(presentIds, order) {
 
 
 // Why there is no rotation view, or null. Order: no plan, not a plan rider, no live data of mine,
-// standing still, just rolled off (START_QUIET_MS), final sprint, climb or descent, alone (no
+// standing still, just rolled off (START_QUIET_MS), final sprint (also `done`: the team's time is set,
+// groups.mjs), outside the reference group (`outside`, turns.mjs; road groups spec 2026-11-27, Goal 5: no
+// countdown and no pull of mine there, only the gap), climb or descent, alone (no
 // fresh teammate in my chain), and last chaos (the team does not ride the plan's order, order.mjs;
 // user, 20 Nov 2026: "if nothing fits any more, go silent until a stable line is visible again").
 // Chaos is the one reason that comes with a view (rotationStatus): the windows still show who
 // really pulls and my own pull.
 export function dashReason({plan, selfId, live, finish, climbing, descent = false, chain, still = false,
-                            starting = false, chaos = false}) {
+                            starting = false, chaos = false, outside = false, done = false}) {
     if (!plan || !Array.isArray(plan.riders)) {
         return 'noplan';
     }
@@ -690,8 +704,11 @@ export function dashReason({plan, selfId, live, finish, climbing, descent = fals
     if (starting) {
         return 'start';
     }
-    if (finish) {
+    if (finish || done) {
         return 'finish';
+    }
+    if (outside) {
+        return 'outside';
     }
     if (climbing) {
         return descent ? 'descent' : 'climb';
@@ -704,11 +721,12 @@ export function dashReason({plan, selfId, live, finish, climbing, descent = fals
 
 
 // The action window's dash for a reason: 'climb' (dim ▲), 'descent' (dim ▼), 'chaos' (dim ≠, 20 Nov
-// 2026), 'unknown' (amber ?) or 'none'.
+// 2026), 'outside' (outside the reference group: the windows show the gap, road groups spec 2026-11-27),
+// 'unknown' (amber ?) or 'none'.
 // started: a puller has been seen in this ride. Before that (the start pen) nothing is wrong, so
 // no amber "?", just the quiet dash.
 export function dashKind(reason, {started = true} = {}) {
-    if (reason === 'climb' || reason === 'descent' || reason === 'chaos') {
+    if (reason === 'climb' || reason === 'descent' || reason === 'chaos' || reason === 'outside') {
         return reason;
     }
     const unknown = reason === 'alone' || reason === 'nolive' || reason === 'nofront';
@@ -744,18 +762,22 @@ export function finishMode(entry) {
 // without live data keeps the previous value. 12 Nov and 17 Nov 2026: finish mode went off just
 // past the line and the rotation and the gap warnings ran on for 28 s (a gap of 31 m, puller
 // changes).
-export function finishStep(prev, {live, entry, still}) {
+// `on` and `farM` (turns.mjs finishRule 'score', 27 Nov 2026): what starts it (the finish score instead of
+// finishMode) and the distance beyond which an event distance is another race (finishscore.mjs finishFarM: the
+// larger of FIN_FAR_M and GAP_END_M, or a chaos finish at 900 m would end at once). Left out: finishMode and
+// FINISH_M, today's rule (the old core).
+export function finishStep(prev, {live, entry, still, on = finishMode(entry), farM = FINISH_M}) {
     if (!live) {
         return !!prev;
     }
-    if (finishMode(entry)) {
+    if (on) {
         return true;
     }
     if (still) {
         return false;
     }
     const another = !!entry && entry.remainingType === 'event' && entry.remainingMetric === 'distance' &&
-        Number.isFinite(entry.remaining) && entry.remaining > FINISH_M;
+        Number.isFinite(entry.remaining) && entry.remaining > farM;
     return !!prev && !another;
 }
 
@@ -923,7 +945,10 @@ export function hillMode(climb, {now, terrain}) {
 // eff: the learner's state for the countdown (expectedPullS), null for the fixed rule. toMyPullS is
 // not rounded (decision 3 of the beta.5 plan, 21 Nov 2026: the windows floor the smoothed clock; in
 // the replay of five recorded races Math.round took abs against T0 from 7.85 to 8.0 s).
-export function rotationView(plan, {selfId, chainIds, wheelId, front, now, eff = null}) {
+// ownS {id: s} (ownpull.mjs ownExpected): a stable rider's own pull length, start to start, counted
+// instead of his plan and its overhead (not for the start puller's bonus pull); the puller's overS is
+// then counted from it.
+export function rotationView(plan, {selfId, chainIds, wheelId, front, now, eff = null, ownS = null}) {
     const riders = plan?.riders;
     if (!riders) {
         return null;
@@ -937,7 +962,9 @@ export function rotationView(plan, {selfId, chainIds, wheelId, front, now, eff =
     const me = riders[mi];
     // The start puller's first pull: his plan time plus the start bonus (front.bonus, START_BONUS_S).
     const b = front.bonus;
-    const pullS = puller.pullS + (b && b.id === puller.id && b.since === front.since ? b.s : 0);
+    const bonusPull = !!(b && b.id === puller.id && b.since === front.since);
+    const pullS = puller.pullS + (bonusPull ? b.s : 0);
+    const ownOf = r => (Number.isFinite(ownS?.[r.id]) ? ownS[r.id] : null);
     const present = new Set(chainIds || []);
     present.add(puller.id);
     present.add(me.id);
@@ -974,20 +1001,21 @@ export function rotationView(plan, {selfId, chainIds, wheelId, front, now, eff =
             }
             break;
         }
-        between += expectedPullS(r.pullS, r === beforeMe, r.pullS, eff);
+        between += ownOf(r) ?? expectedPullS(r.pullS, r === beforeMe, r.pullS, eff);
     }
     // The puller's expected end (expectedPullS): his plan + E, plan + E - H when he is the rider
     // before me; with the fixed rule (eff null) his plan plus the overhead, his plan alone when he
     // is before me.
-    const endS = expectedPullS(pullS, puller === beforeMe, puller.pullS, eff);
+    const endS = (bonusPull ? null : ownOf(puller)) ?? expectedPullS(pullS, puller === beforeMe, puller.pullS, eff);
     let toMyPullS = null;
     if (!mine && reachedMe) {
         // Past his expected end the countdown runs on for RUN_ON_S, then waits for the change.
         toMyPullS = Math.max(0, between + Math.max(endS - elapsedS, -RUN_ON_S));
     }
     // The standing clock (user, 13 Nov 2026): the countdown waits for the change, my pull is at
-    // least toMyPullS away; overS: how long the puller is over his plan (with the start bonus).
-    const overS = Math.max(0, elapsedS - pullS);
+    // least toMyPullS away; overS: how long the puller is over his plan (with the start bonus), or over
+    // his own pull length when the countdown counts it (ownS).
+    const overS = Math.max(0, Math.round(elapsedS - ((bonusPull ? null : ownOf(puller)) ?? pullS)));
     const standing = toMyPullS !== null && elapsedS - endS > RUN_ON_S;
     return {
         puller,
@@ -1736,12 +1764,13 @@ export function wheelToFollow(plan, selfId, view) {
 // The captain's "Next" line: who pulls next. While the rotation runs, the live next rider. When
 // it is paused or unknown (climb, alone, no data), the plan's next after the last puller (the
 // engine keeps that puller through those phases), marked planned; before any puller is known
-// (before the start), plan #1, also planned. Nothing in the final sprint or without a plan. In chaos
+// (before the start), plan #1, also planned. Nothing in the final sprint, without a plan, or while I am outside the
+// reference group (road groups spec 2026-11-27, Goal 5: a dim dash, the rotation is not mine there). In chaos
 // {chaos: true}: the line shows that the order differs from the plan, not the plan's guess (spec
 // 20 Nov 2026, section 7).
 export function captainNext({plan, view, reason, pullerId}) {
     const riders = plan?.riders;
-    if (!riders || !riders.length || reason === 'finish') {
+    if (!riders || !riders.length || reason === 'finish' || reason === 'outside') {
         return null;
     }
     if (reason === 'chaos') {

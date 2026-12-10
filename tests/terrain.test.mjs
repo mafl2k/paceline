@@ -69,6 +69,32 @@ test('hillAt: within HILL_MARGIN_M of a hill', () => {
 });
 
 
+test('hillAhead: the next real hill with its distance; inside a hill (margin included) the distance is 0', () => {
+    const hills = [{from: 500, to: 600, kind: 'descent', roller: true},
+                   {from: 1000, to: 1400, kind: 'climb', roller: false},
+                   {from: 3000, to: 3500, kind: 'descent', roller: false}];
+    // Rollers are skipped: from 0 the next hill is the climb at 1000, not the roller at 500.
+    assert.deepEqual(T.hillAhead(hills, 0), {kind: 'climb', inM: 1000});
+    assert.deepEqual(T.hillAhead(hills, 700), {kind: 'climb', inM: 300});
+    assert.deepEqual(T.hillAhead(hills, 1000 - T.HILL_MARGIN_M - 1), {kind: 'climb', inM: T.HILL_MARGIN_M + 1});
+    // Already on a hill (hillAt's margin either side): 0, of that hill's kind.
+    assert.deepEqual(T.hillAhead(hills, 1000 - T.HILL_MARGIN_M), {kind: 'climb', inM: 0});
+    assert.deepEqual(T.hillAhead(hills, 1200), {kind: 'climb', inM: 0});
+    assert.deepEqual(T.hillAhead(hills, 1400 + T.HILL_MARGIN_M), {kind: 'climb', inM: 0});
+    // Behind it: the next one, a descent.
+    assert.deepEqual(T.hillAhead(hills, 1400 + T.HILL_MARGIN_M + 1), {kind: 'descent', inM: 3000 - 1431});
+    assert.deepEqual(T.hillAhead(hills, 3200), {kind: 'descent', inM: 0});
+    // No next hill (past the last one, only rollers, none), or no usable position: null.
+    assert.equal(T.hillAhead(hills, 3500 + T.HILL_MARGIN_M + 1), null);
+    assert.equal(T.hillAhead([hills[0]], 0), null);
+    assert.equal(T.hillAhead([], 0), null);
+    assert.equal(T.hillAhead(null, 0), null);
+    assert.equal(T.hillAhead(hills, NaN), null);
+    // The list's order does not matter: the nearest start counts.
+    assert.deepEqual(T.hillAhead([hills[2], hills[1]], 0), {kind: 'climb', inM: 1000});
+});
+
+
 // A route with a lead-in: meta as Sauce gives it, segments positioned from the lap start. The weld
 // is there to show it is ignored; without Zwift's own lead-in and lap (top-level
 // leadinDistanceInMeters, distanceInMeters) event metres are profile metres.

@@ -223,10 +223,11 @@ function raceLive(club, slug, date, now) {
 
 // The smallest S not yet used up among every team's races (the club's next race): the races ahead
 // (a team without one: its regular race day, raceDates), and those over but still served (S + 2 h
-// to S + 4 h: only with a live plan, which riders still get); null without one.
-export function nextRaceAt(club, now) {
+// to S + 4 h: only with a live plan, which riders still get); null without one. `slugs`: the teams
+// looked at (a Team person's hub: its own), every team by default.
+export function nextRaceAt(club, now, slugs = Object.keys(club.teams)) {
     let best = null;
-    for (const slug of Object.keys(club.teams)) {
+    for (const slug of slugs) {
         const {ahead, over, regular} = raceDates(club, slug, now);
         const served = over.filter(date => raceLive(club, slug, date, now) !== null);
         for (const date of [...ahead, ...(regular === null ? [] : [regular]), ...served]) {
@@ -240,9 +241,9 @@ export function nextRaceAt(club, now) {
 }
 
 
-// 'Thu 19 Nov': the day of nextRaceAt, or null.
-export function nextRace(club, now) {
-    const best = nextRaceAt(club, now);
+// 'Thu 19 Nov': the day of nextRaceAt (of the teams `slugs`), or null.
+export function nextRace(club, now, slugs = Object.keys(club.teams)) {
+    const best = nextRaceAt(club, now, slugs);
     return best === null ? null : localDay(best, club.tz);
 }
 

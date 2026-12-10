@@ -85,6 +85,24 @@ test('makeTick marks riders of the current plan (starters and bench) with inPlan
     assert.deepEqual(flags(few), {1: true, 4: 'none', 7: 'none', 9: 'none'});
 });
 
+test('detPlanOnly: det.terrain (the live terrain, 27 Nov 2026) carries no id and passes unchanged', () => {
+    const terrain = {mode: 'pause', descent: false, score: [18, 0], ind: [[true, false, true], [false, false, false]]};
+    const det = {planSig: 'ABC123', puller: '1', terrain};
+    assert.deepEqual(R.detPlanOnly(det, new Set(['1']), '5'), det);
+    assert.equal(R.detPlanOnly(det, new Set(), '5').terrain, terrain, 'kept as it is, also when the puller goes');
+    assert.equal(R.detPlanOnly({terrain: null}, new Set(), '5').terrain, null, 'null in the profile mode');
+});
+
+
+test('detPlanOnly: det.fin (the finish score, 27 Nov 2026) carries no id and passes unchanged', () => {
+    const fin = {why: 'chaos', score: 12, need: 9.4, ind: [true, 1, 0], obs: 1.2};
+    const det = {planSig: 'ABC123', puller: '1', fin};
+    assert.deepEqual(R.detPlanOnly(det, new Set(['1']), '5'), det);
+    assert.equal(R.detPlanOnly(det, new Set(), '5').fin, fin, 'kept as it is, also when the puller goes');
+    assert.equal(R.detPlanOnly({fin: null}, new Set(), '5').fin, null, "null under finishRule 'fixed'");
+});
+
+
 test('detPlanOnly: the det ids name only riders of the current plan (starters and bench) or me', () => {
     const ids = R.planIds({riders: [{id: '1'}, {id: '7'}], bench: [{id: '3'}]});
     const det = {planSig: 'ABC', puller: '1', since: 5, frontId: '3', self: 'start', view: 'rest', wheel: '9',
@@ -109,20 +127,37 @@ test('detPlanOnly: the det ids name only riders of the current plan (starters an
     assert.equal(R.detPlanOnly(null, ids, '5'), null);
 });
 
+test('detPlanOnly: det.groups (road groups, 27 Nov 2026) keeps only plan riders and me, every group in its place', () => {
+    const ids = R.planIds({riders: [{id: '1'}, {id: '7'}], bench: [{id: '3'}]});
+    const groups = {g: [['1', '9'], ['8'], ['5', '7']], ref: 2, time: ['9'], out: true, ahead: false, done: false};
+    const out = R.detPlanOnly({groups}, ids, '5');
+    // a group left with no known rider stays (empty), so `ref` still points at the reference group; the time rider
+    // (a list of one) keeps only a known rider
+    assert.deepEqual(out.groups, {g: [['1'], [], ['5', '7']], ref: 2, time: [], out: true, ahead: false, done: false});
+    assert.deepEqual(groups.g[0], ['1', '9'], 'the input is untouched');
+    assert.deepEqual(groups.time, ['9'], 'the input is untouched');
+    assert.deepEqual(R.detPlanOnly({groups: {...groups, time: ['7']}}, ids, '5').groups.time, ['7']);
+    assert.deepEqual(R.detPlanOnly({groups: {...groups, time: []}}, ids, '5').groups.time, []);
+    assert.deepEqual(R.detPlanOnly({groups: null}, ids, '5'), {groups: null});
+});
+
 test('detPlanOnly: turn and old fields keep only plan riders and me', () => {
     const ids = R.planIds({riders: [{id: '1'}, {id: '7'}], bench: [{id: '3'}]});
     const det = {puller: '1', frontId: '9',
                  turn: {change: {kind: 'skip', from: '9', to: '7'}, disp: {why: 'front', at: 5},
-                        hanging: ['1', '8', '3'], out: ['8', '7', '5']},
+                        hanging: ['1', '8', '3'], out: ['8', '7', '5'], line: {out: ['1', '8', '3'], id: '8'}},
                  old: {puller: '8', frontId: '3', out: ['9', '1'], view: 'rest', kind: 'next'}};
     const out = R.detPlanOnly(det, ids, '5');
     assert.deepEqual(out.turn.change, {kind: 'skip', from: null, to: '7'}, 'the change keeps its kind');
     assert.deepEqual(out.turn.disp, {why: 'front', at: 5});
     assert.deepEqual(out.turn.hanging, ['1', '3']);
     assert.deepEqual(out.turn.out, ['7', '5'], 'me stays');
+    assert.deepEqual(out.turn.line, {out: ['1', '3'], id: null}, 'the in-line score: plan riders only');
+    assert.deepEqual(R.detPlanOnly({turn: {line: {out: ['1', '3'], id: '3'}}}, ids, '5').turn.line, {out: ['1', '3'], id: '3'});
     assert.deepEqual(out.old, {puller: null, frontId: '3', out: ['1'], view: 'rest', kind: 'next'});
     // the input is untouched
     assert.deepEqual(det.turn.hanging, ['1', '8', '3']);
+    assert.deepEqual(det.turn.line, {out: ['1', '8', '3'], id: '8'});
     assert.equal(det.turn.change.from, '9');
     assert.equal(det.old.puller, '8');
     // no change, no disp, a missing turn or old: as they were
@@ -130,6 +165,12 @@ test('detPlanOnly: turn and old fields keep only plan riders and me', () => {
                      {turn: {change: null, disp: null, hanging: [], out: []}});
     assert.deepEqual(R.detPlanOnly({turn: {change: {kind: 'first', from: null, to: '1'}}}, ids, '5'),
                      {turn: {change: {kind: 'first', from: null, to: '1'}}});
+    // the change signals' waiting candidate: a rider outside the plan goes, plan riders and me stay, the rest is kept
+    const wait = {id: '9', on: [true, false, null, true], obs: {wFrac: 0.5, dv: 3}};
+    assert.deepEqual(R.detPlanOnly({turn: {change: null, wait}}, ids, '5').turn.wait, {...wait, id: null});
+    assert.deepEqual(R.detPlanOnly({turn: {wait: {...wait, id: '7'}}}, ids, '5').turn.wait, {...wait, id: '7'});
+    assert.deepEqual(R.detPlanOnly({turn: {wait: {...wait, id: '5'}}}, ids, '5').turn.wait, {...wait, id: '5'});
+    assert.equal(wait.id, '9', 'the input is untouched');
     assert.deepEqual(R.detPlanOnly({puller: '1'}, ids, '5'), {puller: '1'});
     assert.deepEqual(R.detPlanOnly({old: {puller: '1'}}, ids, '5'), {old: {puller: '1'}});
 });

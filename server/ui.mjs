@@ -11,6 +11,7 @@ import {esc, t, T} from './pages.mjs';
 import {cssHref, jsHref, iconLinks} from './static.mjs';
 import {ic} from './icons.mjs';
 import {teamView, teamRow, teamOrder} from './team-view.mjs';
+import {localHHMM} from './time.mjs';
 
 export {andList, quote} from './team-view.mjs';
 
@@ -21,7 +22,8 @@ export {andList, quote} from './team-view.mjs';
 // `needsScript` false leaves out the note that the page needs the script: pages that work without it
 // (the Make live and other confirm pages, the rider code, the gone and signed-out pages); a string is
 // the t() key of a note of the page's own (the team page's says what works without it).
-// `script` false leaves out the script itself: the public pages (publicPage) carry none.
+// `script` false leaves out the script itself: the public pages (publicPage) carry none, except
+// Register a club (/new-club, a signed-in page: publicPage's `script`).
 // `cid` (a captain page: the club it shows) names the club in every form that posts to /manage
 // (withClub).
 export function appPage({body, cls = '', refresh = null, refreshS = 30, noscript = true, updated = null, needsScript = true, script = true, cid = null}) {
@@ -58,27 +60,40 @@ ${needsScript ? `<noscript><div class="nojs"><p class="banner warn" role="note">
 // overview's button and the team settings' hint lead there. `here` is the path the sidebar marks as
 // the current place: '/manage' (the overview and the pages below it that belong to no team), a
 // team's '/manage/team/<slug>' (its page and every page below it), or another path such as
-// '/manage/settings' (the club settings and the rider code), which marks nothing. `now`, `seen`
-// (store.seenOf(cid)) and `others` (the other clubs the cookie opens, [{id, name}]) are what the
+// '/manage/settings' (the club settings and the rider code), which marks nothing; '/account' (Your
+// account in the frame, account.mjs) marks the footer's Your account. `now`, `seen`
+// (store.seenOf(cid)) and `others` (the signed-in person's other clubs, [{id, name}]) are what the
 // sidebar draws with: manage-page.mjs frameOf gives all three; `rows` (teamRows) when the page has
-// drawn them already. The rest goes to appPage.
-export function captainPage(club, {now, seen = {}, others = [], here = null, herePage = false, bar = '', main, rows = null, ...page}) {
+// drawn them already. `operator` ({until}, frameOf's) in the operator view: the band on top of the
+// page (operatorBand) and the footer without the club switch and Log out. `teams` (frameOf's: a Team
+// person's slugs, or null for every team) are the teams the sidebar lists. `role` is frameOf's too
+// and not drawn here. The rest goes to appPage.
+export function captainPage(club, {now, seen = {}, others = [], operator = null, here = null, herePage = false, bar = '', main, rows = null, teams = null, role = null, ...page}) {
     if (!Number.isFinite(now)) {
         throw new TypeError('captainPage needs the clock');
     }
-    const body = `<div class="app">
+    const body = `${operator ? `${operatorBand(club, operator)}
+` : ''}<div class="app">
 ${bar ? `${bar}
-` : ''}${sideHtml(club, rows ?? teamRows(club, {now, seen}), here, others, herePage)}
+` : ''}${sideHtml(club, rows ?? teamRows(club, {now, seen, teams}), here, others, herePage, operator)}
 ${main}
 </div>`;
     return appPage({...page, body, cid: club.id});
 }
 
 
-// The team rows of the switcher and the sidebar, one per team in teamOrder; `view` (a page's own
-// teamView) stands in for its team instead of drawing it again.
-export function teamRows(club, {now, seen = {}}, view = null) {
-    return teamOrder(club, now).map(s => teamRow(view !== null && s === view.slug ? view : teamView(club, s, {now, seen})));
+// The team rows of the switcher and the sidebar, one per team in teamOrder (only those of `teams`, a
+// Team person's slugs; null: every team); `view` (a page's own teamView) stands in for its team
+// instead of drawing it again.
+export function teamRows(club, {now, seen = {}, teams = null}, view = null) {
+    return shownTeams(teamOrder(club, now), teams).map(s => teamRow(view !== null && s === view.slug ? view : teamView(club, s, {now, seen})));
+}
+
+
+// The slugs of `slugs` (in their order) a person with `teams` sees: all of them for null (the Club
+// role, the operator view), else those in `teams`.
+export function shownTeams(slugs, teams) {
+    return teams === null || teams === undefined ? slugs : slugs.filter(s => teams.includes(s));
 }
 
 
@@ -93,7 +108,16 @@ export function rowsHtml(rows, current, mark = 'page') {
 
 const TEAM_HERE = /^\/manage\/team\/([^/]+)$/;
 
-function sideHtml(club, rows, here, others, herePage) {
+// The band on top of every captain page in the operator view (support.mjs): "Operator view of
+// Kettenfett RC · until 14:30" (the session's end, or the help request's when that comes first, in
+// the club's zone) and Leave (POST /manage/operator/leave: the operator cookie goes, then /admin).
+function operatorBand(club, {until}) {
+    return `<div class="opband" role="note">${ic('info')}<p>${esc(t('op-band', {club: club.name, time: localHHMM(until, club.tz)}))}</p>`
+        + `<form method="post" action="/manage/operator/leave"><button class="btn secondary small" type="submit">${esc(t('op-leave'))}</button></form></div>`;
+}
+
+
+function sideHtml(club, rows, here, others, herePage, operator) {
     const home = here === '/manage';
     const team = TEAM_HERE.exec(here ?? '')?.[1] ?? null;
     // the place itself (the hub, a team page) is the page; a page below it is only there
@@ -103,14 +127,14 @@ function sideHtml(club, rows, here, others, herePage) {
   <ul class="trows">
 ${rowsHtml(rows, team, mark)}
   </ul>
-  ${footer({club: club.name, others})}
+  ${footer({club: club.name, others, operator, here})}
 </aside>`;
 }
 
 
 // Every form of `html` that posts to /manage gets a hidden club=<cid> as its first field: the server
 // acts only when that is the club this browser has open (manage.mjs postedClub), so a page left
-// open from another club, or from a club whose link has ended, changes nothing. One place for all
+// open from another club, or from a club whose device sign-in has ended, changes nothing. One place for all
 // forms (postForm, the hand-written ones, the multipart upload, Log out), so none can miss it.
 const MANAGE_FORM_RE = /<form\b(?=[^>]*\bmethod="post")(?=[^>]*\baction="\/manage(?:[/?][^"]*)?")[^>]*>/g;
 
@@ -274,22 +298,29 @@ export function placeNav(club, trail, {back = true} = {}) {
 }
 
 
-// The captain pages' footer of club `club` (its name). `others` (the other clubs this browser's
-// cookie opens, [{id, name}] in its order) come first, each a one-button POST /switch with its club
-// id (never a token in the page); with them Log out names the club (only that club goes) and "Log
-// out of all clubs" follows (a shared computer).
-export function footer({club = '', others = []} = {}) {
-    const multi = others.length > 0;
+// The captain pages' footer. `others` (the person's other clubs, [{id, name}]) come first, each a
+// one-button POST /switch with its club id (never a token in the page); then Your account
+// (/account, account.mjs), Privacy, Impressum and one Log out (this browser's sign-in, for every club). In the
+// operator view (`operator` set) only Privacy and Impressum: the club switch, the account and Log out belong to
+// the captain's own sign-in. `here` is the page's own path: on Your account ('/account') its link
+// is marked as the page (aria-current). `club` (the club's name) is no
+// longer shown; it stays for the callers.
+export function footer({others = [], operator = null, here = null} = {}) {
+    if (operator) {
+        return `<footer class="foot">
+    <a href="/privacy">${esc(t('home-privacy'))}</a>
+    <a href="/imprint">${esc(t('home-imprint'))}</a>
+  </footer>`;
+    }
     // the other clubs as their own group, set apart from Privacy and Log out
-    const sw = multi ? `<div class="foot-clubs" role="group" aria-label="${esc(t('manage-other-clubs'))}"><p class="foot-label" aria-hidden="true">${esc(t('manage-other-clubs'))}</p>
+    const sw = others.length > 0 ? `<div class="foot-clubs" role="group" aria-label="${esc(t('manage-other-clubs'))}"><p class="foot-label" aria-hidden="true">${esc(t('manage-other-clubs'))}</p>
     ${others.map(c => postForm('/switch', {club: c.id}, c.name, {cls: '', icon: 'users'})).join('\n    ')}</div>
     ` : '';
-    const out = multi ? t('manage-logout-club', {club}) : t('manage-logout');
-    const all = multi ? `
-    <form method="post" action="/logout-all"><button type="submit">${ic('logout')}${esc(t('home-logout-all'))}</button></form>` : '';
     return `<footer class="foot">
-    ${sw}<a href="/privacy">${esc(t('home-privacy'))}</a>
-    <form method="post" action="/manage/logout"><button type="submit">${ic('logout')}${esc(out)}</button></form>${all}
+    ${sw}<a href="/account"${here === '/account' ? ' aria-current="page"' : ''}>${esc(t('account-link'))}</a>
+    <a href="/privacy">${esc(t('home-privacy'))}</a>
+    <a href="/imprint">${esc(t('home-imprint'))}</a>
+    <form method="post" action="/manage/logout"><button type="submit">${ic('logout')}${esc(t('manage-logout'))}</button></form>
   </footer>`;
 }
 
@@ -300,32 +331,34 @@ export function dstBanner() {
 }
 
 
-// The public pages' frame (the start page, register, lost link, the /m/ and /t/ pages, privacy):
+// The public pages' frame (the start page, sign in, the /m/, /s/ and /t/ pages, privacy):
 // appPage without the script, `main` (the page's content) in the narrow column, or with `wide` in
 // the wide one (.page.wide, 62rem from 1024 px: the privacy page's table), and a footer with the
-// start page and the privacy page; `here` is the page's own path, left out of the footer. Copy and
+// start page, the privacy page and the imprint; `here` is the page's own path, left out of the footer. Copy and
 // every value go through esc() in the caller. `bar` (backBar's markup, or '') goes above the page: the
-// privacy page's way back to /manage for a signed-in captain.
-export function publicPage(main, {here = null, wide = false, bar = ''} = {}) {
-    const links = [['/', t('home-heading')], ['/privacy', t('home-privacy')]]
+// privacy page's way back to /manage for a signed-in captain. `script` true loads the captain pages'
+// script after all (Register a club, a signed-in page: it sets the browser's time zone); the page
+// works without it, so no note says it needs one.
+export function publicPage(main, {here = null, wide = false, bar = '', script = false} = {}) {
+    const links = [['/', t('home-heading')], ['/privacy', t('home-privacy')], ['/imprint', t('home-imprint')]]
         .filter(([href]) => href !== here)
         .map(([href, text]) => `<a href="${href}">${esc(text)}</a>`);
     const body = `${bar ? `${bar}\n` : ''}<main class="page ${wide ? 'wide' : 'narrow'}" id="main">
   ${main}
   <footer class="foot">${links.join('')}</footer>
 </main>`;
-    return appPage({body, cls: 'public', needsScript: false, script: false});
+    return appPage({body, cls: 'public', needsScript: false, script});
 }
 
 
-// 403 for a /manage* POST without a working club cookie (web.mjs noLonger): the way to a new link.
+// 403 for a /manage* POST without a working club cookie (web.mjs noLonger): the way to Sign in.
 export function signedOutPage() {
     const body = `<main class="page narrow" id="main">
   <section class="card empty">
     ${ic('lock', 'big')}
     <h1>${esc(t('so-heading'))}</h1>
     <p>${esc(t('manage-no-longer'))} ${esc(t('so-why'))}</p>
-    <a class="btn primary block" href="/lost">${ic('mail')}${esc(t('so-new-link'))}</a>
+    <a class="btn primary block" href="/signin">${ic('lock')}${esc(t('home-signin'))}</a>
   </section>
 </main>`;
     return appPage({body, cls: 'formpage', needsScript: false});

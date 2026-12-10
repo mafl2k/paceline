@@ -251,9 +251,10 @@ export function parseCookies(header) {
 }
 
 
-// Tokens never reach the log: the segment after /m/ or /t/ becomes `…`.
+// Tokens never reach the log: the segment after /m/, /t/, /s/ (the sign-in mail's link) or /i/ (an
+// invite link) becomes `…`, and a query goes (the code and state on /discord/back and /google/back).
 export function redactPath(p) {
-    return String(p).replace(/(^|\/)([mt])\/[^/]+/g, '$1$2/…');
+    return String(p).split('?')[0].replace(/(^|\/)([imst])\/[^/]+/g, '$1$2/…');
 }
 
 

@@ -131,7 +131,8 @@ export const S = {
 
     showNextLabel: 'Captain mode: show the next rider',
     showRotationLabel: 'and keep the whole rotation listed during the ride',
-    showNextHelp: 'Adds a "Next" line under Front in the Info window: who pulls next, their pull time and target, to call it out. The second box keeps the whole rotation listed during the ride too, the rider pulling on top (everyone sees that list before the start). Make the Info window taller for them; the text grows with the window.',
+    showPullerDiffLabel: 'and the puller\u2019s last 10 s against his plan in front of his time (\u22120.5@60s)',
+    showNextHelp: 'Adds a "Next" line under Front in the Info window: who pulls next, their pull time and target, to call it out. The second box keeps the whole rotation listed during the ride too, the rider pulling on top (everyone sees that list before the start). The third box puts the puller\u2019s power of the last 10 s against his plan in front of his time left: \u22120.5@60s is 0.5 W/kg under his plan with 60 s to go. Make the Info window taller for them; the text grows with the window.',
 
     // demo section
     demoHeading: 'Demo',
@@ -187,6 +188,7 @@ export const S = {
     recOnOne: '● REC {time} · {n} rider',
     recReady: 'Recorder ready (needs 2 team riders)',
     demoLine: 'DEMO – ends in {time}',
+    customServerLine: 'Custom server: {host}',    // Info window bottom line and settings
     demoBadge: 'DEMO',
 
     // rotation (info window lines, action window)
@@ -210,6 +212,20 @@ export const S = {
     // window's Next line and the captain table's Next row.
     dashChaos: '≠',
     orderOffPlan: 'Order ≠ plan',
+    // Road groups in the Info table (spec 2026-11-27 road groups, layout B): a group's gap to the reference group on
+    // its first row ({t} = m:ss), riders past the line.
+    groupRowBehind: '+{m} m \u00B7 {t}',
+    groupRowAhead: '\u2212{m} m \u00B7 {t}',
+    groupRowBehindM: '+{m} m',
+    groupRowAheadM: '\u2212{m} m',
+    groupFinished: 'finished',
+    // Me outside the reference group (spec Goal 5): the Action window's alarm and the Info window's Front line, my
+    // gap to it ({t} = m:ss); metres only without a time; a dash when no gap is known (my own place missing).
+    groupGap: 'GAP +{m} m · {t}',
+    groupGapAhead: 'GAP −{m} m · {t}',
+    groupGapM: 'GAP +{m} m',
+    groupGapAheadM: 'GAP −{m} m',
+    groupGapNone: 'GAP {dash}',
     ready: 'READY',
     nowLabel: 'now',
     secUnit: 's',

@@ -35,10 +35,92 @@ const range = n => [...Array(n).keys()].map(x => x + 1);
 const inOrder = kind => kind === 'next' || kind === 'skip' || kind === 'same';
 
 
-// The reference of a race. input: {n, N, raceS, planS, planW, views} (see input.mjs; views[i]:
-// {self, front, frames, dist, alt, traffic, ...}). Returns {n, N, raceS, planS, planW, selfPos,
-// front, agreement, present, drops, raw, turns, interjections, hills, ctx, afterClimb, label,
-// traffic, marks, countdown}. traffic: per second {ahead, inLine} (true, false or null for not known),
+// The plan live at second s: {fromS, sig, order, planS, planW}. A reference built on the live plans (race-ref
+// --live-plans, input.mjs livePlans) holds `plans`, its plan stretches by fromS (the first at 0), each with `order` (the
+// race positions in that plan's ladder order) and planS / planW by race position (0 for a rider not in that plan);
+// one without it has the one plan of planSig: order 1..n, the reference's own planS / planW. `ref` is a reference or
+// anything with {n, planSig, planS, planW, plans}.
+export function planAt(ref, s) {
+    const list = ref.plans;
+    if (!Array.isArray(list) || !list.length) {
+        return {fromS: 0, sig: ref.planSig ?? null, order: range(ref.n), planS: ref.planS, planW: ref.planW};
+    }
+    let p = list[0];
+    for (const q of list) {
+        if (q.fromS > s) {
+            break;
+        }
+        p = q;
+    }
+    return p;
+}
+
+
+// The riders' race positions for a replay against the reference: {pos, plan, follow}. pos maps a rider's id (string) to
+// his position, plan is the plan to feed first, follow whether the replay follows the live plans (runEngine's follow).
+// planOfSig(sig) gives the plan of a code (with riders) or null. Without live plans: the plan of planSig, its riders
+// #1..#n, follow false. With them (ref.plans): every stretch's plan, its riders at the positions of its order, the first
+// stretch's plan, follow true. A plan that cannot be had, or a rider at two positions, is an error.
+export function racePositions(ref, planOfSig) {
+    if (ref.planSig === undefined) {
+        throw new Error('the reference has no planSig (made by an older race-ref): build it again');
+    }
+    const need = sig => {
+        const plan = planOfSig(sig);
+        if (!plan || !Array.isArray(plan.riders)) {
+            throw new Error(`the reference was built on plan ${sig}, which the recording does not hold`);
+        }
+        return plan;
+    };
+    if (!Array.isArray(ref.plans) || !ref.plans.length) {
+        const plan = need(ref.planSig);
+        return {pos: Object.fromEntries(plan.riders.map((r, i) => [String(r.id), i + 1])), plan, follow: false};
+    }
+    const pos = {};
+    for (const st of ref.plans) {
+        const plan = need(st.sig);
+        if (plan.riders.length !== st.order.length) {
+            throw new Error(`plan ${st.sig} has ${plan.riders.length} riders, the reference's stretch ${st.order.length}`);
+        }
+        plan.riders.forEach((r, i) => {
+            const id = String(r.id);
+            if (pos[id] !== undefined && pos[id] !== st.order[i]) {
+                throw new Error(`plan ${st.sig}: a rider at #${st.order[i]} is #${pos[id]} in an earlier stretch`);
+            }
+            pos[id] = st.order[i];
+        });
+    }
+    return {pos, plan: need(ref.plans[0].sig), follow: true};
+}
+
+
+// Rider k's plan pull (field 'planS') or watts ('planW') in the plan p of a second: his own there, else (a rider of no
+// plan of that second) the reference's, the last plan he rode in.
+function planOf(ref, p, k, field) {
+    return p.order.includes(k) ? p[field][k] : ref[field][k];
+}
+
+
+// Rider k's plan pull ('planS') or watts ('planW') at second s (planOf in the plan live then); null without a value.
+export function planValueAt(ref, s, k, field) {
+    return planOf(ref, planAt(ref, s), k, field) ?? null;
+}
+
+
+// The line at second s in the ladder order of the plan p live then: its riders who are present and not left out
+// (`out(k)`), and those in `keep` always; a kept rider of no plan of that second goes after them (by position).
+function lineIn(p, s, present, keep, out = () => false) {
+    const line = p.order.filter(k => keep.includes(k) || (present[k][s] && !out(k)));
+    const extra = keep.filter(k => !p.order.includes(k)).sort((a, b) => a - b);
+    return extra.length ? [...line, ...extra.filter((k, i) => extra.indexOf(k) === i)] : line;
+}
+
+
+// The reference of a race. input: {n, N, raceS, planS, planW, views, plans?} (see input.mjs; views[i]:
+// {self, front, frames, dist, alt, traffic, ...}; plans: the live plans' stretches, see planAt). Returns {n, N, raceS,
+// planS, planW, selfPos, front, agreement, present, drops, raw, turns, interjections, hills, ctx, afterClimb, label,
+// traffic, marks, countdown} and, with live plans, `plans` as given. The line order, the change classes, the turns' and
+// interjections' plan pulls and watts and the countdown follow the plan live at each second (planAt). traffic: per second {ahead, inLine} (true, false or null for not known),
 // the views fused. marks: [{type: 'back' | 'interjection' | 'disorder', at, cause: 'team' |
 // 'traffic'}] by time. countdown[k][s]: the reference countdown of rider k (see countdownOf).
 // interjections: [{who, at, s, between: [A, B], w, wPlan, ownerW, ownerPlanW}]: w and ownerW the median
@@ -46,25 +128,29 @@ const inOrder = kind => kind === 'next' || kind === 'skip' || kind === 'same';
 // seconds, wPlan and ownerPlanW their plan watts.
 export function buildReference(input) {
     const {n, N, raceS, planS, planW, views} = input;
+    const live = Array.isArray(input.plans) && input.plans.length ? input.plans : null;
+    const book = {n, planSig: input.planSig ?? null, planS, planW, plans: live};
     const {front, agreement} = fuse(views, N);
     const {present, drops} = groupPresence(views, n, N);
     const raw = rawTurns(front, N);
     const turns = raw.map(t => ({...t}));
-    const interjections = dropInterjections(turns, present, n);
+    const interjections = dropInterjections(turns, present, book);
     // The interjector's and the running owner's power over the interjection's own seconds (short:
     // no POWER_FROM_S offset), with the plan's watts of both.
     for (const x of interjections) {
         const last = x.at + x.s - 1;
-        Object.assign(x, {w: turnPower(views, x.who, x.at, last, 0), wPlan: planW[x.who],
-                          ownerW: turnPower(views, x.between[0], x.at, last, 0), ownerPlanW: planW[x.between[0]]});
+        const p = planAt(book, x.at);
+        Object.assign(x, {w: turnPower(views, x.who, x.at, last, 0), wPlan: planOf(book, p, x.who, 'planW'),
+                          ownerW: turnPower(views, x.between[0], x.at, last, 0), ownerPlanW: planOf(book, p, x.between[0], 'planW')});
     }
-    classify(turns, present, n);
-    classify(raw, present, n);
+    classify(turns, present, book);
+    classify(raw, present, book);
     for (const t of [...raw, ...turns]) {
+        const p = planAt(book, t.start);
         t.s = t.end - t.start + 1;
-        t.planS = planS[t.who];
+        t.planS = planOf(book, p, t.who, 'planS');
         t.w = turnPower(views, t.who, t.start, t.end);
-        t.planW = planW[t.who];
+        t.planW = planOf(book, p, t.who, 'planW');
     }
     const hills = hillWindows(terrainView(views, present), N);
     const ctx = contexts(hills, N, raceS);
@@ -78,10 +164,10 @@ export function buildReference(input) {
     }
     const traffic = fuseTraffic(views, N, present);
     const marks = marksOf(turns, interjections, label, traffic, N);
-    const countdown = countdownOf(turns, present, planS, n, N);
+    const countdown = countdownOf(turns, present, book, N);
     return {n, N, raceS, planS, planW, selfPos: views.map(v => v.self), front, agreement,
             present: present.map(a => Array.from(a)), drops, raw, turns, interjections, hills, ctx, afterClimb, label,
-            traffic, marks, countdown};
+            traffic, marks, countdown, ...(live ? {plans: live} : {})};
 }
 
 
@@ -194,11 +280,11 @@ function rawTurns(front, N) {
 
 // Removes interjections from the turns (in place): a turn X under INTERJECTION_MAX_S between A and
 // B is dropped when A and B are the same rider (the two parts are joined) or when B is the rider
-// after A in the line of those present, and X is not (A's turn runs on to the end of X). Returns
-// them: [{who, at, s, between: [A, B]}].
-function dropInterjections(T, present, n) {
+// after A in the line of those present (in the plan live at X's start), and X is not (A's turn runs on to the end of
+// X). Returns them: [{who, at, s, between: [A, B]}].
+function dropInterjections(T, present, book) {
     const out = [];
-    const lineAt = (s, keep) => range(n).filter(k => keep.includes(k) || present[k][s]);
+    const lineAt = (s, keep) => lineIn(planAt(book, s), s, present, keep);
     const nextIn = (line, a, b) => line[(line.indexOf(a) + 1) % line.length] === b;
     for (let changed = true; changed;) {
         changed = false;
@@ -230,16 +316,17 @@ function dropInterjections(T, present, n) {
 
 // Sets kind, skipped, sitting, from and lineN on each turn (in place), from the reference's own line (the
 // riders present at the change, without those who sat out since being skipped, until they pull):
-// first, same, next (d = 1), back (d = line - 1, line of 3 or more) and skip (anything else).
+// first, same, next (d = 1), back (d = line - 1, line of 3 or more) and skip (anything else). The line is in the
+// ladder order of the plan live at the change (planAt).
 // sitting: the riders sitting out while the turn runs (skipped and not yet pulled).
-function classify(list, present, n) {
+function classify(list, present, book) {
     const out = new Set();
     for (let i = 1; i < list.length; i++) {
         const a = list[i - 1].who;
         const b = list[i].who;
         const s = list[i].start;
         out.delete(b);
-        const line = range(n).filter(k => k === a || k === b || (present[k][s] && !out.has(k)));
+        const line = lineIn(planAt(book, s), s, present, [a, b], k => out.has(k));
         const m = line.length;
         const ia = line.indexOf(a);
         const d = (line.indexOf(b) - ia + m) % m;
@@ -434,27 +521,31 @@ function marksOf(turns, interjections, label, traffic, N) {
 // riders lie between) and the plan pulls of the riders between, in line order, each but the last
 // with the change allowance. The line is the owner, k and the riders present who are not sitting
 // out (after a skip, until they pull: the line the change classes use). null for the owner himself,
-// where no turn runs and while k is not in the group.
-function countdownOf(turns, present, planS, n, N) {
+// where no turn runs and while k is not in the group. With live plans the line, the riders who get a countdown (those
+// of the plan live at the second) and the plan pulls are those of the plan live at each second (planAt).
+function countdownOf(turns, present, book, N) {
+    const {n} = book;
     const allow = x => (x <= LONG_PULL_S ? CHANGE_ALLOWANCE_S : CHANGE_ALLOWANCE_LONG_S);
     const out = Array.from({length: n + 1}, () => new Array(N).fill(null));
     for (const turn of turns) {
         const own = turn.who;
         const sitting = turn.sitting ?? [];
         for (let s = turn.start; s <= turn.end && s < N; s++) {
+            const p = planAt(book, s);
+            const planS = k => planOf(book, p, k, 'planS');
             for (let k = 1; k <= n; k++) {
-                if (k === own || !present[k][s]) {
+                if (k === own || !present[k][s] || !p.order.includes(k)) {
                     continue;
                 }
-                const line = range(n).filter(x => x === own || x === k || (present[x][s] && !sitting.includes(x)));
+                const line = lineIn(p, s, present, [own, k], x => sitting.includes(x));
                 const m = line.length;
                 const between = [];
                 for (let j = (line.indexOf(own) + 1) % m; line[j] !== k; j = (j + 1) % m) {
                     between.push(line[j]);
                 }
-                let t = Math.max(-RUN_ON_S, planS[own] + (between.length ? allow(planS[own]) : 0) - (s - turn.start));
+                let t = Math.max(-RUN_ON_S, planS(own) + (between.length ? allow(planS(own)) : 0) - (s - turn.start));
                 between.forEach((x, i) => {
-                    t += planS[x] + (i === between.length - 1 ? 0 : allow(planS[x]));
+                    t += planS(x) + (i === between.length - 1 ? 0 : allow(planS(x)));
                 });
                 out[k][s] = t;
             }

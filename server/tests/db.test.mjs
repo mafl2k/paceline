@@ -16,6 +16,8 @@ import {T, club, sheet} from './helpers.mjs';
 import {PRE_RACES} from './pre-races.mjs';
 import {mixedTypes, typesOf, ONE_TYPE} from './cockpit-fixture.mjs';
 import {planTypesStep} from '../migrate-plan-types.mjs';
+import {accountsStep} from '../migrate-accounts.mjs';
+import {addDevice} from '../devices.mjs';
 
 const DB_URL = pathToFileURL(path.join(import.meta.dirname, '..', 'db.mjs'));
 const SERVER = path.join(import.meta.dirname, '..', 'server.mjs');
@@ -50,7 +52,7 @@ try {
 `;
 
 
-test('openDb: the pragmas, schema 4, a write before it returns, no -shm', t => {
+test('openDb: the pragmas, the newest schema, a write before it returns, no -shm', t => {
     const dir = tmpDir(t);
     const db = openDb(dir, {now: () => T('2026-11-19T12:00Z')});
     const one = sql => ({...db.sql.prepare(sql).get()});
@@ -60,10 +62,10 @@ test('openDb: the pragmas, schema 4, a write before it returns, no -shm', t => {
     assert.deepEqual(one('PRAGMA foreign_keys'), {foreign_keys: 1});
     assert.deepEqual(one('PRAGMA secure_delete'), {secure_delete: 1});
     // schema 2 (19 Nov 2026): recordings.mtime, for the erasure list's reconcile check; schema 3
-    // (20 Nov 2026): races; schema 4 (21 Nov 2026): one type per plan
-    assert.deepEqual(one('PRAGMA user_version'), {user_version: 4});
+    // (20 Nov 2026): races; schema 4 (21 Nov 2026): one type per plan; schema 5 (1 Dec 2026): people
+    assert.deepEqual(one('PRAGMA user_version'), {user_version: SCHEMA_VERSION});
     assert.deepEqual(db.sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map(r => r.name),
-        ['archive', 'clubs', 'meta', 'recording_sigs', 'recordings', 'retired_slugs', 'seen', 'settings', 'tombstone_clubs', 'trash']);
+        ['archive', 'clubs', 'meta', 'people', 'recording_sigs', 'recordings', 'retired_slugs', 'seen', 'settings', 'tombstone_clubs', 'trash']);
     // the indexes the queries use (the primary keys aside)
     assert.deepEqual(db.sql.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name").all().map(r => r.name),
         ['recording_sigs_team', 'recordings_session']);
@@ -448,27 +450,44 @@ const rowsOf = db => ({
     trash: db.sql.prepare('SELECT cid, json FROM trash ORDER BY cid').all().map(r => [r.cid, r.json]),
 });
 
+const peopleOf = db => db.sql.prepare('SELECT pid, json FROM people ORDER BY pid').all().map(r => JSON.parse(r.json));
+
+// The fixture clubs' one address: after schema 6 (accounts) a club has no address and its person,
+// "Captain" with that address, as its one member (Club).
+const STEP6_LINE = 'paceline-server: paceline.db: schema 6 (accounts): 1 people for 1 clubs and 1 trashed clubs';
+function assertConverted(db, c) {
+    const people = peopleOf(db);
+    assert.deepEqual(people.map(p => [p.name, p.email]), [['Captain', 'captain@example.org']]);
+    for (const key of ['email', 'discord', 'discordOff']) {
+        assert.equal(Object.hasOwn(c, key), false, key);
+    }
+    assert.deepEqual(c.members.map(m => [m.pid, m.role]), [[people[0].id, 'club']]);
+    assert.equal(c.startedBy, people[0].id);
+}
+
 
 test('openDb: from schema 2 the backup comes first, then every club is converted', t => {
     const {dir, json, trashJson} = schema2(t);
-    assert.equal(SCHEMA_VERSION, 4);
+    assert.equal(SCHEMA_VERSION, 6);
     assert.equal(MIGRATIONS[2].backup, 'pre-races');
     const lines = [];
     const db = openDb(dir, {now: () => MIGRATE_AT, log: l => lines.push(l)});
     const backup = path.join(dir, 'dumps', BACKUP);
     try {
-        assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, 4);
+        assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
         const {clubs, trash} = rowsOf(db);
         for (const [, text] of [...clubs, ...trash]) {
             const c = JSON.parse(text);
             assert.equal(typeof c.teams.rollers.races, 'object');
             assert.equal(Object.hasOwn(c.teams.rollers, 'live'), false);
+            assertConverted(db, c);
         }
         assert.deepEqual(clubs.map(([cid]) => cid), ['k7f3q9x2m4']);
         assert.deepEqual(trash.map(([cid]) => cid), [TRASHED]);
-        assert.equal(lines.length, 2, lines.join('\n'));
+        assert.equal(lines.length, 3, lines.join('\n'));
         assert.match(lines[0], new RegExp(`^paceline-server: paceline\\.db: backup before schema 3: dumps/${BACKUP.replaceAll('.', '\\.')} \\(\\d+ bytes\\)$`));
         assert.equal(lines[1], 'paceline-server: paceline.db: schema 3 (races): 1 clubs and 1 trashed clubs converted');
+        assert.equal(lines[2], STEP6_LINE);
     } finally {
         db.close();
     }
@@ -512,7 +531,7 @@ test('migrate: a failed step leaves schema 2 and the next start converts', t => 
     const lines = [];
     const db = openDb(dir, {now: () => MIGRATE_AT, log: l => lines.push(l)});
     try {
-        assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, 4);
+        assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
         assert.equal(Object.hasOwn(JSON.parse(rowsOf(db).clubs[0][1]).teams.rollers, 'races'), true);
     } finally {
         db.close();
@@ -524,17 +543,149 @@ test('migrate: a failed step leaves schema 2 and the next start converts', t => 
 });
 
 
-test('openDb: a new database is schema 4 without a backup', t => {
+test('openDb: a new database is at the newest schema without a backup', t => {
     const dir = tmpDir(t);
     const lines = [];
     const db = openDb(dir, {now: () => MIGRATE_AT, log: l => lines.push(l)});
     try {
-        assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, 4);
+        assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     } finally {
         db.close();
     }
     assert.deepEqual(lines, []);
     assert.equal(fs.existsSync(path.join(dir, 'dumps')), false);
+});
+
+
+// ---- schema 5: the people table (captain accounts), SQL only ----
+
+test('migrate: from schema 4 step 5 alone adds the people table, needs no backup, the clubs untouched', t => {
+    assert.equal(MIGRATIONS[4], 'CREATE TABLE people (pid TEXT PRIMARY KEY, json TEXT NOT NULL) STRICT;');
+    const dir = tmpDir(t);
+    const file = path.join(dir, 'paceline.db');
+    const sql = new DatabaseSync(file);
+    t.after(() => sql.isOpen && sql.close());
+    migrate(sql, MIGRATIONS.slice(0, 4));
+    const json = JSON.stringify(mixedTypes());
+    sql.prepare('INSERT INTO clubs (cid, json) VALUES (?, ?)').run('k7f3q9x2m4', json);
+    const lines = [];
+    // no backup function: step 5 changes no data, so migrate asks for none
+    assert.equal(migrate(sql, MIGRATIONS.slice(0, 5), {now: () => MIGRATE_AT, log: l => lines.push(l)}), 5);
+    assert.equal(sql.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.deepEqual(sql.prepare('SELECT cid, json FROM clubs').all().map(r => [r.cid, r.json]), [['k7f3q9x2m4', json]]);
+    assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM people').get().n, 0);
+    // STRICT: a json that is no text (a blob) is refused
+    assert.throws(() => sql.prepare('INSERT INTO people (pid, json) VALUES (?, ?)').run('h7e3a7x3q9', Buffer.from('{}')),
+        /cannot store BLOB value in TEXT column people\.json/);
+    sql.close();
+    assert.deepEqual(lines, []);
+    assert.equal(fs.existsSync(path.join(dir, 'dumps')), false);
+});
+
+
+// ---- schema 6: the accounts conversion (captain accounts), behind the pre-accounts backup ----
+
+const ACCOUNTS_AT = T('2026-12-02T08:00:00Z');
+const ACCOUNTS_BACKUP = 'paceline-pre-accounts-2026-12-02.db';
+
+// A paceline.db at schema 4 (production today) in a fresh data dir: Kettenfett RC with its address,
+// a Discord link and a device (as the clubs stored them before captain accounts), and Cogs United of
+// the same address in the trash; closed. {dir, file, json, trashJson, device}.
+function schema4(t) {
+    const dir = tmpDir(t);
+    const file = path.join(dir, 'paceline.db');
+    const sql = new DatabaseSync(file);
+    migrate(sql, MIGRATIONS.slice(0, 4));
+    const old = c => {
+        delete c.members;
+        delete c.invites;
+        delete c.startedBy;
+        return c;
+    };
+    const c = old(mixedTypes());
+    c.discord = {id: '4711', at: '2026-11-10T10:00:00.000Z'};
+    addDevice(c, {label: 'Safari on iPhone', via: 'mail'}, T('2026-11-30T10:00:00Z'));
+    const json = JSON.stringify(c);
+    const trashJson = JSON.stringify(old(club({id: TRASHED, name: 'Cogs United'})));
+    sql.prepare('INSERT INTO clubs (cid, json) VALUES (?, ?)').run('k7f3q9x2m4', json);
+    insertTrash(sql, TRASHED, trashJson);
+    sql.close();
+    return {dir, file, json, trashJson, device: c.tokens[0]};
+}
+
+
+test('openDb: from schema 4 the pre-accounts backup comes first, then steps 5 and 6: people and members', t => {
+    assert.equal(SCHEMA_VERSION, 6);
+    assert.equal(MIGRATIONS[5].backup, 'pre-accounts');
+    assert.equal(MIGRATIONS[5].run, accountsStep);
+    const {dir, file, json, trashJson, device} = schema4(t);
+    const lines = [];
+    const db = openDb(dir, {now: () => ACCOUNTS_AT, log: l => lines.push(l)});
+    const backup = path.join(dir, 'dumps', ACCOUNTS_BACKUP);
+    const at = new Date(ACCOUNTS_AT).toISOString();
+    try {
+        assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, 6);
+        const people = peopleOf(db);
+        assert.equal(people.length, 1);
+        const p = people[0];
+        assert.deepEqual(p, {
+            id: p.id, name: 'Captain', email: 'captain@example.org', discord: {id: '4711', at: '2026-11-10T10:00:00.000Z'}, google: null,
+            tokens: [{...device, cid: 'k7f3q9x2m4'}],
+            createdAt: '2026-11-01T10:00:00.000Z', confirmedAt: at, usedAt: at, idleFrom: null, log: [],
+        });
+        const {clubs, trash} = rowsOf(db);
+        assert.deepEqual([clubs.map(([cid]) => cid), trash.map(([cid]) => cid)], [['k7f3q9x2m4'], [TRASHED]]);
+        for (const [, text] of [...clubs, ...trash]) {
+            const c = JSON.parse(text);
+            assertConverted(db, c);
+            assert.deepEqual(c.members, [{pid: p.id, role: 'club', teams: [], at: '2026-11-01T10:00:00.000Z'}]);
+            assert.deepEqual(c.invites, []);
+            assert.deepEqual(c.tokens, [], 'the device moved to the person');
+        }
+        // the plans are as they were (the conversion touches only the club's people fields)
+        assert.deepEqual(JSON.parse(clubs[0][1]).sheets, JSON.parse(json).sheets);
+        assert.equal(lines.length, 2, lines.join('\n'));
+        const bytes = fs.statSync(backup).size;
+        assert.equal(lines[0], `paceline-server: paceline.db: backup before schema 6: dumps/${ACCOUNTS_BACKUP} (${bytes} bytes)`);
+        assert.equal(lines[1], STEP6_LINE);
+        // the store reads the result: the person by its address, the device signs it in
+        const store = openStore({db, now: () => ACCOUNTS_AT});
+        assert.equal(store.personByAddress('captain@example.org').id, p.id);
+        assert.deepEqual(store.clubsOf(p.id), [{cid: 'k7f3q9x2m4', role: 'club', teams: []}]);
+        assert.equal(store.personToken(device.hash).pid, p.id);
+    } finally {
+        db.close();
+    }
+    // the backup is the database before the steps, byte for byte (schema 4: no people table)
+    assert.deepEqual(readRaw(backup), {version: 4, clubs: [['k7f3q9x2m4', json]], trash: [[TRASHED, trashJson]]});
+    const copy = new DatabaseSync(backup, {readOnly: true});
+    assert.equal(copy.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'people'").get().n, 0);
+    copy.close();
+    // opened again: no second backup, nothing changed again
+    const mtime = fs.statSync(backup).mtimeMs;
+    const changed = readRaw(file);
+    const again = [];
+    const reopened = openDb(dir, {now: () => ACCOUNTS_AT + 3600000, log: l => again.push(l)});
+    const peopleAgain = peopleOf(reopened);
+    reopened.close();
+    assert.deepEqual(again, []);
+    assert.equal(fs.statSync(backup).mtimeMs, mtime);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'dumps')), [ACCOUNTS_BACKUP]);
+    assert.deepEqual(readRaw(file), changed);
+    assert.equal(peopleAgain.length, 1);
+});
+
+
+test('openDb: when the pre-accounts backup cannot be written the database stays at schema 4 and the start fails', t => {
+    const {dir, file, json, trashJson} = schema4(t);
+    fs.writeFileSync(path.join(dir, 'dumps'), 'a file where the folder belongs');
+    const lines = [];
+    assert.throws(() => openDb(dir, {now: () => ACCOUNTS_AT, log: l => lines.push(l)}));
+    assert.deepEqual(lines, []);
+    assert.deepEqual(readRaw(file), {version: 4, clubs: [['k7f3q9x2m4', json]], trash: [[TRASHED, trashJson]]});
+    const sql = new DatabaseSync(file, {readOnly: true});
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'people'").get().n, 0, 'step 5 did not run either');
+    sql.close();
 });
 
 
@@ -571,16 +722,18 @@ test('openDb: from schema 3 the pre-plan-types backup comes first, then every pl
     const db = openDb(dir, {now: () => MIGRATE_AT, log: l => lines.push(l)});
     const backup = path.join(dir, 'dumps', PLAN_TYPES_BACKUP);
     try {
-        assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, 4);
+        assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
         const {clubs, trash} = rowsOf(db);
         assert.deepEqual([clubs.map(([cid]) => cid), trash.map(([cid]) => cid)], [['k7f3q9x2m4'], [TRASHED]]);
         for (const [, text] of [...clubs, ...trash]) {
             assert.deepEqual(typesOf(JSON.parse(text)), ONE_TYPE);
+            assertConverted(db, JSON.parse(text));
         }
-        assert.equal(lines.length, 2, lines.join('\n'));
+        assert.equal(lines.length, 3, lines.join('\n'));
         const bytes = fs.statSync(backup).size;
         assert.equal(lines[0], `paceline-server: paceline.db: backup before schema 4: dumps/${PLAN_TYPES_BACKUP} (${bytes} bytes)`);
         assert.equal(lines[1], STEP4_LINE);
+        assert.equal(lines[2], STEP6_LINE);
     } finally {
         db.close();
     }
@@ -607,21 +760,23 @@ test('openDb: from schema 2 one start runs steps 3 and 4 behind the pre-races ba
     const lines = [];
     const db = openDb(dir, {now: () => MIGRATE_AT, log: l => lines.push(l)});
     try {
-        assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, 4);
+        assert.equal(db.sql.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
         const {clubs, trash} = rowsOf(db);
         for (const [, text] of [...clubs, ...trash]) {
             const {a00002, a00005} = JSON.parse(text).sheets;
             assert.deepEqual([a00002.type, a00002.label], [null, 'Rollers']);
             assert.deepEqual([a00005.type, a00005.label], ['slow', 'Rollers · slow']);
+            assertConverted(db, JSON.parse(text));
         }
     } finally {
         db.close();
     }
     assert.deepEqual(fs.readdirSync(path.join(dir, 'dumps')), [BACKUP]);
-    assert.equal(lines.length, 3, lines.join('\n'));
+    assert.equal(lines.length, 4, lines.join('\n'));
     assert.match(lines[0], /^paceline-server: paceline\.db: backup before schema 3: dumps\/paceline-pre-races-2026-11-21\.db \(\d+ bytes\)$/);
     assert.equal(lines[1], 'paceline-server: paceline.db: schema 3 (races): 1 clubs and 1 trashed clubs converted');
     assert.equal(lines[2], STEP4_LINE);
+    assert.equal(lines[3], STEP6_LINE);
 });
 
 

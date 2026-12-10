@@ -219,6 +219,16 @@ async function serverOn(dir, clock) {
 }
 const closed = server => new Promise(r => server.close(() => r()));
 
+// A 0.3 club as the accounts conversion (schema 6, migrate-accounts.mjs) leaves it: no address and
+// no Discord fields, its person `pid` the Club member, who started it.
+function converted(c, pid) {
+    const out = {...c, members: [{pid, role: 'club', teams: [], at: c.confirmedAt ?? c.createdAt}], invites: [], startedBy: pid};
+    delete out.email;
+    delete out.discord;
+    delete out.discordOff;
+    return out;
+}
+
 
 test('import: everything in one transaction, then the files move to imported-<date>/', async t => {
     const dir = tempDir(t);
@@ -228,7 +238,9 @@ test('import: everything in one transaction, then the files move to imported-<da
     const check = srv => {
         const {store, logs, db} = srv;
         assert.equal(store.get(CID).name, 'Kettenfett RC');
-        assert.deepEqual(store.get(CID), activeClub());
+        // as stored, converted to accounts (schema 6): its address became its Club person
+        const pid = store.personByAddress('captain@example.org').id;
+        assert.deepEqual(store.get(CID), converted(activeClub(), pid));
         assert.equal(store.getAny(PENDING).status, 'pending');
         assert.deepEqual(store.trashed().map(x => x.id), [TRASHED]);
         assert.equal(store.trashed()[0].deletedAt, '2026-11-17T09:00:00.000Z');
@@ -337,6 +349,46 @@ test('import: a club file whose versions carry different types is stored with on
 });
 
 
+test('import: an imported 0.3 club gets its person and its Club member', t => {
+    const dir = tempDir(t);
+    plant03(dir);
+    // Kettenfett RC with a Discord link and a device; the pending Spokesmen CC of another address
+    const active = activeClub();
+    active.discord = {id: '4711', at: '2026-11-10T10:00:00.000Z'};
+    active.tokens.push({hash: 'a'.repeat(43), kind: 'device', id: 'd1d1d1d1', label: 'Safari on iPhone', via: 'mail',
+        createdAt: '2026-11-18T10:00:00.000Z', usedAt: '2026-11-18T10:00:00.000Z', expiresAt: '2026-12-18T10:00:00.000Z'});
+    putJson(dir, `circles/${CID}.json`, active);
+    putJson(dir, `circles/${PENDING}.json`, {...club({id: PENDING, name: 'Spokesmen CC', createdAt: '2026-11-19T08:00:00.000Z'}),
+        email: 'spokes@example.org', status: 'pending', confirmedAt: null});
+    const db = openDb(dir);
+    t.after(() => db.close());
+    const out = captured();
+    importFiles(db, dir, {now: NOW, tz: TZ, log: out.log, warn: out.warn});
+    // the import's own log gets the conversion's line, before its own
+    assert.deepEqual(out.lines.log, [
+        'paceline-server: paceline.db: schema 6 (accounts): 2 people for 2 clubs and 1 trashed clubs',
+        `paceline-server: imported the file layout: 2 clubs, 1 trashed clubs, 3 archived versions, 3 recordings; the old files are in ${FOLDER}/ and can be deleted by hand`,
+    ]);
+    assert.deepEqual(out.lines.warn, [`paceline-server: import: logs/${CID}/rollers/versions.json.bad carried over unchanged into ${FOLDER}/logs/${CID}/rollers/`]);
+    const people = db.sql.prepare('SELECT pid, json FROM people ORDER BY pid').all().map(r => JSON.parse(r.json));
+    const lena = people.find(p => p.email === 'captain@example.org');
+    const tom = people.find(p => p.email === 'spokes@example.org');
+    assert.equal(people.length, 2);
+    const at = new Date(NOW).toISOString();
+    assert.deepEqual([lena.name, lena.confirmedAt, lena.discord, lena.tokens.map(tk => [tk.id, tk.cid])],
+        ['Captain', at, {id: '4711', at: '2026-11-10T10:00:00.000Z'}, [['d1d1d1d1', CID]]]);
+    assert.deepEqual([tom.name, tom.confirmedAt, tom.discord], ['Captain', null, null], 'a pending club: a person not confirmed yet');
+    const row = (table, cid) => JSON.parse(db.sql.prepare(`SELECT json FROM ${table} WHERE cid = ?`).get(cid).json);
+    assert.deepEqual(row('clubs', CID), converted({...active, tokens: []}, lena.id));
+    for (const [table, cid, pid] of [['clubs', PENDING, tom.id], ['trash', TRASHED, lena.id]]) {
+        const c = row(table, cid);
+        assert.equal(Object.hasOwn(c, 'email'), false, cid);
+        assert.deepEqual(c.members.map(m => [m.pid, m.role]), [[pid, 'club']], cid);
+        assert.equal(c.startedBy, pid, cid);
+    }
+});
+
+
 test('import stops on a file that holds data it cannot read: nothing written, nothing moved, the file named', t => {
     const restore = (rel, v) => dir => putJson(dir, rel, v);
     for (const [plant, re, fix] of [
@@ -437,6 +489,8 @@ test('import warns and goes on: a damaged seen.json or server.json starts empty;
     assert.equal(out.lines.warn.length, 5);
     assert.ok(fs.existsSync(path.join(dir, FOLDER, 'trash', CID, 'circle.json')));
     assert.deepEqual(out.lines.log, [
+        // the accounts conversion of the imported clubs (one address: one person)
+        'paceline-server: paceline.db: schema 6 (accounts): 1 people for 2 clubs and 1 trashed clubs',
         `paceline-server: imported the file layout: 2 clubs, 1 trashed clubs, ${ARCHIVE_MAX + 3} archived versions, 3 recordings; the old files are in ${FOLDER}/ and can be deleted by hand`,
     ]);
 });

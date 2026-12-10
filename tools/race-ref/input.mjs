@@ -8,8 +8,12 @@ import {groupAt, trafficAt} from '../ride-report/checks/traffic.mjs';
 import {POWER_AGE_MS, DRAFT_PROXY_W} from './reference.mjs';
 
 
-// recordings: [{text}] (the recording's JSONL text). plans: [{sig, text}] as analyse() takes them.
-// Returns {t0, tEnd, N, raceS, n, planSig, ids, names, planS, planW, views}: planSig the code of the plan the
+// recordings: [{text}] (the recording's JSONL text). plans: [{sig, text}] as analyse() takes them. livePlans: follow the
+// plans the recordings ran (a race whose plan was replaced mid-race, see livePlanStretches); false (default) numbers
+// and judges the whole race by the one plan below.
+// Returns {t0, tEnd, N, raceS, n, planSig, ids, names, planS, planW, views} (with livePlans also `plans`, the
+// stretches, n, ids, names, planS and planW then covering the race positions, and `plansWithoutFile` when a plan code
+// ran that has no plan): planSig the code of the plan the
 // positions come from (null when the plan has none), t0 the earliest roll-off (ms), tEnd
 // the latest finish (ms), N the seconds t0..tEnd, raceS the race length in seconds, ids the plan
 // riders' ids by position (internal only), names their names by position (index 0 = '', shown in
@@ -21,7 +25,7 @@ import {POWER_AGE_MS, DRAFT_PROXY_W} from './reference.mjs';
 // altitude (NaN before the first row, carried forward over holes), traffic Array(N) of null (no
 // data that second) | {ahead, inLine} (see trafficSeries), gaps [{k, at, s, m}] the recording's
 // real gaps (ride report check 5) by plan position, start second, length and largest size.
-export function viewsOf(recordings, {plans = []} = {}) {
+export function viewsOf(recordings, {plans = [], livePlans = false} = {}) {
     const logs = [];
     for (const {text} of recordings) {
         const {result: rep, ride} = analyse(text, {plans});
@@ -49,12 +53,38 @@ export function viewsOf(recordings, {plans = []} = {}) {
         throw new Error('no plan known in any recording');
     }
     const ids = plan.riders.map(r => String(r.id));
-    const n = ids.length;
-    const posOf = Object.fromEntries(ids.map((id, i) => [id, i + 1]));
     const names = ['', ...plan.riders.map(r => String(r.name ?? ''))];
     const planS = [0, ...plan.riders.map(r => r.pullS)];
     const planW = [0, ...plan.riders.map(r => r.watts)];
     const t0 = Math.min(...logs.map(l => l.rep.overview.rollOff.at));
+    const live = livePlans ? livePlanStretches(logs.map(l => l.ride), t0) : null;
+    const missing = livePlans ? plansWithoutFile(logs.map(l => l.ride)) : [];
+    if (live) {
+        // The race positions: the plan's riders #1..#n as without live plans, then the riders of the other stretches'
+        // plans in the order they first come up (stretch by stretch, each in its ladder order), with that plan's
+        // name, pull and watts (the last stretch that has him).
+        for (const {plan: p} of live) {
+            for (const r of p.riders) {
+                if (!ids.includes(String(r.id))) {
+                    ids.push(String(r.id));
+                    names.push(String(r.name ?? ''));
+                    planS.push(r.pullS);
+                    planW.push(r.watts);
+                }
+            }
+        }
+        for (const {plan: p} of live) {
+            for (const r of p.riders) {
+                const k = ids.indexOf(String(r.id)) + 1;
+                if (k > plan.riders.length) {
+                    planS[k] = r.pullS;
+                    planW[k] = r.watts;
+                }
+            }
+        }
+    }
+    const n = ids.length;
+    const posOf = Object.fromEntries(ids.map((id, i) => [id, i + 1]));
     const tEnd = Math.max(...logs.map(l => l.rep.overview.finish?.at ?? l.ride.finish.at ?? l.ride.ticks.at(-1).ts));
     const N = Math.ceil((tEnd - t0) / 1000) + 1;
     const sec = ts => Math.round((ts - t0) / 1000);
@@ -107,7 +137,92 @@ export function viewsOf(recordings, {plans = []} = {}) {
         return {self: posOf[String(l.ride.selfId)] ?? 0, front, frames, dist, alt,
                 traffic: trafficSeries(l.ride, sec, N), gaps: gapsOf(l.rep, l.ride, posOf, sec)};
     });
-    return {t0, tEnd, N, raceS: sec(tEnd), n, planSig: plan.sig ?? null, ids, names, planS, planW, views};
+    const out = {t0, tEnd, N, raceS: sec(tEnd), n, planSig: plan.sig ?? null, ids, names, planS, planW, views};
+    if (missing.length) {
+        out.plansWithoutFile = missing;
+    }
+    if (live) {
+        out.plans = live.map(({fromS, sig, plan: p}) => {
+            const pS = new Array(n + 1).fill(0);
+            const pW = new Array(n + 1).fill(0);
+            const order = p.riders.map(r => {
+                const k = posOf[String(r.id)];
+                pS[k] = r.pullS;
+                pW[k] = r.watts;
+                return k;
+            });
+            return {fromS, sig, order, planS: pS, planW: pW};
+        });
+    }
+    return out;
+}
+
+
+// The plans the recordings ran, as stretches of the race clock: [{fromS, sig, plan}] by fromS, the first at 0. A
+// recording's plan per tick is the plan of its plan code (ride.planAt); a tick whose code has no plan (none, or no plan
+// file: plansWithoutFile) is skipped, so the plan before it stays. The recordings' plan changes are taken in the order
+// of their tick times; one before the roll-off counts at second 0. A change starts a stretch at its second when its plan
+// is not the live one and either was never live (the captain's upload reaches the riders' mods some seconds apart: the
+// earliest counts, a later recording reaching the same plan starts none) or the recording itself ran the live plan
+// since that stretch began (a real way back, such as a mistaken upload corrected; a recording still on an older plan
+// that only now catches up starts none). Several changes in one second: the last one. t0: the race clock's zero (ms).
+export function livePlanStretches(rides, t0) {
+    const events = [];
+    rides.forEach((ride, r) => {
+        let last = null;
+        ride.ticks.forEach((t, i) => {
+            const plan = ride.planAt(i);
+            const sig = ride.sigs?.[i] ?? plan?.sig ?? null;
+            if (!plan || !Array.isArray(plan.riders) || sig === last) {
+                return;
+            }
+            last = sig;
+            events.push({ts: t.ts, s: Math.max(0, Math.round((t.ts - t0) / 1000)), r, i, sig, plan});
+        });
+    });
+    if (!events.length) {
+        throw new Error('no plan known in any recording');
+    }
+    events.sort((a, b) => a.ts - b.ts || a.r - b.r || a.i - b.i);
+    const out = [];
+    const ran = new Map();            // recording -> {sig, s}: the plan it runs and the second it took it up
+    for (const e of events) {
+        const live = out.at(-1);
+        const mine = ran.get(e.r);
+        ran.set(e.r, {sig: e.sig, s: e.s});
+        if (live?.sig === e.sig) {
+            continue;
+        }
+        const wasLive = out.some(x => x.sig === e.sig);
+        if (wasLive && !(mine?.sig === live.sig && mine.s >= live.fromS)) {
+            continue;
+        }
+        if (live && live.fromS === e.s) {
+            out.pop();
+            if (out.at(-1)?.sig === e.sig) {
+                continue;
+            }
+        }
+        out.push({fromS: e.s, sig: e.sig, plan: e.plan});
+    }
+    out[0].fromS = 0;
+    return out;
+}
+
+
+// The plan codes the recordings ran that have no plan (no file given, none in the head), sorted: with live plans those
+// seconds stay on the plan before.
+export function plansWithoutFile(rides) {
+    const codes = new Set();
+    for (const ride of rides) {
+        ride.ticks.forEach((t, i) => {
+            const sig = ride.sigs?.[i] ?? null;
+            if (sig !== null && !ride.planAt(i)) {
+                codes.add(sig);
+            }
+        });
+    }
+    return [...codes].sort();
 }
 
 

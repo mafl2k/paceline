@@ -6,12 +6,12 @@
 import {importFiles, PlanError} from './plan.mjs';
 import {addPlan, activeEntry, fileEnded} from './library.mjs';
 import {takeLease, isTtt, EVENT_GRACE_MS} from './recording.mjs';
-import {CHANNEL} from '../version.mjs';
 
 export const RELEASE_SERVER_URL = 'https://ttt.mafl.net';
 export const BETA_SERVER_URL = 'https://ttt-beta.mafl.net';
-// The build's own server (spec §10): the beta channel talks to the beta stack.
-export const DEFAULT_SERVER_URL = CHANNEL === 'beta' ? BETA_SERVER_URL : RELEASE_SERVER_URL;
+// Every build, betas too, asks production; the beta server only when the rider types it (user,
+// 26 Nov 2026: a beta build switched a rider to the beta server silently and he got no plan).
+export const DEFAULT_SERVER_URL = RELEASE_SERVER_URL;
 export const POLL_MS = 60000;
 // In the TTT event without a plan, or after a failed check: ask this often (user, 13 Nov 2026:
 // riders join the start pen as late as 45 s before the start, and the captain may upload late).
@@ -431,6 +431,13 @@ export function missedStep(goneAt, {seen, summary, ev, evKey, now}) {
 // pen and "Plan opens ..." show this event's plan.
 export function dropsAtEventBegin(entry, {key, now}) {
     return staleForEvent(entry, key) || fileEnded(entry, {now, serverOn: true});
+}
+
+
+// What the end of the event `key` (its gate close) deactivates besides a file plan: the server
+// plan of that event. Its race is over; the next race gets its own plan, never this one.
+export function endsAtEventOver(entry, key) {
+    return entry?.source === 'server' && typeof key === 'string' && entry.eventKey === key;
 }
 
 

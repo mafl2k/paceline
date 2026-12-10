@@ -6,6 +6,7 @@ import * as P from '../pages/src/engine/plan.mjs';
 import * as R from '../pages/src/engine/rotation.mjs';
 import * as D from '../pages/src/engine/display.mjs';
 import * as C from '../pages/src/engine/clock.mjs';
+import * as W from '../pages/src/engine/presence.mjs';
 
 const json = readFileSync(new URL('./fixtures/rollers.json', import.meta.url), 'utf8');
 const txt = readFileSync(new URL('./fixtures/rollers.txt', import.meta.url), 'utf8');
@@ -558,18 +559,40 @@ test('restGapBand: in chaos the gap the rest line calls out goes into the band, 
     assert.equal(D.restGapBand(gap({})), null);
     assert.equal(D.restGapBand(gap({kind: 'split', n: 2, closing: true})), null);
     // A critical gap of someone else: the pull's band texts by kind, its colours.
-    assert.deepEqual(D.restGapBand(gap({critical: true})), {text: 'gapOne', critical: true, closing: false});
+    assert.deepEqual(D.restGapBand(gap({critical: true})), {text: 'gapOne', critical: true, closing: false, early: false});
     assert.deepEqual(D.restGapBand(gap({kind: 'group', id: 'c', m: 30, s: 2, n: 3, critical: true, closing: true})),
-                     {text: 'gapGroup', critical: true, closing: true});
+                     {text: 'gapGroup', critical: true, closing: true, early: false});
     assert.equal(D.restGapBand(gap({kind: 'split', n: 2, critical: true})).text, 'gapSplit');
     // I am behind someone else's gap (cut off by it): "Gap ahead", as on the rest line, not "▼ GROUP".
     assert.deepEqual(D.restGapBand(gap({kind: 'group', id: 'c', m: 20, s: 1.6, n: 3, behind: true, critical: true})),
-                     {text: 'gapInfoAhead', critical: true, closing: false});
-    // My own gap (I lost the wheel), early stage and closing too: "▲ GAP", as on the rest line.
-    assert.deepEqual(D.restGapBand(gap({id: 'me', m: 9, s: 1, mine: true, behind: true, level: 'early'})),
-                     {text: 'gapMe', critical: false, closing: false});
+                     {text: 'gapInfoAhead', critical: true, closing: false, early: false});
+    // My own gap (I lost the wheel): "▲ GAP", as on the rest line; a full gap closing is green.
     assert.deepEqual(D.restGapBand(gap({id: 'me', mine: true, behind: true, closing: true})),
-                     {text: 'gapMe', critical: false, closing: true});
+                     {text: 'gapMe', critical: false, closing: true, early: false});
+    assert.deepEqual(D.restGapBand(gap({id: 'me', mine: true, behind: true, critical: true})),
+                     {text: 'gapMe', critical: true, closing: false, early: false});
+    // My own early gap is the grey hint (27 Nov 2026, user): early: true, and never critical or
+    // closing (no red, no green), whatever gapView says about the gap.
+    assert.deepEqual(D.restGapBand(gap({id: 'me', m: 9, s: 1, mine: true, behind: true, level: 'early'})),
+                     {text: 'gapMe', critical: false, closing: false, early: true});
+    assert.deepEqual(D.restGapBand(gap({id: 'me', m: 9, mine: true, behind: true, level: 'early', critical: true, closing: true})),
+                     {text: 'gapMe', critical: false, closing: false, early: true});
+});
+
+
+test('gapBandFlags: the band is painted with the flags restGapBand decided; the pull takes them from the full gap', () => {
+    const early = {kind: 'one', id: 'me', m: 9, mine: true, behind: true, level: 'early', critical: true, closing: true};
+    // The chaos band: the flags are the band's, whatever g says (a critical, closing early gap is grey).
+    assert.deepEqual(D.gapBandFlags(early, D.restGapBand(early)), {early: true, critical: false, closing: false});
+    const full = {...early, level: 'full'};
+    assert.deepEqual(D.gapBandFlags(full, D.restGapBand(full)), {early: false, critical: true, closing: true});
+    // The band's flags win over g's: a band that says plain paints plain.
+    assert.deepEqual(D.gapBandFlags(full, {early: false, critical: false, closing: false}),
+        {early: false, critical: false, closing: false});
+    // The pull (no band): a full gap, critical and closing as g has them; never early.
+    assert.deepEqual(D.gapBandFlags(full), {early: false, critical: true, closing: true});
+    assert.deepEqual(D.gapBandFlags({...full, critical: false, closing: false}),
+        {early: false, critical: false, closing: false});
 });
 
 
@@ -772,7 +795,8 @@ test('I-1: the countdown goes back to a Rest window that showed what the Action 
     // (vanished for my pull, or the dash) when the Action window rendered first.
     // What the Rest window shows, for its sign of life:
     assert.equal(D.restShowsOf({vanish: true, model: {kind: 'pull', timeS: 30}}), 'pull');
-    assert.equal(D.restShowsOf({vanish: true, model: {kind: 'rest', next: true, timeS: 5}}), 'ready');
+    assert.equal(D.restShowsOf({vanish: true, model: {kind: 'rest', next: true, timeS: 5}}), null);
+    assert.equal(D.restShowsOf({vanish: false, model: {kind: 'rest', next: true, timeS: 5}}), 'clock', 'READY');
     assert.equal(D.restShowsOf({vanish: false, model: {kind: 'rest', timeS: 42}}), 'clock');
     assert.equal(D.restShowsOf({vanish: false, model: {kind: 'rest', next: true, timeS: 5}}), 'clock');
     assert.equal(D.restShowsOf({vanish: false, model: {kind: 'none'}}), 'dash');
@@ -897,7 +921,7 @@ test('dashKind: \'regroup\' (after a climb, the display still on) is the quiet d
 test('fieldsGapBand: the gap band under the recovery fields only in chaos (the Rest window shows it otherwise)', () => {
     const g = {kind: 'one', id: 'b', m: 16, s: 1.3, n: 1, mine: false, behind: false, level: 'full', critical: true, closing: false};
     assert.deepEqual(D.fieldsGapBand(g, 'chaos'), D.restGapBand(g));
-    assert.deepEqual(D.fieldsGapBand(g, 'chaos'), {text: 'gapOne', critical: true, closing: false});
+    assert.deepEqual(D.fieldsGapBand(g, 'chaos'), {text: 'gapOne', critical: true, closing: false, early: false});
     // Outside chaos the fields only show with a Rest window open, whose status line has the gap.
     for (const reason of ['ok', 'climb', 'descent', 'still', 'alone']) {
         assert.equal(D.fieldsGapBand(g, reason), null, reason);
@@ -916,7 +940,17 @@ test('W12: the DEMO badge hides while the Rest window has vanished', () => {
 });
 
 
-test('vanishes: quiet outside a TTT hides every window; otherwise only the Rest window\'s pull/READY rule', () => {
+test('bottomKind: demo, recording, custom server, notice, ready (user, 26 Nov 2026)', () => {
+    const none = {demo: false, live: false, custom: false, notice: false};
+    assert.equal(D.bottomKind(none), 'ready');
+    assert.equal(D.bottomKind({...none, notice: true}), 'notice');
+    assert.equal(D.bottomKind({...none, notice: true, custom: true}), 'custom');
+    assert.equal(D.bottomKind({...none, custom: true, live: true}), 'rec');
+    assert.equal(D.bottomKind({demo: true, live: true, custom: true, notice: true}), 'demo');
+});
+
+
+test('vanishes: quiet outside a TTT hides every window; otherwise only the Rest window during my pull', () => {
     for (const mode of ['info', 'action', 'rest']) {
         assert.equal(D.vanishes({mode, quiet: true}), true, mode);
         assert.equal(D.vanishes({mode, quiet: true, model: {kind: 'rest', timeS: 40}}), true, mode);
@@ -924,11 +958,99 @@ test('vanishes: quiet outside a TTT hides every window; otherwise only the Rest 
     }
     // the Rest window's own rule, unchanged (user, 13 Nov 2026)
     assert.equal(D.vanishes({mode: 'rest', quiet: false, model: {kind: 'pull'}}), true);
-    assert.equal(D.vanishes({mode: 'rest', quiet: false, model: {kind: 'rest', next: true}, actionOpen: true}), true);
-    assert.equal(D.vanishes({mode: 'rest', quiet: false, model: {kind: 'rest', timeS: 0}, actionOpen: true}), true);
-    assert.equal(D.vanishes({mode: 'rest', quiet: false, model: {kind: 'rest', next: true}, actionOpen: false}), false);
-    assert.equal(D.vanishes({mode: 'rest', quiet: false, model: {kind: 'rest', timeS: 40}, actionOpen: true}), false);
+    // READY (the last seconds, and the start rider in the pen) stays until my pull begins, with an
+    // Action window open too (user, 27 Nov 2026).
+    // (actionOpen: what the old rule hid READY on; it no longer counts)
+    assert.equal(D.vanishes({mode: 'rest', quiet: false, model: {kind: 'rest', next: true, timeS: 5}, actionOpen: true}), false);
+    assert.equal(D.vanishes({mode: 'rest', quiet: false, model: {kind: 'rest', timeS: 0}, actionOpen: true}), false);
+    assert.equal(D.vanishes({mode: 'rest', quiet: false, model: {kind: 'rest', timeS: 40}}), false);
+    assert.equal(D.vanishes({mode: 'rest', quiet: false, model: {kind: 'none'}}), false);
     // the Action and Info windows never vanish outside the quiet state
     assert.equal(D.vanishes({mode: 'action', quiet: false, model: {kind: 'pull'}}), false);
     assert.equal(D.vanishes({mode: 'info', quiet: false, model: {kind: 'pull'}}), false);
+});
+
+
+test('restLine: the countdown runs on through the last seconds, READY only at 0 (user, 27 Nov 2026)', () => {
+    // READY phase (next) with seconds left: the clock, so the rider sees where the puller stands.
+    assert.deepEqual(D.restLine({kind: 'rest', next: true, warn: true, timeS: 7.4}), {num: '7', unit: 's', ready: false});
+    assert.deepEqual(D.restLine({kind: 'rest', timeS: 26.7}), {num: '26', unit: 's', ready: false});
+    assert.deepEqual(D.restLine({kind: 'rest', timeS: 347}), {num: '5:47', unit: '', ready: false});
+    assert.deepEqual(D.restLine({kind: 'rest', next: true, warn: true, timeS: 1.2}), {num: '1', unit: 's', ready: false});
+    // after 1s, in place of 0s (the puller overruns, the start rider in the pen): READY
+    assert.deepEqual(D.restLine({kind: 'rest', next: true, warn: true, timeS: 0.6}), {num: 'READY', unit: '', ready: true});
+    assert.deepEqual(D.restLine({kind: 'rest', next: true, warn: true, timeS: 0}), {num: 'READY', unit: '', ready: true});
+    assert.deepEqual(D.restLine({kind: 'rest', next: true, timeS: null}), {num: 'READY', unit: '', ready: true});
+    // the standing clock keeps its mark
+    assert.deepEqual(D.restLine({kind: 'rest', standing: true, timeS: 40}), {num: '≥40', unit: 's', ready: false});
+});
+
+
+// ---------- outside the reference group (road groups spec 2026-11-27, Goal 5) ----------
+
+test('groupGapModel: my gap to the reference group as the windows\' alarm', () => {
+    assert.deepEqual(D.groupGapModel({m: 1177, s: 141}, {ahead: false}), {kind: 'groupGap', m: 1177, s: 141, ahead: false});
+    assert.deepEqual(D.groupGapModel({m: 100, s: 12}, {ahead: true}), {kind: 'groupGap', m: 100, s: 12, ahead: true});
+    // no time (no Sauce gap, too slow for metres / speed): metres only
+    assert.deepEqual(D.groupGapModel({m: 40, s: null}, {ahead: false}), {kind: 'groupGap', m: 40, s: null, ahead: false});
+    // outside with no gap known (the frozen state on a hill, ledger ruling 3): the alarm without a number, never a
+    // stale or negative one
+    assert.deepEqual(D.groupGapModel(null, {ahead: false}), {kind: 'groupGap', m: null, s: null, ahead: false});
+    assert.deepEqual(D.groupGapModel({m: -5, s: 3}, {ahead: true}), {kind: 'groupGap', m: null, s: null, ahead: true});
+    assert.deepEqual(D.groupGapModel({m: NaN, s: 3}, {}), {kind: 'groupGap', m: null, s: null, ahead: false});
+    assert.deepEqual(D.groupGapModel({m: 60, s: -1}, {}), {kind: 'groupGap', m: 60, s: null, ahead: false});
+});
+
+test('groupGapText: "GAP +1177 m · 2:21" behind, "GAP −100 m · 0:12" ahead, metres only, a dash without a gap', () => {
+    assert.equal(D.groupGapText({kind: 'groupGap', m: 1177, s: 141, ahead: false}), 'GAP +1177 m · 2:21');
+    assert.equal(D.groupGapText({kind: 'groupGap', m: 100, s: 12, ahead: true}), 'GAP −100 m · 0:12');
+    assert.equal(D.groupGapText({kind: 'groupGap', m: 40, s: null, ahead: false}), 'GAP +40 m');
+    assert.equal(D.groupGapText({kind: 'groupGap', m: 40, s: null, ahead: true}), 'GAP −40 m');
+    assert.equal(D.groupGapText({kind: 'groupGap', m: null, s: null, ahead: false}), 'GAP –');
+});
+
+test('vanishes: the Rest window goes while I am outside the reference group; Action and Info stay', () => {
+    assert.equal(D.vanishes({mode: 'rest', quiet: false, model: {kind: 'groupGap'}}), true);
+    assert.equal(D.vanishes({mode: 'action', quiet: false, model: {kind: 'groupGap'}}), false);
+    assert.equal(D.vanishes({mode: 'info', quiet: false, model: {kind: 'groupGap'}}), false);
+});
+
+test('shownModel: the alarm outside the reference group is recorded with its gap', () => {
+    assert.deepEqual(D.shownModel({m: {kind: 'groupGap', m: 1177, s: 141, ahead: false}, dash: 'outside'}).act,
+                     {k: 'groupGap', m: 1177, s: 141, ahead: false});
+    assert.deepEqual(D.shownModel({m: {kind: 'groupGap', m: null, s: null, ahead: true}, dash: 'outside'}).act,
+                     {k: 'groupGap', m: null, s: null, ahead: true});
+});
+
+test('the alarm is no resting state: no recovery fields, no countdown in them', () => {
+    const model = {kind: 'groupGap', m: 1177, s: 141, ahead: false};
+    for (const recFields of [true, false]) {
+        for (const restOpen of [true, false]) {
+            assert.equal(D.fieldsShown({recFields, restOpen, model, reason: 'outside'}), false);
+            assert.equal(D.clockInFields({recFields, restOpen, model, reason: 'outside'}), false);
+        }
+    }
+    assert.equal(D.restClockOf({vanish: true, model}), false);
+});
+
+test('I-1 for the alarm: on the rejoin the countdown goes back to the Rest window that vanished for it', () => {
+    // Task 4 review, 27 Nov 2026: while I was outside the reference group, the Action window's phase and the Rest
+    // window's shows were both null, so on the step I am back the hand-back failed and the Action window could show
+    // the countdown for one render (the I-1 flash). Both now say 'gap', as for the end of my pull ('pull').
+    const model = {kind: 'groupGap', m: 1177, s: 141, ahead: false};
+    assert.equal(D.actionPhase(model), 'gap');
+    assert.equal(D.restShowsOf({vanish: true, model}), 'gap');
+    assert.equal(D.restShowsOf({vanish: true, model: {kind: 'groupGap', m: null, s: null, ahead: true}}), 'gap');
+    assert.ok(W.REST_SHOWS.includes('gap'), 'a Rest window\'s sign of life keeps it');
+    assert.deepEqual(W.parseAlive(JSON.stringify({mode: 'rest', at: 1, clock: false, shows: 'gap'})),
+                     {mode: 'rest', at: 1, clock: false, shows: 'gap'});
+    let ph = D.phaseStep(null, {phase: D.actionPhase(model), now: 1000});
+    ph = D.phaseStep(ph, {phase: D.actionPhase({kind: 'rest', timeS: 42}), now: 30000});
+    assert.deepEqual(ph, {phase: 'clock', prev: 'gap', at: 30000});
+    const handBack = D.restHandBack({shows: new Set(['gap']), phase: ph, now: 30100});
+    assert.equal(handBack, true, 'the Rest window, still vanished for the alarm, takes the countdown');
+    assert.equal(D.restTakes({restOpen: true, restShown: false, handBack, model: {kind: 'rest', timeS: 42}}), true);
+    // ... only for REST_HANDBACK_MS, and not when it showed something else (a dash of its own)
+    assert.equal(D.restHandBack({shows: new Set(['gap']), phase: ph, now: 30000 + D.REST_HANDBACK_MS}), false);
+    assert.equal(D.restHandBack({shows: new Set(['dash']), phase: ph, now: 30100}), false);
 });

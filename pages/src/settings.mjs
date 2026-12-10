@@ -11,7 +11,8 @@ import {readClubs, writeClubs, onClubsChange, initClubs as initSharedClubs} from
 import {VERSION} from './version.mjs';
 import {emptyPending, mergePending, markImported} from './engine/pending.mjs';
 import {recordingFileName, recListKey} from './engine/recording.mjs';
-import {serverConfigChange, logUploadChange, logUploadSinceFix, demoChange, demoOn} from './engine/prefs.mjs';
+import {serverConfigChange, closeSave, logUploadChange, logUploadSinceFix, demoChange, demoOn, customServerHost}
+    from './engine/prefs.mjs';
 import {sessionTarget, autoUploadState} from './engine/logupload.mjs';
 import {readLibrary, writeLibrary, activePlan, initFlush, onLibraryChange, readPrefs, writePrefs,
         onPrefsChange, liveSessionId, REC_STATE_KEY, LEASE_KEY, REC_MARK_KEY} from './store.mjs';
@@ -55,6 +56,8 @@ let checkError = null;            // {kind, at} of the last settings check that 
 let nextPlan = null;              // {label, startAt}: what the joined clubs have waiting
 let several = false;              // several clubs list the rider and none was joined
 let shownServerOn = null;         // the server on/off the file box was last set for
+let serverFormFilled = false;     // renderServer has put the stored server into the form
+let serverUrlDirty = false;       // the address field was typed in since the last save
 let planServerOn = null;          // the server on/off the shown plan was last read for
 let shownClubs = null;            // identity of the Clubs rows on screen
 let adding = false;               // an "Add club by code" under way
@@ -293,6 +296,9 @@ function renderPrefs(prefs) {
     // The rotation table during the ride is part of captain mode: only with it on.
     $('#pl-show-rotation').checked = prefs.showRotation;
     $('#pl-show-rotation').disabled = !prefs.showNext;
+    // The puller against his plan ("−0.5@60s"): captain mode too.
+    $('#pl-show-puller-diff').checked = prefs.showPullerDiff;
+    $('#pl-show-puller-diff').disabled = !prefs.showNext;
     $('#pl-ttt-only').checked = prefs.tttOnly;
     $('#pl-rec-no-plan').checked = prefs.recordWithoutPlan;
     $('#pl-rec-no-plan').disabled = !prefs.tttOnly;
@@ -388,7 +394,11 @@ function renderServer(p) {
     if (document.activeElement !== urlEl) {
         urlEl.value = p.serverUrl;
     }
+    serverFormFilled = true;
     setText($('#pl-server-status'), statusText(p));
+    // Another plan server than the usual one: said in amber under the status (user, 26 Nov 2026).
+    const host = customServerHost(p);
+    setText($('#pl-server-custom'), host ? fmt('customServerLine', {host}) : '');
     // This window's own failed check, unless the overlay has checked since; else the overlay's last
     // in-event check.
     const own = checkError && !(p.serverCheckedAt > checkError.at);
@@ -410,6 +420,7 @@ function renderServer(p) {
 
 
 function saveServer() {
+    serverUrlDirty = false;
     const changes = serverConfigChange(readPrefs(), {
         serverOn: $('#pl-server-on').checked,
         serverUrl: $('#pl-server-url').value,
@@ -425,6 +436,27 @@ function saveServer() {
     if (changes) {
         initSharedClubs(Common, clubsBase());    // the shared copy follows the new server
     }
+}
+
+
+// A server address still being typed when the window closes (Done, or Sauce's close) never got
+// its change event: store it on pagehide, but only that unsaved edit (closeSave), so a window
+// that merely shows an older address never undoes another settings window's change. Registered
+// before initFlush's own pagehide listener, so that flush commits this write. No re-render, no
+// new shared clubs: the window is going away.
+function initServerSaveOnClose() {
+    $('#pl-server-url').addEventListener('input', () => {
+        serverUrlDirty = true;
+    });
+    addEventListener('pagehide', () => {
+        if (!serverFormFilled) {
+            return;    // closed before the form showed the stored server: its empty fields mean nothing
+        }
+        const changes = closeSave(readPrefs(), {serverUrl: $('#pl-server-url').value}, serverUrlDirty);
+        if (changes) {
+            writePrefs(changes);
+        }
+    });
 }
 
 
@@ -724,6 +756,9 @@ function initPrefs() {
     });
     $('#pl-show-rotation').addEventListener('change', () => {
         renderPrefs(writePrefs({showRotation: $('#pl-show-rotation').checked}));
+    });
+    $('#pl-show-puller-diff').addEventListener('change', () => {
+        renderPrefs(writePrefs({showPullerDiff: $('#pl-show-puller-diff').checked}));
     });
     $('#pl-ttt-only').addEventListener('change', () => {
         renderPrefs(writePrefs({tttOnly: $('#pl-ttt-only').checked}));
@@ -1053,6 +1088,7 @@ export async function settingsMain() {
     document.documentElement.classList.toggle('pl-for-rest', forRest);
     setText($('#pl-this-head'), forAction ? S.thisWindowAction : forRest ? S.thisWindowRest : S.thisWindowInfo);
     Common = await loadCommon();
+    initServerSaveOnClose();    // before initFlush: its pagehide flush must come after this write
     initFlush(Common);
     if (Common) {
         Common.initInteractionListeners();

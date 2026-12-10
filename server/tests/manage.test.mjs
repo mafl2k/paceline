@@ -8,12 +8,12 @@ import path from 'node:path';
 import {gzipSync, gunzipSync} from 'node:zlib';
 import {planJson, sheet, T, CODE_SECRET, rows as dbRows, refuseWrites, liveId, race} from './helpers.mjs';
 import {
-    CID, DATE, NOW, SETUP_AT, ROLLERS, makeClub, secondClub, upload, serve, textOf, count, flashOf, post, followPost,
+    CID, DATE, NOW, SETUP_AT, ROLLERS, iso, makeClub, secondClub, storeClub, LENA, upload, serve, textOf, count, flashOf, post, followPost, assertSetCookies,
     postUpload, storeOk, storePost, storeFlash, intake, uploadPageOf, formOf, VERSION_OF, sheetsOf, storedClub, CLUB_FIELD, armOf, armHas, element,
 } from './manage-helpers.mjs';
 import {setRiderCode, uploadSheet, setRace, setStart, receiveEntry, addEntry} from '../club.mjs';
-import {newRiderCode, riderCodeHash, formatRiderCode, tokenHash, randomId} from '../ids.mjs';
-import {addLink, openLink} from '../tokens.mjs';
+import {newRiderCode, riderCodeHash, formatRiderCode, randomId} from '../ids.mjs';
+import {addDevice} from '../devices.mjs';
 
 
 const FLASH_CLEARED = '__Host-pl_flash=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0';
@@ -22,8 +22,8 @@ test('a POST answers 303 with a one-shot flash', async t => {
     const c = makeClub();
     upload(c.club, 'rollers', {type: 'fast', riders: ROLLERS, at: T('2026-11-19T14:00:00Z')});
     const srv = await serve(t, c);
-    // mail is off on this server
-    const res = await post(srv, c.cookie, '/manage/newlink');
+    // mail is off on this server: Delete club's confirmation is not sent, the club settings say so
+    const res = await post(srv, c.cookie, '/manage/delete', {});
     assert.equal(res.status, 303, res.body);
     assert.equal(res.headers.get('location'), '/manage/settings');
     const set = res.headers.getSetCookie();
@@ -33,11 +33,11 @@ test('a POST answers 303 with a one-shot flash', async t => {
     // a flash for the club settings stays until that page is drawn
     const elsewhere = await srv.get('/manage', cookie);
     assert.equal(elsewhere.status, 200);
-    assert.deepEqual(elsewhere.headers.getSetCookie(), []);
+    assertSetCookies(elsewhere, c.cookie, []);
     assert.equal(flashOf(await elsewhere.text()), null);
     const got = await srv.get('/manage/settings', cookie);
     assert.equal(got.status, 200);
-    assert.deepEqual(got.headers.getSetCookie(), [FLASH_CLEARED]);
+    assertSetCookies(got, c.cookie, [FLASH_CLEARED]);
     const body = await got.text();
     assert.deepEqual(flashOf(body), {kind: 'err', text: 'No mail was sent: the server cannot send mail right now. Try again later.'});
     // the page it lands on never reloads itself, even inside the refresh window
@@ -53,9 +53,9 @@ test('a POST answers 303 with a one-shot flash', async t => {
 test('flash: HEAD never takes it, a stale id is cleared', async t => {
     const c = makeClub();
     const srv = await serve(t, c);
-    // Spokesmen CC with its own link
+    // Spokesmen CC with its own device
     const other = secondClub();
-    srv.store.create(other.club);
+    storeClub(srv.store, other);
     // a team delete answers /manage
     const res = await post(srv, c.cookie, '/manage/team', {action: 'delete', team: 'sprockets', confirm: '1'});
     assert.equal(res.status, 303, res.body);
@@ -69,19 +69,19 @@ test('flash: HEAD never takes it, a stale id is cleared', async t => {
     // another club's GET with this id: no flash, the cookie stays
     const theirs = await srv.get('/manage', `${other.cookie}; ${pair}`);
     assert.equal(theirs.status, 200);
-    assert.deepEqual(theirs.headers.getSetCookie(), []);
+    assertSetCookies(theirs, other.cookie, []);
     const theirsBody = await theirs.text();
     assert.match(theirsBody, /<h1>Spokesmen CC<\/h1>/);
     assert.equal(flashOf(theirsBody), null);
     // Kettenfett's GET still shows it
     const got = await srv.get('/manage', `${c.cookie}; ${pair}`);
-    assert.deepEqual(got.headers.getSetCookie(), [FLASH_CLEARED]);
+    assertSetCookies(got, c.cookie, [FLASH_CLEARED]);
     assert.deepEqual(flashOf(await got.text()), DELETED);
     // an unknown or malformed id: no flash, the cookie goes
     for (const id of ['zzzzzzzzzzzzzzzz', '../x']) {
         const stale = await srv.get('/manage', `${c.cookie}; __Host-pl_flash=${id}`);
         assert.equal(stale.status, 200, id);
-        assert.deepEqual(stale.headers.getSetCookie(), [FLASH_CLEARED], id);
+        assertSetCookies(stale, c.cookie, [FLASH_CLEARED], id);
         assert.equal(flashOf(await stale.text()), null, id);
     }
 });
@@ -900,7 +900,8 @@ test('discard: removes the entry, back to the page it came from', async t => {
     assert.equal(res.location, '/manage/team/rollers');
     assert.deepEqual(res.flash, {kind: 'ok', text: 'Discarded the plan with 8 riders (Ben, Cleo …).'});
     assert.equal(inboxOf(srv).length, 0);
-    assert.deepEqual(srv.store.get(CID).log.at(-1), {at: new Date(NOW).toISOString(), what: 'discard', team: 'rollers', label: '8 riders'});
+    // (Lena discarded it: the line names her, captain accounts)
+    assert.deepEqual(srv.store.get(CID).log.at(-1), {at: new Date(NOW).toISOString(), what: 'discard', team: 'rollers', label: '8 riders', by: LENA});
     // anything but /manage or an existing team page goes to /manage
     for (const back of ['https://evil.example.org', '/manage/team/gone', '//evil.example.org', '/manage/settings', '']) {
         const next = await intake(srv, c.cookie, {team: 'rollers', json: planJson('Rollers fast', ['1001', '1002'])});
@@ -1559,7 +1560,7 @@ test('upload: one at a time per club, other clubs go on', async t => {
     // a second club with its own team and link cookie
     const other = secondClub({teams: [['Spokes', '19:30']]});
     const [spokes] = other.slugs;
-    srv.store.create(other.club);
+    storeClub(srv.store, other);
     const otherCookie = other.cookie;
     // the first upload's body comes in slowly: its headers and half of it, the rest later
     const first = trickled(srv, c.cookie, {team: 'rollers', version: VERSION_OF(srv, 'rollers'), title: 'Rollers fast', riders: ROLLERS});
@@ -2232,7 +2233,7 @@ test('delete and unpin', async t => {
 test('club rename checks the name key', async t => {
     const c = makeClub();
     const srv = await serve(t, c);
-    srv.store.create(secondClub().club);
+    storeClub(srv.store, secondClub());
     const file = storedClub(srv);
     let res = await post(srv, c.cookie, '/manage/club', {name: 'Spokesmen C.C.', tz: 'Europe/Berlin'});
     assert.equal(res.status, 409, res.body);
@@ -2487,8 +2488,10 @@ test('recordings: the sweep\'s error line names the club and the error kind, nev
 test('every action needs same origin and a principal', async t => {
     const c = makeClub();
     const live = upload(c.club, 'rollers', {type: 'fast', riders: ROLLERS, at: T('2026-11-19T14:00:00Z'), pinned: 4567890});
+    const phone = addDevice(c.person, {label: 'Safari on iPhone', via: 'mail'}, SETUP_AT);
     const srv = await serve(t, c, {env: {CODE_SECRET}});
     const name = `${T('2026-11-12T18:31:00Z')}-1002.jsonl.gz`;
+    const person = JSON.stringify(srv.store.person(LENA));
     srv.server.logs.put(CID, 'rollers', name, Buffer.alloc(100));
     const version = c.club.teams.rollers.version;
     const routes = [
@@ -2510,6 +2513,9 @@ test('every action needs same origin and a principal', async t => {
         ['/manage/code', {action: 'on'}],
         ['/manage/code', {action: 'off'}],
         ['/manage/upload/preview', {}],
+        // Your account's devices (account.mjs): the same gate
+        ['/account/device/end', {device: phone.id}],
+        ['/account/device/end-others', {}],
     ];
     const file = storedClub(srv);
     for (const [p, fields] of routes) {
@@ -2519,15 +2525,18 @@ test('every action needs same origin and a principal', async t => {
         assert.equal(foreign.status, 403, `${p} other origin`);
         const anon = await post(srv, null, p, fields);
         assert.equal(anon.status, 403, `${p} without a cookie`);
-        assert.ok(anon.body.includes('Your club link no longer works in this browser.'));
+        assert.ok(anon.body.includes('This browser is no longer signed in.'));
         const dead = await post(srv, '__Host-pl_club=AAAAAAAAAAAAAAAAAAAAAA', p, fields);
         assert.equal(dead.status, 403, `${p} dead cookie`);
+        const deadMe = await post(srv, `__Host-pl_me=AAAAAAAAAAAAAAAAAAAAAA; __Host-pl_at=${CID}`, p, fields);
+        assert.equal(deadMe.status, 403, `${p} dead sign-in cookie`);
         // no GET changes state
         const get = await srv.get(`${p}?${new URLSearchParams(fields)}`);
         assert.equal(get.status, 405, `${p} GET`);
         await get.text();
     }
     assert.equal(storedClub(srv), file);
+    assert.equal(JSON.stringify(srv.store.person(LENA)), person, 'Lena\'s devices as they were');
     // Store and Discard of an entry: the same gate; the entry stays as it is
     const id = await intake(srv, c.cookie, {team: 'rollers', json: planJson('Rollers fast', ROLLERS.slice(1))});
     const entry = JSON.stringify(inboxOf(srv));
@@ -2540,7 +2549,7 @@ test('every action needs same origin and a principal', async t => {
         assert.equal(foreign.status, 403, `${p} other origin`);
         const anon = await post(srv, null, p, fields);
         assert.equal(anon.status, 403, `${p} without a cookie`);
-        assert.ok(anon.body.includes('Your club link no longer works in this browser.'));
+        assert.ok(anon.body.includes('This browser is no longer signed in.'));
         const dead = await post(srv, '__Host-pl_club=AAAAAAAAAAAAAAAAAAAAAA', p, fields);
         assert.equal(dead.status, 403, `${p} dead cookie`);
     }
@@ -2797,29 +2806,38 @@ test('remove a rider: his own recordings are deleted and his rows leave the othe
 // ---- several clubs in one browser: every form names its club (security audit I1, M1, M3) ----
 
 const BID = 'p2m8c4t1v9';
-const jarOf = toks => `__Host-pl_club=${toks.join('.')}`;
-const tokenOf = cookie => cookie.slice(cookie.indexOf('=') + 1);
+const tokenOf = cookie => /__Host-pl_me=([^;]+)/.exec(cookie)[1];
+// Lena's sign-in on this browser, working in club `cid`
+const jarAt = (tok, cid) => `__Host-pl_me=${tok}; __Host-pl_at=${cid}`;
 
-// Kettenfett RC (A) and Spokesmen CC (B), each with riders in a live plan; one browser holds both,
-// A active. {srv, a, b} with their plain tokens.
+// Kettenfett RC (A) and Spokesmen CC (B), each with riders in a live plan; Lena is the Club person
+// of both, and one browser holds her device. {srv, tok (her device token), spokes}.
 async function twoClubs(t) {
     const a = makeClub();
     upload(a.club, 'rollers', {riders: ROLLERS, at: T('2026-11-18T20:00:00Z')});
-    const b = secondClub({teams: [['Spokes', '19:30']]});
+    const b = secondClub({teams: [['Spokes', '19:30']], person: a.person, cookie: a.cookie});
     upload(b.club, b.slugs[0], {riders: ['1001', '2002', '2003'], at: T('2026-11-18T20:00:00Z')});
     const srv = await serve(t, a);
-    srv.store.create(b.club);
-    return {srv, a: tokenOf(a.cookie), b: tokenOf(b.cookie), spokes: b.slugs[0]};
+    storeClub(srv.store, b);
+    return {srv, tok: tokenOf(a.cookie), spokes: b.slugs[0]};
 }
 
-// A club's link replaced (another device opened a new one): its old token is dead. The new token.
-function replaceLink(srv, cid) {
+// Lena's devices ended and another one signed in (End on Your account, from another device): the
+// old token is dead. The new device's token.
+function replaceDevice(srv) {
     let tok;
-    srv.store.change(cid, c => {
-        tok = addLink(c, NOW);
-        openLink(c, tokenHash(tok), NOW);
+    srv.store.changePerson(LENA, p => {
+        p.tokens = p.tokens.filter(tk => tk.kind !== 'device');
+        tok = addDevice(p, {label: 'Chrome on Mac', via: 'mail'}, NOW).token;
     });
     return tok;
+}
+
+// Lena leaves club `cid` (as Remove of a later task would do it): her membership goes.
+function leave(srv, cid) {
+    srv.store.change(cid, c => {
+        c.members = c.members.filter(m => m.pid !== LENA);
+    });
 }
 
 // The club field of the first form of `page` that posts to `action`.
@@ -2835,19 +2853,17 @@ async function formsOfA(srv, cookie) {
     const club = clubFieldOf(page, '/manage/rider/remove');
     assert.equal(club, CID);
     assert.equal(clubFieldOf(page, '/manage/club'), CID);
-    assert.equal(clubFieldOf(page, '/manage/logout'), CID);
     return {
         remove: {club, zwiftId: '1001'},
         rename: {club, name: 'Kettenfett Racing', tz: 'UTC', weekday: '2'},
-        logout: {club},
     };
 }
 
 // Sends A's forms `which` with `cookie`: each answers 409 with the open club's teams and the reason,
 // sets no cookie, and neither club changes.
-async function refusedAll(srv, cookie, forms, openName, which = ['remove', 'rename', 'logout']) {
+async function refusedAll(srv, cookie, forms, openName, which = ['remove', 'rename']) {
     const before = [JSON.stringify(srv.store.get(CID)), JSON.stringify(srv.store.get(BID))];
-    const paths = {remove: '/manage/rider/remove', rename: '/manage/club', logout: '/manage/logout'};
+    const paths = {remove: '/manage/rider/remove', rename: '/manage/club'};
     for (const [p, fields] of which.map(k => [paths[k], forms[k]])) {
         const res = await post(srv, cookie, p, fields);
         assert.equal(res.status, 409, `${p}: ${res.body.slice(0, 200)}`);
@@ -2862,15 +2878,15 @@ const ridersOf = (srv, cid) => [...new Set(Object.values(srv.store.get(cid).shee
 
 
 test('several clubs: a page of A, the browser switched to B in another tab: 409, B unchanged', async t => {
-    const {srv, a, b} = await twoClubs(t);
-    const forms = await formsOfA(srv, jarOf([a, b]));
-    // the other tab switches to B
-    const sw = await post(srv, jarOf([a, b]), '/switch', {club: BID});
+    const {srv, tok} = await twoClubs(t);
+    const forms = await formsOfA(srv, jarAt(tok, CID));
+    // the other tab switches to B: only __Host-pl_at changes
+    const sw = await post(srv, jarAt(tok, CID), '/switch', {club: BID});
     assert.equal(sw.status, 303);
-    const cookie = sw.headers.get('set-cookie').split(';')[0];
-    assert.equal(cookie, jarOf([b, a]));
+    assert.deepEqual(sw.headers.getSetCookie(), [`__Host-pl_at=${BID}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000`]);
+    const cookie = jarAt(tok, BID);
     assert.ok(ridersOf(srv, BID).includes('1001'));
-    await refusedAll(srv, cookie, forms, 'Spokesmen CC', ['remove', 'rename']);
+    await refusedAll(srv, cookie, forms, 'Spokesmen CC');
     assert.ok(ridersOf(srv, BID).includes('1001'), 'rider 1001 still in B');
     assert.equal(srv.store.get(BID).name, 'Spokesmen CC');
     assert.ok(ridersOf(srv, CID).includes('1001'), 'and in A');
@@ -2879,66 +2895,64 @@ test('several clubs: a page of A, the browser switched to B in another tab: 409,
     assert.equal(old.status, 409);
     assert.deepEqual(flashOf(old.body), {kind: 'err', text: 'This page was out of date. Nothing was changed.'});
     assert.ok(ridersOf(srv, BID).includes('1001'));
-    // B's own page acts on B; its Log out drops B only
+    // B's own page acts on B
     const ok = await post(srv, cookie, '/manage/rider/remove', {club: BID, zwiftId: '1001', confirm: '1'});
     assert.equal(ok.status, 303);
     assert.ok(!ridersOf(srv, BID).includes('1001'));
     assert.ok(ridersOf(srv, CID).includes('1001'), 'A keeps rider 1001');
-    const out = await post(srv, cookie, '/manage/logout', {club: BID});
-    assert.equal(out.status, 303);
-    assert.equal(out.headers.get('set-cookie').split(';')[0], jarOf([a]));
+    // a switch to a club Lena is not in changes nothing
+    const foreign = await post(srv, cookie, '/switch', {club: 'q9x2m4k7f3'});
+    assert.deepEqual([foreign.status, foreign.headers.get('location'), foreign.headers.get('set-cookie')], [303, '/', null]);
 });
 
 
-test('several clubs: Log out from a tab of A while B is active drops A, B stays active', async t => {
-    const {srv, a, b} = await twoClubs(t);
-    const forms = await formsOfA(srv, jarOf([a, b]));
-    const before = [JSON.stringify(srv.store.get(CID)), JSON.stringify(srv.store.get(BID))];
-    const out = await post(srv, jarOf([b, a]), '/manage/logout', forms.logout);
+test('several clubs: Log out from a tab of A while B is open ends this browser\'s sign-in for both', async t => {
+    const {srv, tok} = await twoClubs(t);
+    const clubs = [JSON.stringify(srv.store.get(CID)), JSON.stringify(srv.store.get(BID))];
+    const out = await post(srv, jarAt(tok, BID), '/manage/logout', {club: CID});
     assert.equal(out.status, 303);
     assert.equal(out.headers.get('location'), '/');
-    assert.equal(out.headers.get('set-cookie'), `${jarOf([b])}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=34560000`);
-    const page = await (await fetch(`${srv.base}/manage`, {headers: {cookie: jarOf([b])}})).text();
-    assert.match(page, /<h1>Spokesmen CC<\/h1>/, 'B is the open club');
-    assert.deepEqual([JSON.stringify(srv.store.get(CID)), JSON.stringify(srv.store.get(BID))], before, 'no club changed');
+    assert.deepEqual(out.headers.getSetCookie(), [
+        '__Host-pl_me=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0',
+        '__Host-pl_at=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0',
+    ]);
+    assert.equal(srv.store.person(LENA).tokens.filter(tk => tk.kind === 'device').length, 0, 'the device ended on the server');
+    assert.deepEqual([JSON.stringify(srv.store.get(CID)), JSON.stringify(srv.store.get(BID))], clubs, 'neither club changed');
+    for (const cid of [CID, BID]) {
+        const gone = await srv.get('/manage', jarAt(tok, cid));
+        assert.deepEqual([gone.status, gone.headers.get('location')], [303, '/'], 'the old token opens nothing');
+    }
     // cross-site: refused, the cookie stays
-    const cross = await post(srv, jarOf([b, a]), '/manage/logout', forms.logout, {headers: {'sec-fetch-site': 'cross-site'}});
+    const fresh = replaceDevice(srv);
+    const cross = await post(srv, jarAt(fresh, CID), '/manage/logout', {club: CID}, {headers: {'sec-fetch-site': 'cross-site'}});
     assert.equal(cross.status, 403);
     assert.equal(cross.headers.get('set-cookie'), null);
-    // a club the cookie does not hold (A's link ended): 409, B stays
-    replaceLink(srv, CID);
-    const gone = await post(srv, jarOf([b, a]), '/manage/logout', forms.logout);
-    assert.equal(gone.status, 409);
-    assert.equal(gone.headers.get('set-cookie'), null);
-    // no club field (a page from before it): 409 out of date, B stays
-    const old = await post(srv, jarOf([b]), '/manage/logout', {club: undefined});
-    assert.equal(old.status, 409);
-    assert.equal(old.headers.get('set-cookie'), null);
+    assert.equal(srv.store.person(LENA).tokens.filter(tk => tk.kind === 'device').length, 1);
 });
 
 
-test('several clubs: a page of A whose link ended, the cookie fell through to B: 409, B unchanged', async t => {
-    const {srv, a, b} = await twoClubs(t);
-    const forms = await formsOfA(srv, jarOf([a, b]));
-    replaceLink(srv, CID);
+test('Review Focus 1: a page of A after Lena left A, __Host-pl_at still A: her only club B opens; 409, B unchanged', async t => {
+    const {srv, tok} = await twoClubs(t);
+    const forms = await formsOfA(srv, jarAt(tok, CID));
+    leave(srv, CID);
     // the GET shows B plainly
-    const page = await (await fetch(`${srv.base}/manage`, {headers: {cookie: jarOf([a, b])}})).text();
+    const page = await (await fetch(`${srv.base}/manage`, {headers: {cookie: jarAt(tok, CID)}})).text();
     assert.match(page, /<h1>Spokesmen CC<\/h1>/);
-    await refusedAll(srv, jarOf([a, b]), forms, 'Spokesmen CC');
+    await refusedAll(srv, jarAt(tok, CID), forms, 'Spokesmen CC');
     assert.ok(ridersOf(srv, BID).includes('1001'));
 });
 
 
 test('several clubs: the upload and the assign page name their club too', async t => {
-    const {srv, a, b, spokes} = await twoClubs(t);
-    const id = await intake(srv, jarOf([a, b]), {team: 'rollers', json: planJson('Rollers fast', ROLLERS)});
-    const assign = await (await fetch(`${srv.base}/manage/inbox/${id}`, {headers: {cookie: jarOf([a, b])}})).text();
+    const {srv, tok, spokes} = await twoClubs(t);
+    const id = await intake(srv, jarAt(tok, CID), {team: 'rollers', json: planJson('Rollers fast', ROLLERS)});
+    const assign = await (await fetch(`${srv.base}/manage/inbox/${id}`, {headers: {cookie: jarAt(tok, CID)}})).text();
     assert.equal(clubFieldOf(assign, `/manage/inbox/${id}`), CID);
-    const upPage = await (await fetch(`${srv.base}/manage/upload?team=rollers`, {headers: {cookie: jarOf([a, b])}})).text();
+    const upPage = await (await fetch(`${srv.base}/manage/upload?team=rollers`, {headers: {cookie: jarAt(tok, CID)}})).text();
     assert.equal(clubFieldOf(upPage, '/manage/upload?team=rollers'), CID);
     const before = [JSON.stringify(srv.store.get(CID)), JSON.stringify(srv.store.get(BID))];
     // switched to B: A's upload form and A's Store and Discard are refused
-    const cookie = jarOf([b, a]);
+    const cookie = jarAt(tok, BID);
     const up = await postUpload(srv, cookie, {club: CID, team: spokes, json: planJson('Spokes', ['1009'])});
     assert.equal(up.status, 409);
     assert.deepEqual(flashOf(await up.text()), {kind: 'err', text: 'This page was for another club than the one open in this browser now. Nothing was changed.'});
@@ -2971,24 +2985,23 @@ function slowPost(srv, cookie, p, fields, between) {
 }
 
 
-// The gate sees A; A's link is replaced before the body is read, so the cookie now opens B first. Even
-// a form naming B (or A) changes nothing: 403, as an upload's (M1). (Log out of B would be honoured:
-// it drops a club the cookie holds, which is always safe.)
-test('several clubs: the link replaced while the body comes in: 403, the next club unchanged', async t => {
-    const {srv, a, b} = await twoClubs(t);
-    let tok = a;
+// The gate sees A; Lena's device is replaced before the body is read, so the cookie opens nothing.
+// Even a form naming B (or A) changes nothing: 403, as an upload's (M1), and the dead sign-in goes.
+test('several clubs: the device replaced while the body comes in: 403, both clubs unchanged', async t => {
+    const {srv, tok: first} = await twoClubs(t);
+    let tok = first;
     for (const [p, fields] of [['/manage/club', {club: CID, name: 'Renamed Mid Flight', tz: 'UTC', weekday: '2'}],
         ['/manage/club', {club: BID, name: 'Renamed Mid Flight', tz: 'UTC', weekday: '2'}],
-        ['/manage/rider/remove', {club: BID, zwiftId: '1001', confirm: '1'}], ['/manage/logout', {club: CID}],
+        ['/manage/rider/remove', {club: BID, zwiftId: '1001', confirm: '1'}],
         ['/manage/team', {club: BID, action: 'add', name: 'Gears'}]]) {
-        const before = JSON.stringify(srv.store.get(BID));
-        const res = await slowPost(srv, jarOf([tok, b]), p, fields, () => {
-            tok = replaceLink(srv, CID);
+        const before = [JSON.stringify(srv.store.get(CID)), JSON.stringify(srv.store.get(BID))];
+        const res = await slowPost(srv, jarAt(tok, CID), p, fields, () => {
+            tok = replaceDevice(srv);
         });
         assert.equal(res.status, 403, `${p} ${fields.club}`);
-        // the dead token drops out, B's stays (clearDeadCookie)
-        assert.deepEqual(res.setCookie?.map(c => c.split(';')[0]), [jarOf([b])], `${p}: B's token stays`);
-        assert.equal(JSON.stringify(srv.store.get(BID)), before, `${p}: B unchanged`);
+        // the dead sign-in goes (clearDeadCookie)
+        assert.deepEqual(res.setCookie?.map(c => c.split(';')[0]), ['__Host-pl_me=', '__Host-pl_at='], `${p}: the dead sign-in goes`);
+        assert.deepEqual([JSON.stringify(srv.store.get(CID)), JSON.stringify(srv.store.get(BID))], before, `${p}: both unchanged`);
     }
     assert.equal(srv.store.get(BID).name, 'Spokesmen CC');
     assert.equal(srv.store.get(CID).name, 'Kettenfett RC');
@@ -2996,14 +3009,14 @@ test('several clubs: the link replaced while the body comes in: 403, the next cl
 
 
 test('several clubs: every form of the captain pages names its club; the heads name the club', async t => {
-    const {srv, a, b, spokes} = await twoClubs(t);
+    const {srv, tok, spokes} = await twoClubs(t);
     const plan = Object.values(srv.store.get(CID).sheets)[0].plan;
-    const id = await intake(srv, jarOf([a, b]), {team: 'rollers', json: planJson('Rollers fast', ROLLERS)});
+    const id = await intake(srv, jarAt(tok, CID), {team: 'rollers', json: planJson('Rollers fast', ROLLERS)});
     const pages = ['/manage', '/manage/settings', '/manage/team/rollers', '/manage/team/rollers/settings', '/manage/new-team',
         '/manage/upload?team=rollers', `/manage/team/rollers/plan/${plan}`, `/manage/inbox/${id}`];
     let forms = 0;
     for (const p of pages) {
-        const page = await (await fetch(srv.base + p, {headers: {cookie: jarOf([a, b])}})).text();
+        const page = await (await fetch(srv.base + p, {headers: {cookie: jarAt(tok, CID)}})).text();
         const all = page.match(/<form\b[^>]*\bmethod="post"[^>]*\baction="\/manage[^"]*"[^>]*>/g) ?? [];
         const named = page.match(/<form\b[^>]*\bmethod="post"[^>]*\baction="\/manage[^"]*"[^>]*><input type="hidden" name="club" value="k7f3q9x2m4">/g) ?? [];
         assert.equal(named.length, all.length, `${p}: every /manage form starts with the club field`);
@@ -3014,26 +3027,25 @@ test('several clubs: every form of the captain pages names its club; the heads n
         forms += all.length;
     }
     assert.ok(forms >= 16, `forms seen: ${forms}`);
-    // A's link ended: every page of B (the club the cookie falls through to) names B in its head
-    replaceLink(srv, CID);
+    // working in B: every page of B names B in its head
     const head = /<h1>Spokesmen CC<\/h1>|<span class="topbar-club">Spokesmen CC<\/span>|<p class="kicker">Spokesmen CC<\/p>/;
     for (const p of ['/manage', '/manage/settings', `/manage/team/${spokes}`, `/manage/team/${spokes}/settings`, '/manage/new-team',
         `/manage/upload?team=${spokes}`]) {
-        const res = await fetch(srv.base + p, {headers: {cookie: jarOf([a, b])}});
+        const res = await fetch(srv.base + p, {headers: {cookie: jarAt(tok, BID)}});
         assert.equal(res.status, 200, p);
         const page = await res.text();
         assert.match(page, head, p);
-        assert.ok(!page.includes('Kettenfett RC'), `${p}: nothing of A`);
+        assert.ok(!page.replace(/<footer class="foot">[\s\S]*?<\/footer>/g, '').includes('Kettenfett RC'), `${p}: nothing of A outside the footer's switch`);
     }
 });
 
 
-test('several clubs: the footer switches to the other club, names the club in Log out and offers Log out of all clubs', async t => {
-    const {srv, a, b} = await twoClubs(t);
+test('several clubs: the footer switches to the other club, then Privacy and one Log out', async t => {
+    const {srv, tok} = await twoClubs(t);
     // every footer of the page: the sidebar's (desktop) and, on the overview and the club settings,
     // the page's own (phones): the same
     for (const p of ['/manage', '/manage/settings', '/manage/team/rollers']) {
-        const two = await (await fetch(srv.base + p, {headers: {cookie: jarOf([a, b])}})).text();
+        const two = await (await fetch(srv.base + p, {headers: {cookie: jarAt(tok, CID)}})).text();
         const feet = two.match(/<footer class="foot">[\s\S]*?<\/footer>/g);
         assert.equal(feet.length, p === '/manage/team/rollers' ? 1 : 2, p);
         assert.equal(new Set(feet).size, 1, `${p}: the footers are the same`);
@@ -3041,38 +3053,41 @@ test('several clubs: the footer switches to the other club, names the club in Lo
         // the other club first: a one-button POST /switch with its id, its name as the text
         assert.ok(foot.startsWith(`<footer class="foot">\n    <div class="foot-clubs" role="group" aria-label="Other clubs"><p class="foot-label" aria-hidden="true">Other clubs</p>\n    <form method="post" action="/switch"><input type="hidden" name="club" value="${BID}"><button type="submit"><svg`), `${p}: ${foot}`);
         assert.match(foot, new RegExp(`<form method="post" action="/switch"><input type="hidden" name="club" value="${BID}"><button type="submit"><svg[^>]*>[\\s\\S]*?</svg>Spokesmen CC</button></form>`), p);
-        assert.ok(!foot.includes(b) && !foot.includes(a), `${p}: no token`);
-        assert.doesNotMatch(foot, /Switch club|href="\/"/, p);
-        assert.match(foot, /<form method="post" action="\/manage\/logout"><input type="hidden" name="club" value="k7f3q9x2m4"><button type="submit"><svg[^>]*>[\s\S]*?<\/svg>Log out of Kettenfett RC<\/button><\/form>/, p);
-        assert.match(foot, /<form method="post" action="\/logout-all"><button type="submit"><svg[^>]*>[\s\S]*?<\/svg>Log out of all clubs<\/button><\/form>/, p);
-        assert.ok(foot.indexOf('action="/switch"') < foot.indexOf('href="/privacy"') && foot.indexOf('href="/privacy"') < foot.indexOf('action="/manage/logout"')
-            && foot.indexOf('action="/manage/logout"') < foot.indexOf('action="/logout-all"'), `${p}: clubs, Privacy, Log out, Log out of all`);
-        const one = await (await fetch(srv.base + p, {headers: {cookie: jarOf([a])}})).text();
-        const foot1 = /<footer class="foot">[\s\S]*?<\/footer>/.exec(one)[0];
-        assert.match(foot1, /<\/svg>Log out<\/button>/, p);
-        assert.doesNotMatch(foot1, /Switch club|Log out of|logout-all|action="\/switch"/, p);
+        assert.ok(!foot.includes(tok), `${p}: no token`);
+        assert.doesNotMatch(foot, /Switch club|href="\/"|Log out of|logout-all/, p);
+        assert.match(foot, /<form method="post" action="\/manage\/logout"><input type="hidden" name="club" value="k7f3q9x2m4"><button type="submit"><svg[^>]*>[\s\S]*?<\/svg>Log out<\/button><\/form>/, p);
+        assert.ok(foot.indexOf('action="/switch"') < foot.indexOf('href="/privacy"') && foot.indexOf('href="/privacy"') < foot.indexOf('action="/manage/logout"'),
+            `${p}: clubs, Privacy, Log out`);
     }
-    // the switch: B becomes the open club; its footer offers A
-    const sw = await post(srv, jarOf([a, b]), '/switch', {club: BID});
+    // with one club, no switch
+    leave(srv, BID);
+    const one = await (await fetch(`${srv.base}/manage`, {headers: {cookie: jarAt(tok, CID)}})).text();
+    const foot1 = /<footer class="foot">[\s\S]*?<\/footer>/.exec(one)[0];
+    assert.match(foot1, /<\/svg>Log out<\/button>/);
+    assert.doesNotMatch(foot1, /Switch club|Log out of|logout-all|action="\/switch"/);
+});
+
+
+test('several clubs: the switch both ways; POST /logout-all is Log out for a page left open', async t => {
+    const {srv, tok} = await twoClubs(t);
+    // the switch: B becomes the club worked in; its footer offers A
+    const sw = await post(srv, jarAt(tok, CID), '/switch', {club: BID});
     assert.equal(sw.status, 303);
     assert.equal(sw.headers.get('location'), '/manage');
-    const bPage = await (await fetch(`${srv.base}/manage`, {headers: {cookie: jarOf([b, a])}})).text();
+    const bPage = await (await fetch(`${srv.base}/manage`, {headers: {cookie: jarAt(tok, BID)}})).text();
     assert.match(bPage, /<h1>Spokesmen CC<\/h1>/);
     assert.match(/<footer class="foot">[\s\S]*?<\/footer>/.exec(bPage)[0], new RegExp(`action="/switch"><input type="hidden" name="club" value="${CID}"><button type="submit"><svg[^>]*>[\\s\\S]*?</svg>Kettenfett RC</button>`));
-    // logging out of the open club of two: / and then the other club's /manage
-    const out = await post(srv, jarOf([a, b]), '/manage/logout', {club: CID});
-    assert.equal(out.status, 303);
-    assert.equal(out.headers.get('location'), '/');
-    const left = out.headers.get('set-cookie').split(';')[0];
-    assert.equal(left, jarOf([b]));
-    const home = await fetch(`${srv.base}/`, {redirect: 'manual', headers: {cookie: left}});
-    assert.equal(home.status, 303);
-    assert.equal(home.headers.get('location'), '/manage');
-    assert.match(await (await fetch(`${srv.base}/manage`, {headers: {cookie: left}})).text(), /<h1>Spokesmen CC<\/h1>/);
-    // the footer's Log out of all clubs clears the cookie
-    const all = await post(srv, jarOf([a, b]), '/logout-all', {});
+    const back = await post(srv, jarAt(tok, BID), '/switch', {club: CID});
+    assert.deepEqual(back.headers.getSetCookie(), [`__Host-pl_at=${CID}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000`]);
+    // POST /logout-all: the same Log out
+    const all = await post(srv, jarAt(tok, CID), '/logout-all', {});
     assert.equal(all.status, 303);
-    assert.equal(all.headers.get('set-cookie'), '__Host-pl_club=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+    assert.equal(all.headers.get('location'), '/');
+    assert.deepEqual(all.headers.getSetCookie(), [
+        '__Host-pl_me=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0',
+        '__Host-pl_at=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0',
+    ]);
+    assert.equal(srv.store.person(LENA).tokens.filter(tk => tk.kind === 'device').length, 0);
 });
 
 
@@ -3324,4 +3339,206 @@ test('assign: a weekly team without any start time: the time field empty and not
     const form = element(body, '<div class="cp-form"');
     assert.ok(form.includes('<input type="time" name="start" value="">'), form);
     assert.ok(/<details class="fold as-race" open>/.test(form), form);
+});
+
+
+// ---- devices: End, End all other devices (on Your account since captain accounts Task 6: they are
+// the signed-in person's), Log out ends the device (device sign-in, Task 5) ----
+
+const IPHONE_AT = T('2026-11-16T09:00:00Z');
+
+// Kettenfett RC with Lena's device of the cookie (Chrome on Mac, signed in NOW) and `more` devices of
+// hers: [label, via, at] each. {c, others: [{id, token, label}]}.
+function clubWithDevices(more = [['Safari on iPhone', 'discord', IPHONE_AT]]) {
+    const c = makeClub();
+    const others = more.map(([label, via, at]) => {
+        const {token, id} = addDevice(c.person, {label, via}, at);
+        return {id, token, label};
+    });
+    return {c, others};
+}
+
+const deviceRows = body => element(body, '<ul class="rows devices"') ?? '';
+const devicesOfLena = srv => srv.store.person(LENA).tokens.filter(tk => tk.kind === 'device');
+const signedOut = ['__Host-pl_me=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0', '__Host-pl_at=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'];
+const meOf = tok => `__Host-pl_me=${tok}; __Host-pl_at=${CID}`;
+
+
+test('devices: Your account lists Lena\'s, "This device" on the cookie\'s own, End only on the other', async t => {
+    const {c, others: [phone]} = clubWithDevices();
+    const srv = await serve(t, c);
+    const body = await (await srv.get('/account')).text();
+    const sign = element(body, '<section class="card" aria-labelledby="dev-h"');
+    const rows = deviceRows(sign);
+    const items = rows.match(/<li>[\s\S]*?<\/li>/g) ?? [];
+    assert.equal(items.length, 2, rows);
+    // the one used last first: this device (NOW), then the phone (16 Nov)
+    assert.equal(textOf(items[0]).trim(), 'Chrome on Mac signed in Thu 19 Nov · last used today This device');
+    assert.equal(textOf(items[1]).trim(), 'Safari on iPhone signed in Mon 16 Nov · last used Mon 16 Nov · Signed in with Discord End Safari on iPhone');
+    assert.ok(!items[0].includes('action="/account/device/end"'), 'no End on this device');
+    assert.equal(count(sign, 'action="/account/device/end"'), 1);
+    assert.ok(items[1].includes(`<form method="post" action="/account/device/end"><input type="hidden" name="device" value="${phone.id}"><button`), items[1]);
+    assert.equal(count(sign, 'This device'), 1);
+    assert.equal(count(sign, 'Signed in with Discord'), 1);
+    // under the list: End all other devices
+    const endOthers = sign.indexOf('action="/account/device/end-others"');
+    assert.ok(endOthers > sign.indexOf('</ul>'), 'End all other devices under the list');
+    assert.ok(textOf(sign).includes('End all other devices'));
+    // her address (in full on her own page, captain accounts UI 2 Dec 2026), with Change e-mail; no new club link
+    assert.ok(textOf(body).includes('Your e-mail captain@example.org'), textOf(body));
+    assert.ok(body.includes('action="/account/email"'));
+    assert.ok(!body.includes('/manage/newlink') && !textOf(body).includes('Mail me a new club link'), 'no new club link');
+    assert.ok(!textOf(sign).includes('club link') && !textOf(sign).includes('other phones'), textOf(sign));
+    // no token or hash of any device in the page
+    for (const tk of srv.store.person(LENA).tokens) {
+        assert.ok(!body.includes(tk.hash), 'no hash');
+    }
+    assert.ok(!body.includes(phone.token) && !body.includes(/__Host-pl_me=([^;]+)/.exec(c.cookie)[1]), 'no token');
+    // the phone's own account page: it is this device there, End on the Mac
+    const fromPhone = await (await srv.get('/account', meOf(phone.token))).text();
+    const phoneItems = deviceRows(fromPhone).match(/<li>[\s\S]*?<\/li>/g);
+    assert.ok(textOf(phoneItems[1]).includes('This device') && !phoneItems[1].includes('/account/device/end'), phoneItems[1]);
+    assert.ok(phoneItems[0].includes('action="/account/device/end"'));
+    // one device alone: no End, and no End all other devices
+    const alone = makeClub();
+    const one = await serve(t, alone);
+    const oneBody = await (await one.get('/account')).text();
+    assert.equal(count(deviceRows(oneBody), '<li>'), 1);
+    assert.ok(!oneBody.includes('/account/device/end'), 'nothing to end');
+});
+
+
+test('devices: End on the other removes it and logs on Lena; an unknown id is 409 and changes nothing; ending this device signs out', async t => {
+    const {c, others: [phone, tablet]} = clubWithDevices([['Safari on iPhone', 'mail', IPHONE_AT], ['Chrome on Android', 'mail', IPHONE_AT + 3600000]]);
+    const srv = await serve(t, c);
+    const club = storedClub(srv);
+    const res = await followPost(srv, c.cookie, '/account/device/end', {device: phone.id});
+    assert.equal(res.location, '/account');
+    assert.deepEqual(res.flash, {kind: 'ok', text: 'Safari on iPhone is signed out.'});
+    assert.deepEqual(devicesOfLena(srv).map(d => d.label), ['Chrome on Mac', 'Chrome on Android']);
+    const lena = srv.store.person(LENA);
+    assert.deepEqual(lena.log.at(-1), {at: iso(NOW), what: 'device-end', label: 'Safari on iPhone', by: LENA});
+    assert.equal(lena.idleFrom, iso(NOW), 'she lost a device now');
+    assert.equal(storedClub(srv), club, 'the club is not touched: the devices are hers');
+    // the phone's cookie opens nothing any more
+    const gone = await srv.get('/manage', meOf(phone.token));
+    assert.equal(gone.status, 303);
+    assert.equal(gone.headers.get('location'), '/');
+    // the same End again (a page left open), or an id of no device: 409, nothing changes
+    const before = JSON.stringify(srv.store.person(LENA));
+    for (const device of [phone.id, 'nodevice', '']) {
+        const again = await post(srv, c.cookie, '/account/device/end', {device});
+        assert.equal(again.status, 409, device);
+        assert.deepEqual(flashOf(again.body), {kind: 'err', text: 'That device is no longer signed in. Nothing was changed.'}, device);
+        assert.equal(again.headers.get('set-cookie'), null, device);
+    }
+    assert.equal(JSON.stringify(srv.store.person(LENA)), before);
+    // a GET is not allowed
+    assert.equal((await srv.get('/account/device/end')).status, 405);
+    // this device's own id (a crafted form): it ends and this browser is signed out
+    const own = devicesOfLena(srv).find(d => d.label === 'Chrome on Mac');
+    const self = await post(srv, c.cookie, '/account/device/end', {device: own.id});
+    assert.equal(self.status, 303);
+    assert.equal(self.headers.get('location'), '/');
+    assert.deepEqual(self.headers.getSetCookie(), signedOut);
+    assert.deepEqual(devicesOfLena(srv).map(d => d.id), [tablet.id]);
+    assert.deepEqual(srv.store.person(LENA).log.at(-1), {at: iso(NOW), what: 'device-end', label: 'Chrome on Mac', by: LENA});
+    assert.equal((await srv.get('/manage')).status, 303);
+});
+
+
+test('devices: End all other devices leaves this one; Tom\'s devices stay', async t => {
+    const {c} = clubWithDevices([['Safari on iPhone', 'mail', IPHONE_AT], ['Chrome on Android', 'discord', IPHONE_AT], ['Firefox on Linux', 'mail', IPHONE_AT]]);
+    const srv = await serve(t, c);
+    const b = secondClub();
+    addDevice(b.person, {label: 'Edge on Windows', via: 'mail'}, IPHONE_AT);
+    storeClub(srv.store, b);
+    const res = await followPost(srv, c.cookie, '/account/device/end-others', {});
+    assert.equal(res.location, '/account');
+    assert.deepEqual(res.flash, {kind: 'ok', text: 'All other devices are signed out.'});
+    assert.deepEqual(devicesOfLena(srv).map(d => d.label), ['Chrome on Mac']);
+    assert.deepEqual(srv.store.person(LENA).log.at(-1), {at: iso(NOW), what: 'device-end-others', by: LENA});
+    assert.equal(srv.store.person(b.person.id).tokens.filter(tk => tk.kind === 'device').length, 2, 'Tom keeps both');
+    assert.equal((await srv.get('/manage', c.cookie)).status, 200, 'this device still works');
+    // again, with none left: the same page, a word, nothing changes
+    const before = JSON.stringify(srv.store.person(LENA));
+    const none = await followPost(srv, c.cookie, '/account/device/end-others', {});
+    assert.deepEqual(none.flash, {kind: 'ok', text: 'No other device is signed in.'});
+    assert.equal(JSON.stringify(srv.store.person(LENA)), before);
+});
+
+
+test('devices: Log out ends this device on the server and clears both cookies; the old cookie value opens nothing', async t => {
+    const {c, others: [phone]} = clubWithDevices();
+    const srv = await serve(t, c);
+    const res = await post(srv, c.cookie, '/manage/logout', {});
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), '/');
+    assert.deepEqual(res.headers.getSetCookie(), signedOut);
+    assert.deepEqual(devicesOfLena(srv).map(d => d.id), [phone.id], 'only the phone is left');
+    assert.equal(srv.store.person(LENA).idleFrom, iso(NOW), 'idleFrom: she lost a device now');
+    // the old cookie value, kept by hand: it opens nothing
+    const again = await srv.get('/manage', c.cookie);
+    assert.equal(again.status, 303);
+    assert.equal(again.headers.get('location'), '/');
+    assert.equal((await srv.get('/manage', meOf(phone.token))).status, 200, 'the phone still works');
+});
+
+
+test('devices: Log out when the server cannot write: the cookies go anyway, the error is logged by person id', async t => {
+    const {c} = clubWithDevices([]);
+    const srv = await serve(t, c);
+    const lines = [];
+    const old = console.error;
+    console.error = (...a) => lines.push(a.join(' '));
+    t.after(() => {
+        console.error = old;
+    });
+    const change = srv.store.changePerson;
+    srv.store.changePerson = () => {
+        const e = new Error('disk');
+        e.code = 'SQLITE_FULL';
+        throw e;
+    };
+    const res = await post(srv, c.cookie, '/manage/logout', {});
+    srv.store.changePerson = change;
+    assert.equal(res.status, 303);
+    assert.deepEqual(res.headers.getSetCookie(), signedOut);
+    assert.deepEqual(lines, [`paceline-server: logout ${LENA}: SQLITE_FULL`]);
+    const all = await post(srv, c.cookie, '/logout-all', {});
+    assert.equal(all.status, 303);
+});
+
+
+test('devices: POST /logout-all ends this browser\'s device only; Tom\'s stay; cross-site is refused', async t => {
+    const {c, others: [phone]} = clubWithDevices();
+    const srv = await serve(t, c);
+    const b = secondClub();
+    storeClub(srv.store, b);
+    const res = await post(srv, c.cookie, '/logout-all', {});
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), '/');
+    assert.deepEqual(res.headers.getSetCookie(), signedOut);
+    assert.deepEqual(devicesOfLena(srv).map(d => d.id), [phone.id]);
+    assert.equal(srv.store.person(b.person.id).tokens.filter(tk => tk.kind === 'device').length, 1, 'Tom\'s device stays');
+    assert.equal((await srv.get('/manage', c.cookie)).status, 303);
+    assert.equal((await srv.get('/manage', b.cookie)).status, 200);
+    // cross-site: refused, nothing ends
+    const c2 = clubWithDevices([]);
+    const two = await serve(t, c2.c);
+    const cross = await post(two, c2.c.cookie, '/logout-all', {}, {headers: {'sec-fetch-site': 'cross-site'}});
+    assert.equal(cross.status, 403);
+    assert.equal(two.store.person(LENA).tokens.filter(tk => tk.kind === 'device').length, 1);
+});
+
+
+test('devices: /manage/newlink is gone: a POST gets the 404 page, nothing is mailed or stored', async t => {
+    const c = makeClub();
+    const srv = await serve(t, c);
+    const before = storedClub(srv);
+    const res = await post(srv, c.cookie, '/manage/newlink', {});
+    assert.equal(res.status, 404);
+    assert.match(res.headers.get('content-type'), /^text\/html/);
+    assert.ok(res.body.includes('<h1 id="gone-h">'), 'the manage 404 page');
+    assert.equal(storedClub(srv), before);
 });

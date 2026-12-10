@@ -61,16 +61,20 @@ test('caps and limits have the spec values', () => {
 });
 
 
-test('newClub: the spec shape, a bad zone is refused', () => {
-    const c = newClub({id: 'k7f3q9x2m4', name: 'Kettenfett RC', email: 'captain@example.org', tz: 'Europe/Berlin', now: NOW});
+test('newClub: the spec shape (no address, no Discord: they are the people\'s), a bad zone is refused', () => {
+    const c = newClub({id: 'k7f3q9x2m4', name: 'Kettenfett RC', tz: 'Europe/Berlin', now: NOW});
     assert.deepEqual(c, {
-        id: 'k7f3q9x2m4', name: 'Kettenfett RC', status: 'pending', email: 'captain@example.org',
+        id: 'k7f3q9x2m4', name: 'Kettenfett RC', status: 'pending',
         tz: 'Europe/Berlin', createdAt: new Date(NOW).toISOString(), confirmedAt: null, riderCode: null, tokens: [],
-        teams: {}, sheets: {}, log: [], inbox: [],
+        teams: {}, sheets: {}, log: [], inbox: [], members: [], invites: [], startedBy: null,
     });
+    assert.deepEqual(newClub({id: 'k7f3q9x2m4', name: 'Kettenfett RC', email: 'captain@example.org', tz: 'Europe/Berlin', now: NOW}), c,
+        'an email an old caller passes is ignored');
     assert.equal(Object.hasOwn(c, 'weekday'), false, 'no race day of the club: every weekly team has its own');
-    assert.throws(() => newClub({id: 'k7f3q9x2m4', name: 'Kettenfett RC', email: 'captain@example.org', tz: 'Europe/Nowhere', now: NOW}));
-    assert.throws(() => newClub({id: 'k7f3q9x2m4', name: 'Kettenfett RC', email: 'captain@example.org', tz: '', now: NOW}));
+    assert.equal(newClub({id: 'k7f3q9x2m4', name: 'Kettenfett RC', tz: 'Europe/Berlin', now: NOW, startedBy: 'h7e3a7x3q9'}).startedBy,
+        'h7e3a7x3q9');
+    assert.throws(() => newClub({id: 'k7f3q9x2m4', name: 'Kettenfett RC', tz: 'Europe/Nowhere', now: NOW}));
+    assert.throws(() => newClub({id: 'k7f3q9x2m4', name: 'Kettenfett RC', tz: '', now: NOW}));
 });
 
 

@@ -2,7 +2,20 @@
 // feeds it: one rotation step and one gap step per tick, with the plan active at that tick.
 import * as R from '../../pages/src/engine/rotation.mjs';
 import * as G from '../../pages/src/engine/gaps.mjs';
+import * as Sn from '../../pages/src/engine/sensors.mjs';
 import {POWER_KEEP_MS} from '../../pages/src/engine/display.mjs';
+
+
+// The sensors (sensors.mjs) one step on gapStep's rows ({id: {speed, power, age, draft}}, every id counted as a plan
+// rider: the rows hold the plan riders and me): what gapStep kept itself before the sensors (signal architecture spec
+// 2026-11-28). The puller is stamped after the engine step (sensors.mjs stampPull), as paceline.mjs rotate() does.
+// Used by the replay and by the gap check's own run over its frames.
+export function rowSensors(prev, {now, rows, positions, selfId}) {
+    const nearby = Object.entries(rows || {}).map(([id, r]) => ({athleteId: id, age: r.age,
+                                                                 state: {speed: r.speed, power: r.power, draft: r.draft}}));
+    return Sn.sensorsStep(prev, {now, nearby, positions, riderIds: new Set(Object.keys(rows || {})), selfId: selfId ?? null,
+                                 feedOwn: false});
+}
 
 // Sauce-like nearby entries from a tick's rows. `remaining` (finish mode) comes from the recorded
 // det.finish (what Sauce said live); without it from the event's distance.
@@ -49,6 +62,7 @@ export function replay(ride) {
     const endM = ride.finish.endM;
     let rot = R.initialRotation();
     let gaps = G.initialGaps();
+    let sensors = Sn.initialSensors();
     let hist = [];
     let drafts = [];
     let lastWt = null;
@@ -88,21 +102,27 @@ export function replay(ride) {
             sig = plan.sig;
         }
         const riderIds = new Set(plan.riders.map(r => String(r.id)));
+        const positions = R.alignedPositions(nearby, riderIds).filter(p => riderIds.has(p.id));
+        const rows = Object.fromEntries(tick.riders
+            .filter(x => x.self === true || riderIds.has(String(x.id)))
+            .map(x => [String(x.id), {speed: x.speed, power: x.power, age: x.age ?? 0, draft: x.draft}]));
+        // The sensors before the engine step, its puller stamped after it (the order of paceline.mjs rotate()).
+        sensors = rowSensors(sensors, {now, rows, positions, selfId: selfId == null ? null : String(selfId)});
         const res = R.rotationStep(rot, {now, plan, riderIds, selfId, nearby, hist, drafts, grade, sampleT,
                                          terrain: terrainOf(tick.det)});
         rot = res.state;
+        sensors = Sn.stampPull(sensors, rot.front?.puller ?? null, now);
         if (firstStart === null && rot.startAt != null) {
             firstStart = rot.startAt;
         }
         const live = R.selfLive(nearby, selfId);
-        const positions = R.alignedPositions(nearby, riderIds).filter(p => riderIds.has(p.id));
         const active = live && !rot.locked && !rot.finish && !rot.still?.still;
         const hill = rot.hill?.mode === 'pause';
-        const rows = Object.fromEntries(tick.riders
-            .filter(x => x.self === true || riderIds.has(String(x.id)))
-            .map(x => [String(x.id), {speed: x.speed, power: x.power, age: x.age ?? 0, draft: x.draft}]));
-        gaps = G.gapStep(gaps, {now, selfId, positions, active, hill,
-                                needed: plan.minimumFinishers > 0 ? plan.minimumFinishers : G.GAP_FINISHERS, riders: rows});
+        // The end gaps as paceline.mjs passes them (an engine state with endGaps, turns.mjs: only critical gaps in
+        // the last 2 km, none in the sprint); the old core here has none, so both stay false and nothing changes.
+        gaps = G.gapStep(gaps, {now, selfId, positions, active, hill, quiet: !!rot.endGaps?.sprint,
+                                onlyCritical: !!rot.endGaps?.onlyCritical,
+                                needed: plan.minimumFinishers > 0 ? plan.minimumFinishers : G.GAP_FINISHERS, sensors});
         const st = R.rotationStatus(rot, {now, plan, selfId, live});
         frames.push({ts: now, plan, skipped: false, rot, self: res.self, view: st.view, reason: st.reason,
                      positions, active, hill, gaps, rows, live,

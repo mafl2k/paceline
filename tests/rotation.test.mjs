@@ -774,6 +774,21 @@ test('startConfirmed: my draft ~0 with a fresh teammate behind me, or position',
     assert.equal(R.startConfirmed({drafts: [80, 80, 80], chain: behind, selfId: 'me', frontId: 'A'}), false);
 });
 
+test('draftFront: no draft because I lost the wheel is no lead (race of 3 Dec: a rider dropped 12 m said "pulling")', () => {
+    const at = (...xs) => xs.map(([id, x]) => ({id, x, age: 100, self: id === 'me'}));
+    assert.equal(R.DRAFT_LEAD_M, 6);
+    // A teammate 15 m ahead and one behind me: my draft is 0 because I am off the back, not in front.
+    assert.equal(R.draftFront({drafts: [0, 0, 0], chain: at(['A', 115], ['me', 100], ['B', 98]), selfId: 'me'}), false);
+    assert.equal(R.startConfirmed({drafts: [0, 0, 0], chain: at(['A', 115], ['me', 100], ['B', 98]), selfId: 'me',
+                                   frontId: 'A'}), false);
+    // Up to DRAFT_LEAD_M behind the front rider (coming past him, abreast): still my lead.
+    assert.equal(R.draftFront({drafts: [0, 0, 0], chain: at(['A', 106], ['me', 100], ['B', 98]), selfId: 'me'}), true);
+    assert.equal(R.draftFront({drafts: [0, 0, 0], chain: at(['A', 106.1], ['me', 100], ['B', 98]), selfId: 'me'}), false);
+    // In front myself: as before.
+    assert.equal(R.draftFront({drafts: [0, 0, 0], chain: at(['me', 100], ['B', 98]), selfId: 'me'}), true);
+});
+
+
 test('draftRun counts consecutive samples and keeps the first t', () => {
     let r = R.draftRun(null, {t: 1000, ok: true});
     assert.deepEqual(r, {n: 1, at: 1000});
@@ -888,6 +903,20 @@ test('dashReason and dashKind', () => {
                      ['climb', 'unknown', 'unknown', 'unknown', 'none', 'none', 'none', 'none']);
 });
 
+test('dashReason and dashKind: outside the reference group (spec 2026-11-27 road groups), the team time set', () => {
+    const plan = {riders: [{id: 'me'}, {id: 'b'}]};
+    const ok = {plan, selfId: 'me', live: true, finish: false, climbing: false, chain: [{id: 'me', self: true}, {id: 'b'}]};
+    assert.equal(R.dashReason({...ok, outside: true}), 'outside');
+    assert.equal(R.dashReason({...ok, outside: true, finish: true}), 'finish');      // 'finish' before it
+    assert.equal(R.dashReason({...ok, outside: true, done: true}), 'finish');        // the team's time is set
+    assert.equal(R.dashReason({...ok, done: true}), 'finish');
+    assert.equal(R.dashReason({...ok, outside: true, climbing: true}), 'outside');   // 'climb' after it
+    assert.equal(R.dashReason({...ok, outside: true, chain: []}), 'outside');        // and 'alone'
+    assert.equal(R.dashReason({...ok, outside: true, still: true}), 'still');
+    assert.equal(R.dashKind('outside'), 'outside');
+    assert.equal(R.dashKind('outside', {started: false}), 'outside');
+});
+
 test('alignedPositions carries the sample age (for a fresh teammate behind me)', () => {
     const p = R.alignedPositions([n(1, 0, {self: true, age: 100}), n(2, 3, {age: 1800})], new Set(['2']));
     assert.deepEqual(p.map(x => [x.id, x.age]), [['1', 100], ['2', 1800]]);
@@ -970,6 +999,29 @@ test('finishStep: once on, finish mode stays on past the line until I stand stil
     assert.equal(step(undefined, {}), false);
 });
 
+test('finishStep: `on` replaces finishMode and `farM` the 500 m of the another-event check; left out, today\'s rule', () => {
+    const ev = (remaining, remainingMetric = 'distance', remainingType = 'event') =>
+        ({remaining, remainingMetric, remainingType});
+    const live = true, still = false;
+    // The old call is the same as the defaults given explicitly.
+    for (const [prev, entry, s] of [[false, ev(800), false], [false, ev(500), false], [true, ev(501), false], [true, {}, false],
+                                    [true, ev(300), true], [true, ev(1200, 'time'), false], [true, null, false]]) {
+        assert.equal(R.finishStep(prev, {live, entry, still: s}),
+                     R.finishStep(prev, {live, entry, still: s, on: R.finishMode(entry), farM: R.FINISH_M}));
+    }
+    // `on` starts it at any distance, and without it 300 m does not.
+    assert.equal(R.finishStep(false, {live, entry: ev(1500), still, on: true}), true);
+    assert.equal(R.finishStep(false, {live, entry: ev(300), still, on: false}), false);
+    // Once on, `farM` 2000 keeps it on at 900 m (500 m would end it) and ends it beyond 2000 m.
+    assert.equal(R.finishStep(true, {live, entry: ev(900), still, on: false}), false);
+    assert.equal(R.finishStep(true, {live, entry: ev(900), still, on: false, farM: 2000}), true);
+    assert.equal(R.finishStep(true, {live, entry: ev(2000), still, on: false, farM: 2000}), true);
+    assert.equal(R.finishStep(true, {live, entry: ev(2001), still, on: false, farM: 2000}), false);
+    // Standing still and a step without live data as before.
+    assert.equal(R.finishStep(true, {live, entry: ev(900), still: true, on: false, farM: 2000}), false);
+    assert.equal(R.finishStep(true, {live: false, entry: ev(5000), still, on: false, farM: 2000}), true);
+});
+
 
 // ---------- rotationStep: scenarios through the whole pure step ----------
 
@@ -1046,11 +1098,11 @@ test('trackFront: after my end, a draft run that began before it does not restar
 
 // Kim (idx 2) pulls, I am next on his wheel, Bodo behind me. Kim gaps me by up to 12 m (inside
 // the 20 m chain) for gapS s; my draft is 0 while the gap is over 5 m.
-function gapRide(gapFrom, gapS) {
+function gapRide(gapFrom, gapS, {maxDx = 12} = {}) {
     return ride(t => {
         let dx = 2;
-        if (t >= gapFrom && t < gapFrom + gapS) dx = Math.min(12, 2 + (t - gapFrom) * 4);
-        else if (t >= gapFrom + gapS && t < gapFrom + gapS + 3) dx = Math.max(2, 12 - (t - gapFrom - gapS) * 4);
+        if (t >= gapFrom && t < gapFrom + gapS) dx = Math.min(maxDx, 2 + (t - gapFrom) * 4);
+        else if (t >= gapFrom + gapS && t < gapFrom + gapS + 3) dx = Math.max(2, maxDx - (t - gapFrom - gapS) * 4);
         return {me: {power: 230, draft: dx > 5 ? 0 : 100}, others: [{idx: 2, dx}, {idx: 1, dx: -2}]};
     }, {dur: 90});
 }
@@ -1063,9 +1115,19 @@ test('rotationStep: a gap behind the puller mid-pull does not start my pull', ()
     }
 });
 
-test('rotationStep: a gap in his last 10 s starts my pull; when he is back in front he keeps his since', () => {
-    // Kim's 60 s pull from 0: the gap opens at 52 (8 s left) and closes at 60-63.
+test('rotationStep: a 12 m gap in his last 10 s does not start my pull (no draft because I lost the wheel)', () => {
+    // Kim's 60 s pull from 0: I lose his wheel at 52 (8 s left), up to 12 m, and close it at 60-63. Until 3 Dec 2026
+    // this started my pull; a rider off the back is not in front (race of 3 Dec: "pulling" while dropped 12 m).
     const rows = gapRide(52, 8);
+    assert.deepEqual(events(rows), []);
+    for (const r of rows) {
+        assert.equal(r.puller, 'Kim', `s ${r.s}`); assert.equal(r.since, 0, `s ${r.s}`);
+    }
+});
+
+test('rotationStep: a near gap in his last 10 s starts my pull; when he is back in front he keeps his since', () => {
+    // As above, but the gap stays within DRAFT_LEAD_M (6 m): my draft is 0 there, I count as in front.
+    const rows = gapRide(52, 8, {maxDx: 5.5});
     const ev = events(rows);
     assert.equal(ev.length, 1); assert.match(ev[0], /:draftStart$/);
     const s0 = Number(ev[0].split(':')[0]);
@@ -1153,9 +1215,11 @@ test('trackFront: a start not newer than my last own event is not taken (dedupe 
     assert.equal(t.puller, 'me');
 });
 
-test('rotationStep: a draft start counts from when the gate opened, not from when I lost the wheel', () => {
-    // Kim pulls from 0 (60 s). I lose his wheel at 30 (12 m, inside the chain, draft 0) and stay
-    // gapped; at 60 he swings off and drops behind me by 64. Bodo is behind me throughout.
+test('rotationStep: gapped behind the puller I do not start; I take over when he drops behind me', () => {
+    // Kim pulls from 0 (60 s). I lose his wheel at 30 (12 m, inside the chain, draft 0) and stay gapped; at 60 he
+    // swings off and drops behind me by 64. Bodo is behind me throughout. Until 3 Dec 2026 my draft started my pull
+    // when his last 10 s began (50), 12 m behind him; now no draft start while he is more than DRAFT_LEAD_M ahead:
+    // I take over by position when he is behind me.
     const rows = ride(t => {
         let dx = 2;
         if (t >= 30 && t < 60) dx = Math.min(12, 2 + (t - 30) * 4);
@@ -1163,12 +1227,11 @@ test('rotationStep: a draft start counts from when the gate opened, not from whe
         const draft = dx > 5 ? 0 : (dx < 0 ? 0 : 100);
         return {me: {power: 260, draft}, others: [{idx: 2, dx}, {idx: 1, dx: -2}]};
     }, {dur: 90});
-    const ev = events(rows);
-    assert.equal(ev.length, 1); assert.match(ev[0], /:draftStart$/);
-    const s0 = Number(ev[0].split(':')[0]);
-    assert.equal(at(rows, s0).puller, 'Arvid');
-    // Kim's 60 s pull has 10 s left at 50: that is when the gate opened.
-    assert.ok(at(rows, s0).since >= 50 && at(rows, s0).since <= 51, JSON.stringify(at(rows, s0)));
+    assert.deepEqual(events(rows), []);
+    for (let s = 0; s < 63; s++) {
+        assert.equal(at(rows, s).puller, 'Kim', `s ${s}`);
+    }
+    assert.equal(at(rows, 66).puller, 'Arvid'); assert.equal(at(rows, 66).since, 63);
     assert.equal(at(rows, 89).puller, 'Arvid');
 });
 
@@ -1322,6 +1385,8 @@ test('captainNext: live next, planned next after the last puller, plan #1 before
     assert.deepEqual(R.captainNext({plan, view: null, reason: 'nolive', pullerId: 'zz'}), {rider: a, planned: true});
     // Final sprint (rotation off) and no plan: nothing.
     assert.equal(R.captainNext({plan, view: null, reason: 'finish', pullerId: 'a'}), null);
+    // Outside the reference group (road groups spec 2026-11-27, Goal 5): no guess, the Next line is a dim dash.
+    assert.equal(R.captainNext({plan, view: null, reason: 'outside', pullerId: 'a'}), null);
     assert.equal(R.captainNext({plan: null, view: null, reason: 'noplan', pullerId: null}), null);
 });
 
@@ -1927,8 +1992,8 @@ test('chaos: my pull end hands the pull to nobody; the next front rider is adopt
 });
 
 test('order: the undo of my false start is not classified, my start is', () => {
-    // Kim pulls, a gap in his last 10 s starts my pull (Arvid), he is back in front after it.
-    const rows = gapRide(52, 8);
+    // Kim pulls, a near gap in his last 10 s starts my pull (Arvid), he is back in front after it.
+    const rows = gapRide(52, 8, {maxDx: 5.5});
     const self = rows.find(r => r.st.front.adopt === 'self');
     const back = rows.find(r => r.st.front.adopt === 'back');
     assert.ok(self && back, 'my start and its undo');

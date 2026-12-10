@@ -71,6 +71,19 @@ code{font-family:var(--mono);font-size:.9em;font-weight:650;letter-spacing:.05em
 .btn.quiet{background:transparent;color:var(--accent);padding-inline:.5rem;justify-self:start}
 .btn.small{min-height:var(--tap);padding:.5rem .875rem;font-size:.9375rem}
 .btn.block{display:flex;width:100%}
+/* Continue with Google in Google's own look (its branding guidelines: white with a grey stroke, or
+   dark; the standard colour "G", ways-web.mjs GOOGLE_G, whose two styles are the last two rules) */
+.btn.gbtn{background:#fff;color:#1f1f1f;border-color:#747775}
+.btn.gbtn:hover{background:#f2f2f2}
+.btn.gbtn .g{width:20px;height:20px;flex:none}
+@media (prefers-color-scheme:dark){.btn.gbtn{background:#131314;color:#e3e3e3;border-color:#8e918f}.btn.gbtn:hover{background:#1f1f20}}
+.btn.gbtn .g mask{mask-type:alpha}
+.btn.gbtn .g-conic{background:conic-gradient(from 90deg,rgba(255, 70, 65, 1) 0deg,rgba(255, 70, 65, 1) 4.14555deg,rgba(49, 134, 255, 1) 39.154deg,rgba(49, 134, 255, 1) 72.0044deg,rgba(0, 165, 183, 1) 96.7463deg,rgba(14, 188, 95, 1) 120.897deg,rgba(14, 188, 95, 1) 154.722deg,rgba(108, 196, 0, 1) 179.136deg,rgba(255, 204, 0, 1) 203.588deg,rgba(255, 211, 20, 1) 226.915deg,rgba(255, 204, 0, 1) 251.688deg,rgba(255, 106, 43, 1) 273.129deg,rgba(253, 70, 65, 1) 289.305deg,rgba(255, 70, 65, 1) 359.593deg,rgba(255, 70, 65, 1) 360deg);height:100%;width:100%;opacity:1}
+/* Continue with Discord in Discord's look (its brand colour blurple #5865F2, white text and logo;
+   ways-web.mjs DISCORD_LOGO), the same in light and dark */
+.btn.dbtn{background:#5865f2;color:#fff;border-color:#5865f2}
+.btn.dbtn:hover{background:#4752c4;border-color:#4752c4}
+.btn.dbtn .d{width:20px;height:20px;flex:none}
 .btnrow{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-start}
 .btnrow>form{display:contents}
 
@@ -91,6 +104,10 @@ code{font-family:var(--mono);font-size:.9em;font-weight:650;letter-spacing:.05em
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r3);padding:1.125rem 1rem;box-shadow:var(--shadow);min-width:0}
 .card>*+*{margin-top:.875rem}
 .card-head{display:flex;align-items:baseline;justify-content:space-between;gap:.25rem .75rem;flex-wrap:wrap}
+/* a head with a button (People's Invite someone): the heading where every card's is, the 44 px
+   button centred on its line and reaching into the card's padding */
+.card-head:has(>.btn){align-items:center}
+.card-head>.btn{margin-block:calc((1.4625rem - var(--tap)) / 2)}
 .card h2,.card h3{font-size:1.125rem;line-height:1.3;font-weight:700}
 /* a card that holds the page's h1 (the public pages, publicPage in ui.mjs) */
 .card>h1{font-size:1.5rem;line-height:1.2;font-weight:750;letter-spacing:-.01em}
@@ -174,6 +191,10 @@ form[data-arm].armed>[data-arm-open]{display:none}
 .banner .i{color:var(--warn-icon);margin-top:.1rem}
 .banner.info{background:var(--neutral-bg);border-color:var(--neutral-bd);color:var(--neutral-fg)}
 .banner.info .i{color:var(--neutral-icon)}
+/* the operator view's band on top of every captain page (ui.mjs operatorBand, support access) */
+.opband{display:flex;flex-wrap:wrap;gap:.5rem .75rem;align-items:center;padding:.5rem max(1rem,env(safe-area-inset-right)) .5rem max(1rem,env(safe-area-inset-left));background:var(--warn-bg);border-bottom:1px solid var(--warn-bd);color:var(--warn-fg);font-weight:600}
+.opband>.i{color:var(--warn-icon);flex:none}
+.opband>p{margin:0;flex:1 1 12rem;min-width:0;overflow-wrap:anywhere}
 /* the note without the script (ui.mjs appPage): the page's side padding and width */
 .nojs{max-width:44rem;margin:0 auto;padding:.75rem max(1rem,env(safe-area-inset-right)) 0 max(1rem,env(safe-area-inset-left))}
 .flash.ok{background:var(--ok-bg);border-color:var(--ok-bd);color:var(--ok-fg)}
@@ -241,6 +262,9 @@ input[type=radio],input[type=checkbox]{width:1.25rem;height:1.25rem;margin:.15re
 .pv-list .warn .i{color:var(--warn-icon)}.pv-list .warn{color:var(--warn-fg)}
 .pv-list .err .i{color:var(--err-icon)}.pv-list .err{color:var(--err-fg)}
 .pv-list .neutral .i{color:var(--neutral-icon)}
+/* the privacy page's Google and Discord sections: six labelled points, the labels bold */
+.pv-way dt{font-weight:600}
+.pv-way dd+dt{margin-top:.75rem}
 
 .ptable{width:100%;border-collapse:collapse;font-size:.9375rem;overflow-wrap:normal}
 .ptable th,.ptable td{padding:.5rem .375rem;border-top:1px solid var(--border);text-align:left}
@@ -466,9 +490,11 @@ div.race.later{padding-top:.5rem;border-top:1px solid var(--border)}
 .crumbs [aria-current]{color:var(--text)}
 .crumbs .sep{color:var(--muted);font-weight:400}
 
+.imprint{font-style:normal;line-height:1.6;margin:0 0 .75rem}
 .foot{display:flex;flex-wrap:wrap;justify-content:center;gap:0 .25rem;padding-top:.5rem;font-size:.9375rem}
 .foot a,.foot button{display:inline-flex;align-items:center;gap:.375rem;min-height:var(--tap);padding:0 .625rem;color:var(--muted);background:none;border:0;font:inherit;font-size:.9375rem;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:.25em;cursor:pointer}
 .foot form{display:contents}
+.foot a[aria-current=page]{color:var(--text);font-weight:600;text-decoration:none}
 .foot-clubs{flex:0 0 100%;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 .25rem;padding-bottom:.25rem;margin-bottom:.25rem;border-bottom:1px solid var(--border)}
 .foot-label{flex:0 0 100%;text-align:center;font-size:.8125rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:0}
 
@@ -476,6 +502,12 @@ div.race.later{padding-top:.5rem;border-top:1px solid var(--border)}
 .clubhead{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;padding-top:.5rem}
 .clubhead h1{font-size:1.875rem;line-height:1.15;font-weight:750;letter-spacing:-.01em}
 .clubhead .btn{flex:none}
+/* the head's actions: Club settings alone at the head's right as before; with Invite someone (the
+   Club role, .two) on phones a line of their own under the title, so the club's name keeps its line;
+   from 1024 px both beside the title (the head below gives them its line) */
+.clubhead:has(>.clubacts.two){flex-wrap:wrap}
+.clubacts{display:flex;flex:none}
+.clubacts.two{flex:1 1 100%;flex-wrap:wrap;gap:0 .5rem;margin:-.5rem 0 0 -.5rem}
 .tiles{display:grid;gap:.75rem}
 .tile{display:grid;gap:.5rem;padding:.875rem 1rem 1rem;background:var(--surface);border:1px solid var(--border);border-left:5px solid var(--border);border-radius:var(--r3);box-shadow:var(--shadow);color:var(--text);text-decoration:none}
 a.tile:hover{border-color:var(--control)}
@@ -535,6 +567,8 @@ a.tile:hover{border-color:var(--control)}
 /* a row's strip (a recording's Delete) takes the row's whole width, under the row */
 .rows>li:has(form.armed){flex-wrap:wrap}
 .rowbtns:has(form.armed){flex:1 1 100%}
+.people>li{flex-wrap:wrap}
+.people>li>.fold{flex:1 1 100%;padding-block:0}
 .rowbtns .btn{min-width:var(--tap);padding-inline:.625rem}
 .recs{display:grid;gap:.75rem}
 .recgroup>.nm{font-weight:700;font-size:.9375rem;color:var(--muted);padding-bottom:.25rem}
@@ -542,8 +576,15 @@ a.tile:hover{border-color:var(--control)}
 .log li:first-child{border-top:0}
 .log time{color:var(--muted);white-space:nowrap;min-width:3rem}
 .log .team{font-weight:600}
-.value{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
-.value .i{color:var(--muted)}
+.value{display:flex;gap:.5rem;align-items:flex-start}
+.value .i{color:var(--muted);margin-top:.15rem}
+/* Your account (account.mjs): "This device" and "open now" as a small grey tag at the end of the
+   line under the name (it wraps with that line, never to the row's far edge); a club's name as the
+   way into it (a POST /switch drawn as a link, 44 px high) */
+.tag.mine{background:var(--neutral-bg);color:var(--neutral-fg);border-color:var(--neutral-bd);font-size:.75rem;font-weight:650;letter-spacing:.02em;text-transform:none;white-space:nowrap}
+.nm>form{display:contents}
+.linkbtn{display:inline-flex;align-items:center;min-height:var(--tap);padding:0;margin:-.375rem 0;border:0;background:none;font:inherit;font-weight:600;color:var(--accent);text-align:left;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:.2em;cursor:pointer}
+.linkbtn:hover{text-decoration-color:currentColor}
 /* the settings pages' columns of cards (user, 23 Nov 2026): from 1180 px only; below that the boxes
    give their cards to the page, which keeps its one column (.setend: the team's ZwiftGopher link and
    the danger zone at the end) */
@@ -551,6 +592,26 @@ a.tile:hover{border-color:var(--control)}
 .danger-zone{border:1px solid var(--danger-bd);background:var(--danger-soft);border-radius:var(--r3);padding:1.125rem 1rem;display:grid;gap:.75rem;justify-items:start}
 .danger-zone h2{display:flex;align-items:center;gap:.5rem;font-size:1.125rem;color:var(--danger-text)}
 .danger-zone>form.armed{justify-self:stretch}
+
+/* an overlay (native popover, no script needed: the club settings' Invite form, settings-page.mjs
+   inviteSheet): from 600 px a panel in the middle, at most 32rem wide, over a dimmed page; on phones a
+   sheet from the bottom over the whole width, the page dimmed as well; it scrolls inside when taller
+   than the screen. The popover's own rule hides it while closed */
+.sheet[popover]{position:fixed;inset:0;margin:auto;width:min(32rem,calc(100% - 2rem));height:fit-content;max-height:calc(100dvh - 2rem);overflow-y:auto;overscroll-behavior:contain;padding:1.125rem 1rem 1.25rem;border:1px solid var(--border);border-radius:var(--r3);background:var(--surface);color:var(--text);box-shadow:var(--shadow-pop)}
+.sheet:popover-open{display:grid;gap:1rem;align-content:start}
+.sheet::backdrop{background:rgb(10 14 20/.5)}
+.sheet:focus{outline:none}
+.sheet-head{display:flex;align-items:center;justify-content:space-between;gap:.75rem}
+.sheet-head h2{font-size:1.25rem;line-height:1.3;font-weight:750}
+.sheet-head .btn{margin:-.375rem -.5rem -.375rem 0}
+.sheet>.sheet-head{margin-bottom:-.25rem}
+/* (the form's first child is the hidden club field, withClub: no gap above the Role choice) */
+.sheet .stack>[type=hidden]:first-child+*{margin-top:0}
+.sheet>.flash{margin:0}
+@media (max-width:599.98px){
+  .sheet[popover]{inset:auto 0 0 0;margin:0;width:100%;max-width:none;max-height:calc(100dvh - 3rem);border-width:1px 0 0;border-radius:var(--r3) var(--r3) 0 0;
+    padding:1rem max(1rem,env(safe-area-inset-right)) calc(1.25rem + env(safe-area-inset-bottom)) max(1rem,env(safe-area-inset-left))}
+}
 
 /* what shows from 1024 px only: the team page's title in the page, the breadcrumb */
 @media (max-width:1023.98px){.desk{display:none!important}}
@@ -620,7 +681,7 @@ a.tile:hover{border-color:var(--control)}
   .nojs{max-width:51rem;margin:0 0 0 18.5rem;padding:.75rem 2.5rem 0}
   /* the head: kicker, then the title and the action beside it; the inner boxes give their items to it */
   .app :is(.pagehead,.clubhead){display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:.375rem 1.25rem;padding:0;margin:0}
-  .app :is(.clubhead>div,.teamhead){display:contents}
+  .app :is(.clubhead>div,.teamhead,.clubacts){display:contents}
   .app :is(.pagehead,.clubhead)>*,.app :is(.pagehead,.clubhead) .kicker{flex:0 0 100%}
   .app :is(.pagehead,.clubhead) h1{flex:0 1 auto;min-width:0;font-size:2rem;line-height:1.15;font-weight:750;letter-spacing:-.01em}
   .app .kicker{min-height:1.25rem;margin:0}

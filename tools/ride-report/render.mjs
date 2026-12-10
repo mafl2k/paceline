@@ -209,7 +209,8 @@ export function renderMarkdown(r) {
         L.push('', '**Abriss-Zähler je Fahrer:**', '');
         L.push(table(['Fahrer', 'echte Lücken', 'Replay früh', 'Replay voll', 'angezeigt'],
                      G.perRider.map(x => [x.who, x.real, x.replayEarly, x.replayFull, v(x.shown)])));
-        L.push('', '**Letzte 500 m** (stumm, wie gewollt; hier nur gelistet, mit der heutigen Engine):', '');
+        L.push('', '**Letzte 500 m** (im alten Kern des Replays stumm, hier nur gelistet; der Mod warnt dort seit 27.11.2026 ' +
+               'kritische Lücken bis zum Sprint, die stehen auch unter „angezeigt“):', '');
         L.push(G.finishZone === null ? '_Ziellinie unbekannt_\n' :
             table(['Zeit', 'Fahrer', 'Stufe', 'Lücke m', 'Windschatten W', 'kritisch', 'Zähler davor', 'm vor der Linie'],
                   G.finishZone.map(x => [T(x.at), x.who, x.level, x.g, v(x.draftW), bool(x.critical), x.before, x.toLineM])));

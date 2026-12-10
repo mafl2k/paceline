@@ -171,7 +171,7 @@ test('readConfig: empty is unset, bad values stop the start', () => {
     const empty = readConfig(Object.fromEntries(['PORT', 'PUBLIC_URL', 'PACELINE_HOST', 'PACELINE_TZ', 'MAX_CIRCLES',
         'LOG_MAX_FILE_MB', 'LOG_MAX_TOTAL_MB', 'LOG_MAX_CIRCLE_MB', 'LOG_RETENTION_DAYS', 'MOD_MIN_VERSION', 'MOD_NOTICE',
         'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS', 'MAIL_FROM',
-        'MAIL_MAX_PER_DAY', 'REGISTRATION', 'PRIVACY_CONTACT', 'PRIVACY_WHERE', 'ADMIN_USER', 'ADMIN_PASS', 'UPLOAD_USER', 'UPLOAD_PASS',
+        'MAIL_MAX_PER_DAY', 'REGISTRATION', 'PRIVACY_CONTACT', 'PRIVACY_WHERE', 'IMPRINT', 'ADMIN_USER', 'ADMIN_PASS', 'UPLOAD_USER', 'UPLOAD_PASS',
         'TRUSTED_PROXY_HOPS', 'CODE_SECRET', 'BACKUP_RETENTION_MONTHS'].map(k => [k, '']).concat([['DATA_DIR', DATA_DIR]])));
     assert.deepEqual(empty, cfg);
 
@@ -219,6 +219,23 @@ test('readConfig: CODE_SECRET needs 32 characters, and is never printed', () => 
     assert.ok(!on.includes(secret));
     const off = modeLine(readConfig({DATA_DIR}));
     assert.match(off, /private clubs: off \(no CODE_SECRET\)/);
+});
+
+
+test('readConfig: IMPRINT is lines split at |, trimmed, 1000 characters at most, no control characters', () => {
+    const DATA_DIR = '/tmp/paceline-config-test';
+    const imp = env => readConfig({DATA_DIR, ...env}).imprint;
+    assert.equal(imp({}), null);
+    assert.equal(imp({IMPRINT: ''}), null);
+    assert.equal(imp({IMPRINT: ' | |  '}), null, 'only separators and spaces counts as unset');
+    assert.deepEqual(imp({IMPRINT: ' Kim Example |Musterweg 1|| 12345 Beispielstadt '}), ['Kim Example', 'Musterweg 1', '12345 Beispielstadt']);
+    assert.ok(Object.isFrozen(imp({IMPRINT: 'x'})));
+    assert.deepEqual(imp({IMPRINT: 'x'.repeat(1000)}), ['x'.repeat(1000)]);
+    assert.throws(() => readConfig({DATA_DIR, IMPRINT: 'x'.repeat(1001)}), e => /IMPRINT is too long/.test(e.message) && !e.message.includes('xxx'));
+    for (const bad of ['one\ntwo', 'tab\there', 'nul\u0000', 'c1\u0085', 'sep\u2028x']) {
+        assert.throws(() => readConfig({DATA_DIR, IMPRINT: bad}), /IMPRINT has control characters/, JSON.stringify(bad));
+    }
+    assert.doesNotMatch(modeLine(readConfig({DATA_DIR, IMPRINT: 'Somewhere'})), /Somewhere|IMPRINT/);
 });
 
 
@@ -459,6 +476,8 @@ test('readBody tells a client abort from node\'s request timeout', async () => {
 
 test('logPath: tokens and Zwift IDs out', () => {
     assert.equal(logPath('/m/AbCdEfGhIjKlMnOpQrStUv'), '/m/…');
+    // the sign-in mail's link (device sign-in): its token never reaches the log either
+    assert.equal(logPath('/s/AbCdEfGhIjKlMnOpQrStUv'), '/s/…');
     assert.equal(logPath('/api/v3/rider/1001'), '/api/v3/rider/…');
     assert.equal(logPath('/api/v3/rider/7'), '/api/v3/rider/…');
     assert.equal(logPath('/api/plan/by-athlete/5100005'), '/api/plan/by-athlete/…');
@@ -497,8 +516,46 @@ test('a failed request logs its path without IDs and the error kind without its 
 test('redactPath', () => {
     assert.equal(redactPath('/m/AbCdEfGhIjKlMnOpQrStUv'), '/m/…');
     assert.equal(redactPath('/t/x/y'), '/t/…/y');
+    assert.equal(redactPath('/s/AbCdEfGhIjKlMnOpQrStUv'), '/s/…');
+    assert.equal(redactPath('/s/x/y'), '/s/…/y');
+    // an invite link (captain accounts)
+    assert.equal(redactPath('/i/abc_DEF-123456789012345'), '/i/…');
+    assert.equal(redactPath('/i/abc_DEF-123456789012345?x=1'), '/i/…');
+    assert.equal(logPath('/i/abc_DEF-123456789012345'), '/i/…');
+    assert.equal(redactPath('/signin/code'), '/signin/code');
+    assert.equal(redactPath('/static/app.css'), '/static/app.css');
     assert.equal(redactPath('/manage'), '/manage');
     assert.equal(redactPath('/api/v3/rider/1001'), '/api/v3/rider/1001');
+});
+
+
+test('an aborted POST /i/<token> logs the path without its token; the invite stays', async () => {
+    const {makeClub, storeClub} = await import('./manage-helpers.mjs');
+    const {addInvite} = await import('../members.mjs');
+    const srv = await startServer();
+    const lines = [];
+    const old = {warn: console.warn, error: console.error};
+    console.warn = (...a) => lines.push(a.join(' '));
+    console.error = (...a) => lines.push(a.join(' '));
+    try {
+        const c = makeClub();
+        const {token} = addInvite(c.club, {role: 'club', teams: [], by: null}, Date.now());
+        storeClub(srv.store, c);
+        const socket = net.connect(Number(new URL(srv.base).port), '127.0.0.1');
+        await new Promise(r => socket.once('connect', r));
+        socket.write(`POST /i/${token} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 1000\r\n\r\nx=`);
+        await new Promise(r => setTimeout(r, 50));
+        socket.destroy();
+        for (let i = 0; i < 100 && lines.length === 0; i++) {
+            await new Promise(r => setTimeout(r, 20));
+        }
+        assert.ok(lines.some(l => l === 'request aborted by the client: POST /i/…'), lines.join('\n'));
+        assert.ok(!lines.join('\n').includes(token));
+        assert.equal(srv.store.get('k7f3q9x2m4').invites.length, 1);
+    } finally {
+        Object.assign(console, old);
+        await srv.stop();
+    }
 });
 
 

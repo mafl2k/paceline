@@ -138,6 +138,26 @@ export function readConfig(env) {
         throw new Error('PRIVACY_WHERE has control characters: use plain text on one line');
     }
 
+    // The imprint (/imprint, the German Impressum): the operator's name, postal address and contact as
+    // free text, its lines split at '|' (an env value has no line breaks): trimmed lines, empty ones
+    // dropped, at most 1000 characters, no control characters. The page escapes it; unset, it names
+    // PRIVACY_CONTACT. The message does not repeat the value.
+    const imprintRaw = get('IMPRINT')?.trim() || null;
+    if (imprintRaw !== null && imprintRaw.length > 1000) {
+        throw new Error('IMPRINT is too long: it takes at most 1000 characters');
+    }
+    if (imprintRaw !== null && /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(imprintRaw)) {
+        throw new Error('IMPRINT has control characters: use one line, its lines split with |');
+    }
+    const imprintLines = imprintRaw === null ? [] : imprintRaw.split('|').map(l => l.trim()).filter(Boolean);
+    const imprint = imprintLines.length > 0 ? Object.freeze(imprintLines) : null;
+
+    // Continue with Discord (discord.mjs): the application's client id (`user`) and secret (`pass`),
+    // both or neither. Never logged; the start line says on or off.
+    const discord = pair('DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET');
+    // Continue with Google (google.mjs): the OAuth client's id and secret (Google Cloud), the same way.
+    const google = pair('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET');
+
     return Object.freeze({
         dataDir: get('DATA_DIR') ?? '/data',
         port: int('PORT', 8080, 0, 65535),
@@ -159,10 +179,13 @@ export function readConfig(env) {
         privacyContact: get('PRIVACY_CONTACT'),
         operatorEmail,
         privacyWhere,
+        imprint,
         admin: op.login,
         adminFallback: op.fallback,
         trustedProxyHops: int('TRUSTED_PROXY_HOPS', 1),
         codeSecret,
+        discord,
+        google,
     });
 }
 
@@ -185,6 +208,8 @@ export function modeLine(cfg) {
         `admin: ${!cfg.admin ? 'off' : cfg.adminFallback ? 'on (UPLOAD_* fallback — set ADMIN_*)' : 'on'}`,
         `registration: ${mailOn(cfg) ? cfg.registration : 'off (no mail)'}`,
         `private clubs: ${cfg.codeSecret ? 'on' : 'off (no CODE_SECRET)'}`,
+        `discord: ${!cfg.discord ? 'off' : cfg.publicUrl ? 'on' : 'off (PUBLIC_URL unset)'}`,
+        `google: ${!cfg.google ? 'off' : cfg.publicUrl ? 'on' : 'off (PUBLIC_URL unset)'}`,
         `privacy contact: ${cfg.privacyContact ? 'set' : 'unset'}`,
     ].join('; ');
 }

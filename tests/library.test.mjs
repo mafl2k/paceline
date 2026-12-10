@@ -147,7 +147,54 @@ test('planEntry: the entry the windows ride, never an ended file plan with the s
     assert.equal(L.planEntry(lib, {now: T0 + 18 * H, ...on}), null);
     assert.equal(L.planEntry(lib, {now: T0 + 18 * H, serverOn: false}).sig, 'F');
 
-    const server = L.addPlan(lib, {sig: 'V', json: '{}', text: null, loadedAt: T0, source: 'server'});
+    // A server plan has no file plan's 18 h after loading: its own end counts from its event's
+    // start (serverEnded), here 10 h ago.
+    const server = L.addPlan(lib, {sig: 'V', json: '{}', text: null, loadedAt: T0, source: 'server',
+                                   startAt: new Date(T0 + 30 * H).toISOString()});
     assert.equal(L.planEntry(server, {now: T0 + 40 * H, ...on}).sig, 'V');
     assert.equal(L.planEntry(L.normalizeLibrary(null), {now: T0, ...on}), null);
+});
+
+
+const srv = (extra = {}) => ({sig: 'RE5CFQ', json: '{}', text: null, loadedAt: T0 - H / 2, source: 'server',
+                              eventKey: `4567890:${T0}`, startAt: new Date(T0).toISOString(), ...extra});
+
+test('eventStartOf: eventKey, then startAt, then loadedAt', () => {
+    assert.equal(L.eventStartOf(srv()), T0);
+    assert.equal(L.eventStartOf(srv({eventKey: 'junk', startAt: new Date(T0 + H).toISOString()})), T0 + H);
+    // Both valid and different: the eventKey wins over startAt.
+    assert.equal(L.eventStartOf(srv({eventKey: `4567890:${T0}`, startAt: new Date(T0 + H).toISOString()})), T0);
+    assert.equal(L.eventStartOf(srv({eventKey: 'junk', startAt: 'junk'})), T0 - H / 2);
+    assert.equal(L.eventStartOf(srv({eventKey: undefined, startAt: undefined})), T0 - H / 2);
+});
+
+test('serverEnded: not before 12 h after the event start, also before the start', () => {
+    assert.equal(L.SERVER_MAX_MS, 12 * H);
+    assert.equal(L.serverEnded(srv(), {now: T0 - H / 2}), false);
+    assert.equal(L.serverEnded(srv(), {now: T0 + 12 * H - 1}), false);
+    assert.equal(L.serverEnded(srv(), {now: T0 + 12 * H}), true);
+    assert.equal(L.serverEnded({...srv(), source: 'file'}, {now: T0 + 100 * H}), false);
+    assert.equal(L.serverEnded(null, {now: T0}), false);
+});
+
+test('serverEnded: counts from the later of the event start and the local load time', () => {
+    // A PC clock 13 h ahead of Zwift: the plan arrives (loadedAt) 13 h after the event start. It
+    // must not be over on arrival, but 12 h after it was loaded.
+    const ahead = srv({loadedAt: T0 + 13 * H});
+    assert.equal(L.serverEnded(ahead, {now: T0 + 13 * H}), false);
+    assert.equal(L.serverEnded(ahead, {now: T0 + 25 * H - 1}), false);
+    assert.equal(L.serverEnded(ahead, {now: T0 + 25 * H}), true);
+    // A normal clock: the event start is the later one, as before.
+    assert.equal(L.serverEnded(srv(), {now: T0 + 12 * H}), true);
+    // A plan without a usable loadedAt falls back to the event start.
+    assert.equal(L.serverEnded(srv({loadedAt: undefined}), {now: T0 + 12 * H}), true);
+    assert.equal(L.serverEnded(srv({loadedAt: undefined}), {now: T0 + 12 * H - 1}), false);
+});
+
+test('planEntry: an ended server plan is no plan, with the server on or off', () => {
+    const lib = L.addPlan(L.normalizeLibrary(null), srv());
+    assert.equal(L.planEntry(lib, {now: T0 + H, serverOn: true}).sig, 'RE5CFQ');
+    assert.equal(L.planEntry(lib, {now: T0 + 4 * 24 * H, serverOn: true}), null);
+    assert.equal(L.planEntry(lib, {now: T0 + 4 * 24 * H, serverOn: false}), null);
+    assert.equal(L.activeEntry(lib).sig, 'RE5CFQ');    // kept in the library, only not ridden
 });

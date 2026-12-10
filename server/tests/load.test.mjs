@@ -148,7 +148,7 @@ test('startup load test: MAX_CIRCLES clubs at full caps', t => {
         assert.ok(bytes > 0.95 * MAX_CLUB_BYTES, `a full club is only ${bytes} bytes`);
 
         const code = `Promise.all([import(${JSON.stringify(DB_URL)}), import(${JSON.stringify(STORE_URL)})]).then(([{openDb}, {openStore}]) => {
-            const store = openStore({db: openDb(${JSON.stringify(dataDir)}), now: Date.now});
+            const store = openStore({db: openDb(${JSON.stringify(dataDir)}), now: () => ${NOW}});
             gc();
             const m = process.memoryUsage();
             const t0 = performance.now();

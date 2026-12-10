@@ -5,7 +5,15 @@
 // of one second differ. Every 60 steps the shown puller moves on to the next plan rider (or the
 // plan rider `puller` names, 0-based); riders 1-3 of the plan are present (none listed when
 // `noPresent`), the third sits out when `out` names him, the rest are not in the group.
-export const stub = {outKind: 'set', view: false, chaos: false, reason: null, hill: false, noPresent: false, puller: null, tick: null};
+// `carried`: every plan swap (carryRotation) as {n: the steps so far, sig}.
+export const stub = {outKind: 'set', view: false, chaos: false, reason: null, hill: false, noPresent: false, puller: null, tick: null,
+                     carried: []};
+
+// The mod's plan swap (paceline.mjs loadPlan up to 0.3.4).
+export function carryRotation(st, plan) {
+    stub.carried.push({n: st.n, sig: plan.sig});
+    return st;
+}
 
 export function initialRotation() {
     return {n: 0, front: {puller: null}, present: [], order: {chaos: false, out: new Set()}, hill: null, cfg: stub};

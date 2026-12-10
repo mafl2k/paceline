@@ -1110,6 +1110,9 @@ const parse = line => {
 // .live, shown.next.id). The turn clocks' change (det.turn.change, 23 Nov 2026) names its riders in
 // `from` and `to`: ID fields there only (TURN_ID_KEYS), since `from`/`to` elsewhere need not be IDs.
 // Their lists (det.turn.hanging and .out, det.old.out) are lists of IDs.
+// The change signals' waiting candidate (det.turn.wait, 26 Nov 2026) names him in `id`, an ID key anywhere; the
+// field is called `wait` and not `sig`, which CODE_KEYS keeps as a plan code. The in-line score (det.turn.line,
+// 28 Nov 2026): `out` a list of IDs, `id` the rider whose gap cut them off (an ID key anywhere, so no scope).
 const ID_KEYS = new Set(['id', 'athleteId', 'selfId', 'watchingId', 'puller', 'frontId', 'wheel', 'wheelObs', 'wheelCue', 'planned', 'live']);
 const TURN_ID_KEYS = new Set([...ID_KEYS, 'from', 'to']);
 // Where the walk is: 'det' (a line's det), 'det.turn', 'det.turn.change'; null elsewhere.

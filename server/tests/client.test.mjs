@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import {
     shouldReload, holdsReload, restoredInput, reloadDecision, timeoutSignal, redrawOn, dateRedraw, startRedraw, eventRedraw, touchedList,
     armPress, armNeeded, ARM_GUARD_MS, submitDecision, typedHolds, fillText, panelUrl, swapDecision, selClasses, selKey, submitButtons, bodyClasses, cockpitHome, popStep, sheetScroll, focusAfter,
-    dateChangeRedraw, pickedRow, swapMarks, foldField, keepShut, armsOn,
+    dateChangeRedraw, pickedRow, swapMarks, foldField, keepShut, armsOn, zonePick,
 } from '../client.mjs';
 
 
@@ -467,4 +467,20 @@ test('keepShut: a redraw sent with the race fold open, which the captain closed 
     assert.equal(keepShut(true, true), false);
     assert.equal(keepShut(false, false), false);
     assert.equal(keepShut(true, null), false);
+});
+
+
+test('zonePick: the browser\'s zone only for an untouched select, and only when offered', () => {
+    const offered = ['Europe/Berlin', 'America/New_York'];
+    const fresh = {offered, current: 'Europe/Berlin', drawn: 'Europe/Berlin'};
+    assert.equal(zonePick({browser: 'America/New_York', ...fresh}), 'America/New_York');
+    // an alias the list does not hold (Review Focus 4)
+    assert.equal(zonePick({browser: 'Asia/Calcutta', ...fresh}), null);
+    // none at all
+    assert.equal(zonePick({browser: '', ...fresh}), null);
+    assert.equal(zonePick({browser: undefined, ...fresh}), null);
+    // the select shows another zone than the one drawn (a form the browser restored): left alone
+    assert.equal(zonePick({browser: 'America/New_York', offered, current: 'UTC', drawn: 'Europe/Berlin'}), null);
+    // the browser's zone is the one drawn already: nothing to do
+    assert.equal(zonePick({browser: 'Europe/Berlin', ...fresh}), null);
 });

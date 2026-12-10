@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {T, CODE_SECRET, planJson} from './helpers.mjs';
 import {
     serve, textOf, count, flashOf, post, followPost, armOf, CLUB_FIELD, VERSION_OF, CID, element, elements, sheetsOf, postUpload, storedClub,
-    makeClub, upload, ROLLERS, intake,
+    makeClub, upload, ROLLERS, intake, assertSetCookies,
 } from './manage-helpers.mjs';
 import {uploadSheet, makeLive, setRace, storeEntry} from '../club.mjs';
 import {storeAsk} from '../store-form.mjs';
@@ -525,7 +525,7 @@ test('the fragment never takes a flash: the next page does', async t => {
     const both = `${cookie}; ${pair}`;
     const frag = await srv.get(`${PATH}?panel=1&tv=${VERSION_OF(srv, 'rollers')}`, both);
     assert.equal(frag.status, 200);
-    assert.equal(frag.headers.getSetCookie().length, 0);
+    assertSetCookies(frag, cookie, [], 'no flash cookie');
     assert.equal(flashOf(await frag.text()), null);
     const full = await srv.get(PATH, both);
     assert.deepEqual(flashOf(await full.text()), {kind: 'ok', text: 'Renamed to \'Rollers · easy\'.'});

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Pr from '../pages/src/engine/prefs.mjs';
-import {DEFAULT_SERVER_URL} from '../pages/src/engine/planserver.mjs';
+import {DEFAULT_SERVER_URL, RELEASE_SERVER_URL, BETA_SERVER_URL} from '../pages/src/engine/planserver.mjs';
 
 
 test('normalizePrefs: target unit W/kg by default; a stored unit counts once the rider picked it', () => {
@@ -36,7 +36,7 @@ test('normalizePrefs: plan server defaults and status', () => {
                          serverClub: 'Kettenfett RC', serverNotice: 'Update Paceline', serverFits: 2,
                          serverOpensAt: 1763578800000, serverOpensLabel: 'Rollers fast', serverOkAt: 5,
                          serverError: 'offline', serverCheckedAt: 6, logUpload: false, logUploadSince: null,
-                         demoUntil: null, showNext: false, showRotation: false, tttOnly: true,
+                         demoUntil: null, showNext: false, showRotation: false, showPullerDiff: false, tttOnly: true,
                          recordWithoutPlan: false});
     const bad = Pr.normalizePrefs({serverOn: 'yes', serverUrl: '  ', serverUrlSet: true, serverEtag: 7,
                                    serverError: 'boom', serverOkAt: 'x'});
@@ -206,4 +206,64 @@ test('normalizePrefs: showNext (captain line) is off by default, booleans kept',
     assert.equal(Pr.defaultPrefs().showNext, false);
     assert.equal(Pr.normalizePrefs({showNext: true}).showNext, true);
     assert.equal(Pr.normalizePrefs({showNext: 'yes'}).showNext, false);
+});
+
+
+test('normalizePrefs: showPullerDiff (puller against his plan, captain mode) is off by default, booleans kept', () => {
+    assert.equal(Pr.defaultPrefs().showPullerDiff, false);
+    assert.equal(Pr.normalizePrefs({showPullerDiff: true}).showPullerDiff, true);
+    assert.equal(Pr.normalizePrefs({showPullerDiff: 1}).showPullerDiff, false);
+});
+
+
+test('normalizePrefs: a beta build\'s stored default moves to production', () => {
+    const p = Pr.normalizePrefs({serverUrl: BETA_SERVER_URL, serverUrlSet: false});
+    assert.equal(p.serverUrl, RELEASE_SERVER_URL);
+    assert.equal(p.serverUrlSet, false);
+    const typed = Pr.normalizePrefs({serverUrl: BETA_SERVER_URL, serverUrlSet: true});
+    assert.equal(typed.serverUrl, BETA_SERVER_URL);
+});
+
+test('serverConfigChange: toggling the server keeps a typed beta URL', () => {
+    let p = Pr.normalizePrefs(null);
+    p = {...p, ...Pr.serverConfigChange(p, {serverOn: true, serverUrl: BETA_SERVER_URL})};
+    assert.equal(p.serverUrlSet, true);
+    p = {...p, ...Pr.serverConfigChange(p, {serverOn: false, serverUrl: BETA_SERVER_URL})};
+    p = {...p, ...Pr.serverConfigChange(p, {serverOn: true, serverUrl: BETA_SERVER_URL})};
+    assert.equal(p.serverUrl, BETA_SERVER_URL);
+    assert.equal(p.serverUrlSet, true);
+});
+
+test('customServerHost: the host of a typed server, null for production or with the server off', () => {
+    const p = {...Pr.normalizePrefs(null), serverUrl: BETA_SERVER_URL, serverUrlSet: true};
+    assert.equal(Pr.customServerHost(p), 'ttt-beta.mafl.net');
+    assert.equal(Pr.customServerHost({...p, serverOn: false}), null);
+    assert.equal(Pr.customServerHost(Pr.normalizePrefs(null)), null);
+    assert.equal(Pr.customServerHost({...p, serverUrl: 'https://ttt.example.org:8443/x'}), 'ttt.example.org:8443');
+    assert.equal(Pr.customServerHost({...p, serverUrl: 'not a url'}), 'not a url');
+});
+
+test('customServerHost: production in any spelling is no custom server', () => {
+    const p = {...Pr.normalizePrefs(null), serverUrlSet: true};
+    for (const url of ['https://ttt.mafl.net/', 'https://TTT.mafl.net', 'http://ttt.mafl.net', ' https://ttt.mafl.net// ']) {
+        assert.equal(Pr.customServerHost({...p, serverUrl: url}), null, url);
+    }
+});
+
+
+test('closeSave: the settings window stores only an unsaved edit of the server address on close', () => {
+    // Review of task 2 (26 Nov 2026): two settings windows share the prefs. Window A still shows the
+    // beta server after the rider switched to production in window B: closing A must not write
+    // beta back. Only an address typed in this window and not yet saved is stored.
+    const prod = Pr.normalizePrefs({serverOn: true});
+    assert.equal(Pr.closeSave(prod, {serverUrl: BETA_SERVER_URL}, false), null);
+    const typed = Pr.closeSave(prod, {serverUrl: ` ${BETA_SERVER_URL} `}, true);
+    assert.equal(typed.serverUrl, BETA_SERVER_URL);
+    assert.equal(typed.serverUrlSet, true);
+    assert.equal(typed.serverOn, true);
+    // The on/off box saves at once; the close keeps what is stored, never the form's box.
+    const off = Pr.normalizePrefs({serverOn: false});
+    assert.equal(Pr.closeSave(off, {serverUrl: BETA_SERVER_URL, serverOn: true}, true).serverOn, false);
+    // Typed and then typed back to what is stored: nothing to write.
+    assert.equal(Pr.closeSave(prod, {serverUrl: prod.serverUrl}, true), null);
 });

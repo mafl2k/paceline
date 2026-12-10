@@ -2,11 +2,12 @@
 // Paceline race reference: what really happened in a race, from the recordings of several riders
 // (see README.md here).
 //   node tools/race-ref/race-ref.mjs <race folder | recording.jsonl[.gz] ...> [--plan <SIG>=<plan.json> ...]
-//                                    [--out <dir>] [--names]
+//                                    [--out <dir>] [--names] [--live-plans]
 // A race folder is what the plan server's Download race tar gives: the recordings (*.jsonl,
 // *.jsonl.gz) and plans/<SIG>.json (read as --plan <SIG>=<file>). Writes <dir>/reference.json and
 // <dir>/reference.md (default dir: <folder>-reference next to the folder, or <recording name>-reference
-// next to the first recording, so real data never lands in the repository by accident).
+// next to the first recording, so real data never lands in the repository by accident). --live-plans: a race whose plan
+// was replaced mid-race is judged on the plan live at each second (input.mjs livePlanStretches).
 import fs from 'node:fs';
 import path from 'node:path';
 import {parsePlanArg} from '../ride-report/load.mjs';
@@ -17,12 +18,12 @@ import {riderFigures} from './riders.mjs';
 import {renderMarkdown} from './render.mjs';
 
 const USAGE = 'usage: node tools/race-ref/race-ref.mjs <race folder | recording.jsonl[.gz] ...> [--plan <SIG>=<plan.json> ...] ' +
-    '[--out <dir>] [--names]';
+    '[--out <dir>] [--names] [--live-plans]';
 const RECORDING = /\.jsonl(\.gz)?$/i;
 
-// The command line as {inputs, plans: [{sig, path}], outDir, names, help}.
+// The command line as {inputs, plans: [{sig, path}], outDir, names, livePlans, help}.
 export function parseArgs(argv) {
-    const out = {inputs: [], plans: [], outDir: null, names: false, help: false};
+    const out = {inputs: [], plans: [], outDir: null, names: false, livePlans: false, help: false};
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--plan') {
@@ -41,6 +42,8 @@ export function parseArgs(argv) {
             out.outDir = a.slice(6);
         } else if (a === '--names') {
             out.names = true;
+        } else if (a === '--live-plans') {
+            out.livePlans = true;
         } else if (a === '-h' || a === '--help') {
             out.help = true;
         } else if (a.startsWith('-')) {
@@ -106,8 +109,12 @@ export function run(argv, {log = console.log} = {}) {
         throw new Error('no recording (*.jsonl, *.jsonl.gz) in the input');
     }
     const plans = [...folderPlans, ...args.plans].map(p => ({sig: p.sig, text: fs.readFileSync(p.path, 'utf8')}));
-    const input = viewsOf(files.map(f => ({text: readRecording(f)})), {plans});
+    const input = viewsOf(files.map(f => ({text: readRecording(f)})), {plans, livePlans: args.livePlans});
     const ref = buildReference(input);
+    if (input.plansWithoutFile?.length) {
+        log(`Hinweis: Plancode(s) ${input.plansWithoutFile.join(', ')} liefen ohne Plandatei: diese Sekunden bleiben auf ` +
+            'dem Plan davor (--plan <SIG>=<datei> gibt ihn)');
+    }
     const figures = riderFigures(ref, input);
     const first = path.resolve(args.inputs[0]);
     const dir = args.outDir ?? (fs.statSync(first).isDirectory() ? `${first}-reference` :

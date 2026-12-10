@@ -21,12 +21,17 @@
 //   dump.mjs     nightly VACUUM INTO dump of paceline.db in DATA_DIR/dumps, the newest 7 kept
 //   limits.mjs   client address, public-address check, in-memory rate limits
 //   mail.mjs     message builder and SMTP client; mailer.mjs: the queue with budgets and retries
-//   web.mjs      the public pages (register, lost link, privacy), club links and cookie, principal(),
-//                the /manage* gate
-//   admin.mjs    the operator page /admin (Basic auth, throttle, clubs, links, restore, purge)
+//   web.mjs      the public pages (sign in, privacy), the club cookie of device sign-ins,
+//                principal(), the /manage* gate; signin.mjs: the sign-in requests, devices.mjs: the
+//                devices, discord.mjs: Continue with Discord, google.mjs: Continue with Google,
+//                ways-web.mjs: the routes of both and Create account (/signin/new)
+//   admin.mjs    the operator page /admin (Basic auth, throttle, help requests and Open club,
+//                clubs, Change address, restore, purge); support.mjs: support access, the operator view
+//   account.mjs  Your account, /account: the signed-in person's own page and forms; Register a club, /new-club
+//   invite.mjs   the invite link /i/<token>: the question, Join, the ways in (by mail, Google, Discord)
 //   manage.mjs   the club's routes /manage*, the upload and its preview (a dry run);
 //                manage-teams.mjs: the team pages' forms; manage-club.mjs: the club settings' forms
-//                and recording delete; manage-page.mjs: what they share; teams-page.mjs: the
+//                and recording delete; manage-people.mjs: the People card's (invites, roles, Remove); manage-page.mjs: what they share; teams-page.mjs: the
 //                team picker, team-page.mjs: the team pages, settings-page.mjs: the club settings,
 //                upload-page.mjs: the upload form; cockpit-page.mjs: the team page (the team
 //                cockpit), store-form.mjs: its Store form and the Store flash
@@ -52,14 +57,25 @@
 //   SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS   mail needs SMTP_HOST, MAIL_FROM and PUBLIC_URL;
 //                       without them: no mail, no registration
 //   MAIL_FROM (an address, 'Name <address>' allowed), MAIL_MAX_PER_DAY (200), REGISTRATION (open), PRIVACY_CONTACT
+//   IMPRINT             the imprint on /imprint, lines split with |
 //   OPERATOR_EMAIL      the notice of every Remove a rider (erasures.mjs); default the address in PRIVACY_CONTACT
 //   ADMIN_USER, ADMIN_PASS        default the UPLOAD_USER/UPLOAD_PASS pair
 //   TRUSTED_PROXY_HOPS            default 1
+//   DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET   Continue with Discord (discord.mjs), both or neither; needs PUBLIC_URL
+//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET     Continue with Google (google.mjs), both or neither; needs PUBLIC_URL
 //
 //   GET /healthz   ok
-//   GET /, GET/POST /register, GET/POST /m/<token>, GET/POST /lost, GET /privacy   the pages (web.mjs)
+//   GET /, GET/POST /m/<token>, GET/POST /signin, POST /signin/code, POST /signin/name,
+//   GET/POST /s/<token>, GET /privacy, GET /imprint   the pages (web.mjs); GET/POST /lost answers 303 to /, /register
+//                       (any method) 303 to /signin
+//   POST /discord/start, GET /discord/back   Discord: continue (sign in, or Create account), link (ways-web.mjs); 404 while Discord is off
+//   POST /google/start, GET /google/back     Google: the same (ways-web.mjs); 404 while Google is off
+//   GET/POST /signin/new                     Create account of someone new back from either way (ways-web.mjs)
 //   GET /manage…, POST /manage/…   the captain pages and their actions (manage.mjs)
-//   GET /admin, POST /admin/{link,restore,purge,registration}   the operator page (admin.mjs)
+//   GET /account, POST /account/…   Your account: name, address, ways, devices, clubs, Delete account (account.mjs)
+//   GET/POST /new-club   Register a club for a signed-in person (account.mjs)
+//   GET/POST /i/<token>   an invite: the question and Join; /i/<token>/account (any method) 303 to it (invite.mjs)
+//   GET /admin, POST /admin/{person/address,invite,open,restore,purge,registration,erasures}   the operator page (admin.mjs)
 //   GET /api/v3/rider/<zwiftId>   the plan check (api.mjs)
 //   POST /api/v3/push?paceline=<token>   a plan from ZwiftGopher into the team's inbox (push.mjs);
 //                       anything else under /api/v3/ is a JSON 404
@@ -81,11 +97,16 @@ import {makeLogStore, makeUploadState, handleLogUpload, LOG_BODY_MS} from './log
 import {openErasures, makeEraser, expiryCutoff} from './erasures.mjs';
 import {makeDumpJob, leftoverFolders, LEFTOVER_DAYS} from './dump.mjs';
 import {makeMailer} from './mailer.mjs';
-import {handleWeb, makeWebState} from './web.mjs';
+import {handleWeb, makeWebState, upgradeOldCookie} from './web.mjs';
 import {handleManage} from './manage.mjs';
+import {handleAccount} from './account.mjs';
+import {handleInvite} from './invite.mjs';
 import {handleAdmin, makeAdminState} from './admin.mjs';
 import {handleStatic} from './static.mjs';
 import {pushSecret, makePush, handlePush, pushPreflight} from './push.mjs';
+import {makeDiscord} from './discord.mjs';
+import {makeGoogle} from './google.mjs';
+import {handleWays} from './ways-web.mjs';
 
 export {slugify} from './ids.mjs';
 export {parseMultipart} from './http.mjs';
@@ -109,14 +130,16 @@ const errorKind = e => String(e?.code ?? e?.name ?? 'error');
 const text = (res, status, body, extra) => send(res, status, 'text/plain; charset=utf-8', body, extra);
 
 
-// `mailer` replaces the real mail queue (tests); without it one is built when mail is on. `db` is
-// paceline.db already open (the main guard waits for its lock); without it createServer opens it.
-// The server closes it on 'close'.
-export function createServer({env = process.env, now = Date.now, mailer: injected = null, db: given = null} = {}) {
+// `mailer` replaces the real mail queue (tests); without it one is built when mail is on. `discord`
+// and `google` replace the calls to Discord and Google (tests: no network); left out, makeDiscord and
+// makeGoogle build them when that way is configured (else null: off). `db` is paceline.db already open (the main guard waits for its
+// lock); without it createServer opens it. The server closes it on 'close'.
+export function createServer({env = process.env, now = Date.now, mailer: injected = null, discord, google, db: given = null} = {}) {
     const cfg = readConfig(env);
     const db = given ?? openDb(cfg.dataDir, {now});
     try {
-        return serve({cfg, now, injected, db});
+        return serve({cfg, now, injected, discord: discord === undefined ? makeDiscord({cfg}) : discord,
+            google: google === undefined ? makeGoogle({cfg}) : google, db});
     } catch (e) {
         if (!given) {
             db.close();
@@ -126,7 +149,7 @@ export function createServer({env = process.env, now = Date.now, mailer: injecte
 }
 
 
-function serve({cfg, now, injected, db}) {
+function serve({cfg, now, injected, discord, google, db}) {
     // before anything reads paceline.db: an old data dir (circles/ …) is imported once
     importFiles(db, cfg.dataDir, {now: now(), tz: cfg.tz});
     // what an import or a restore by hand left beside paceline.db: old club data, to go by hand
@@ -264,9 +287,12 @@ function serve({cfg, now, injected, db}) {
         if (handleStatic(req, res, p, method, url)) {
             return;
         }
-        const pages = {store, cfg, mailer, now: now(), web, logs, admin, dumps: dumpJob, erasures, push};
+        const pages = {store, cfg, mailer, now: now(), web, logs, admin, dumps: dumpJob, erasures, push, discord, google};
+        // the club cookie of before captain accounts becomes this browser's sign-in, once
+        upgradeOldCookie(req, res, pages);
         if (await handleAdmin(req, res, pages, p, method) || await handleManage(req, res, pages, p, method)
-            || await handleWeb(req, res, pages, p, method)) {
+            || await handleAccount(req, res, pages, p, method) || await handleInvite(req, res, pages, p, method)
+            || await handleWays(req, res, pages, p, method) || await handleWeb(req, res, pages, p, method)) {
             return;
         }
         text(res, 404, 'not found');
@@ -360,6 +386,8 @@ function serve({cfg, now, injected, db}) {
     server.erasures = erasures;
     server.erasuresApplied = erasuresApplied;
     server.mailer = mailer;
+    server.discord = discord;
+    server.google = google;
     server.logUploads = logUploads;
     server.web = web;
     server.push = push;
