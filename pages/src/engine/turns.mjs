@@ -22,7 +22,7 @@ import {afterHill} from './turntable.mjs';
 export {turnTable, tableStarted, turnDet, finDet, terrainDet} from './turntable.mjs';
 import {changeSignals, changeObs, SIG_FALLBACK_MS} from './signals.mjs';
 import {scoreTakes, CHG_ON} from './changescore.mjs';
-import {initialLiveTerrain, liveTerrainStep, groupValues} from './terrainlive.mjs';
+import {initialLiveTerrain, liveTerrainStep, groupValues, sprintInputs} from './terrainlive.mjs';
 import {initialLead, leadStep, changeRate} from './changerate.mjs';
 export {changeRate, FRONT_HOLD_S, RATE_WIN_S, RATE_MIN_S} from './changerate.mjs';
 import {climbStep} from './climbdisplay.mjs';
@@ -210,18 +210,18 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
     st.alone = live && !st.myChain.some(c => c.id !== selfId);
     const solo = st.chain.length < 2;
     ({lead: st.lead, fronts: st.fronts} = leadStep(prev, {now, frontId: solo ? null : st.frontId}));
-    // The terrain: the route profile's hill at my place, else the old core's live-grade rule (a roller for
-    // ROLLER_LIVE_MS, then a real hill; user, 23 Nov 2026: "no route, back to old percentage"). Live: my
-    // grade (none over MAX_GRADE, as climbState), the group's speed and draft and my altitude, fed while I
-    // ride (not standing still; also mid-race, no roll-off needed); the profile's hill is not used.
-    // The roll-off (rolledAt changes) starts the live state clean, as the spec says ("both scores start at 0,
-    // also when the event window opens"): a warm-up in the same window must not fill the speed reference
-    // (27 Nov 2026 review: probes F19, T12). Windows that never see a roll-off keep feeding.
+    // The terrain: the route profile's hill at my place, else the old core's live-grade rule (a roller for ROLLER_LIVE_MS,
+    // then a real hill; user, 23 Nov 2026: "no route, back to old percentage"). Live: my grade (none over MAX_GRADE, as
+    // climbState), the group's speed and draft, my altitude and the sprinters (terrain.SPRINT_ON; terrainlive.mjs sprintInputs:
+    // the riders of my chain who sprint, not the owner; also the owner's load), fed while I ride (not standing still; also mid-race, no roll-off
+    // needed); the profile's hill is not used. The roll-off (rolledAt changes) starts the live state clean, as the spec says
+    // ("both scores start at 0, also when the event window opens"): a warm-up in the same window must not fill the speed
+    // reference (27 Nov 2026 review: probes F19, T12). Windows that never see a roll-off keep feeding.
     const rolledNow = Number.isFinite(rolledAt) && rolledAt !== prev.rolledAt;
     const lt = terrainMode === 'live' ? (rolledNow ? initialLiveTerrain() : prev.live ?? initialLiveTerrain()) : null;
-    st.live = lt && live && !st.still.still ? liveTerrainStep(lt, {sampleT, altitude: entry?.state?.altitude,
-        grade: Number.isFinite(grade) && Math.abs(grade) <= MAX_GRADE ? grade / 100 : null, ahead: terrain?.ahead ?? null,
-        ...groupValues(nearby, {chain: st.myChain, selfId}), opts: P.terrain}).state : lt;
+    st.live = lt && live && !st.still.still ? liveTerrainStep(lt, {sampleT, altitude: entry?.state?.altitude, ahead: terrain?.ahead ?? null,
+        grade: Number.isFinite(grade) && Math.abs(grade) <= MAX_GRADE ? grade / 100 : null, ...groupValues(nearby, {chain: st.myChain, selfId}),
+        opts: P.terrain, ...sprintInputs(nearby, {chain: st.myChain, selfId, puller: st.front.puller, plan, opts: P.terrain})}).state : lt;
     st.hill = locked ? initialHill() : st.live ? {...st.live.out.hill} :
         hillMode(st.climb, {now, terrain: live ? terrain : undefined});
     // 2. Hanging: everyone the in-line score's frontmost full gap cuts off (none when I am behind it), at once.
@@ -359,7 +359,7 @@ export function turnsStep(prev, {now, plan, riderIds, selfId, nearby, grade, ter
     // rule. st.wait: why he waits; st.go: how he took over (the change's `via`, 2 Dec 2026). Why (26 Nov 2026): a rider
     // beside the puller, still in his draft, became owner after 3 s (20 s off plan) though nothing changed hands; a later
     // change costs the countdown nothing (clock from st.fr.since).
-    if (!st.disp && !st.change) {
+    if (!st.disp && !st.change && !st.hill.hold && !st.hill.stay) {
         const useFilter = filter && !signals;
         const stint = x => x?.id === f && x.since === st.fr.since;
         if (useFilter && owner != null && isNext(f) && held >= FILTER_AT_MS && !stint(st.soft)) {

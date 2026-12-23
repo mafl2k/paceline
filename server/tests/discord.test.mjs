@@ -21,7 +21,7 @@ import {allowSupport, OPERATOR_COOKIE} from '../support.mjs';
 import {TOKEN_RE, tokenHash} from '../ids.mjs';
 import {addDevice} from '../devices.mjs';
 import {newClub, ClubError} from '../club.mjs';
-import {newPerson} from '../people.mjs';
+import {newPerson, linkWay, MAX_PERSON_BYTES} from '../people.mjs';
 import {addInvite} from '../members.mjs';
 
 
@@ -47,8 +47,9 @@ const ADDRESS = 'captain@example.org';
 const ID1 = '412345678901234567';
 const ID2 = '498765432109876543';
 const ID3 = '423456789012345678';
+const ID4 = '434567890123456789';
 // and the names Discord reports in this file (they are never logged either)
-for (const s of [ID1, ID2, ID3, ADDRESS, 'Captain@Example.org', 'Captain@example.org', 'spokes@example.org', 'nobody@example.net', 'other@example.net',
+for (const s of [ID1, ID2, ID3, ID4, ADDRESS, 'Captain@Example.org', 'Captain@example.org', 'spokes@example.org', 'nobody@example.net', 'other@example.net',
     'mia@example.org', 'MIA@example.org', 'Mia@example.org', 'mia@example.net', 'Mia K', 'Lena K', 'lena_k', 'made_up_name', 'L'.repeat(60),
     'tom@example.org', 'tom@example.net', 'not-an-address', `${'a'.repeat(243)}@example.org`]) {
     SECRETS.add(s);
@@ -556,10 +557,11 @@ test('a linked Discord account signs in its person (both of Lena\'s clubs on the
 
 const CREATE_INTRO = 'Discord suggested this name and address. Keep them or change them: what you leave here becomes your account\'s.';
 const UNVERIFIED_LINE = 'Discord gave no verified address. Type yours: we mail it a code.';
-const EMAIL_HINT = 'Sign-in mails and notices go here. An address Discord has not verified gets a code by mail first.';
-const ADDRESS_TAKEN = 'This address has a Paceline account: sign in by mail and add Discord in your account';
+const EMAIL_HINT = 'Sign-in mails and notices go here. An address Discord has not verified, or one that has a Paceline account, gets a code by mail first.';
 const NOT_ADDED = 'Your account is made. Discord was not added: the mail\'s link was opened in another browser than the one that went to Discord. Add Discord here.';
-const SIGNED_IN_HERE = 'This address has a Paceline account, and you are signed in to it now. Add Discord here.';
+const NOT_ADDED_HERE = 'You are signed in. Discord was not added: the mail\'s link was opened in another browser than the one that went to Discord. Add Discord here.';
+const ALREADY = 'You are signed in. Discord was not added: your account already has another Discord account. Remove that one here first, then add this one.';
+const WAY_SUBJECT = 'Paceline: sign in and add Discord';
 const EXPIRED = 'This page has expired. Start again.';
 const SENT = 'A mail is on its way to that address. Open its link, or type its code below.';
 const settle = () => new Promise(r => setImmediate(r));
@@ -578,11 +580,11 @@ function newcomerOf(res) {
 }
 
 // begin (`form`: an invite), back with `code` for someone new: the registration cookie and the
-// Create account page this browser then gets.
+// Create account page this browser then gets (I am new to Paceline: ?as=new).
 async function newcomer(srv, code, {form = {}} = {}) {
     const {state, dc} = await begin(srv, {purpose: 'continue', form});
     const dcReg = newcomerOf(await back(srv, {code, state}, {cookie: dc}));
-    const page = await get(srv.base, '/signin/new', {cookie: dcReg});
+    const page = await get(srv.base, '/signin/new?as=new', {cookie: dcReg});
     assert.equal(page.status, 200);
     return {dc: dcReg, page, body: await page.text()};
 }
@@ -599,6 +601,18 @@ function mailed(m) {
 
 // The ask cookie of an answer, as a Cookie pair.
 const askOf = res => setCookie(res, '__Host-pl_ask')?.split(';')[0];
+
+// The ask cookie of another browser than the one with `ask`: well-formed and with its own ask record,
+// from its own Sign in for an address without an account (whose mail goes to that address).
+async function otherBrowserAsk(srv, ask) {
+    const res = await post(srv.base, '/signin', {email: 'nobody@example.net'});
+    assert.equal(res.status, 200);
+    await res.text();
+    const other = askOf(res);
+    assert.ok(other && other !== ask, 'its own ask cookie');
+    await settle();
+    return other;
+}
 
 
 test('a linked account signs in whatever it reports now', async () => {
@@ -646,7 +660,7 @@ test('an unlinked account: 303 /signin/new; the page prefills Discord\'s name an
         const {state, dc} = await begin(srv);
         const res = await back(srv, {code: 'c2', state}, {cookie: dc});
         const dcLena = newcomerOf(res);
-        const lenaPage = await (await get(srv.base, '/signin/new', {cookie: dcLena})).text();
+        const lenaPage = await (await get(srv.base, '/signin/new?as=new', {cookie: dcLena})).text();
         assert.match(lenaPage, /<h1>Create account<\/h1>/);
         assert.match(lenaPage, /name="email" value="Captain@example\.org"/);
         // nothing stored, nothing mailed, Discord linked to nobody
@@ -658,6 +672,80 @@ test('an unlinked account: 303 /signin/new; the page prefills Discord\'s name an
         const none = await get(srv.base, '/signin/new');
         assert.deepEqual([none.status, none.headers.get('location')], [303, '/signin']);
         assert.equal((await fetch(`${srv.base}/signin/new`, {method: 'PUT', redirect: 'manual'})).status, 405);
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+const CHOICE_INTRO = 'This Discord account is not added to a Paceline account yet. Are you new to Paceline, or do you have an account already?';
+const CHOICE_HINT = 'An account you made by mail counts: Discord then signs in to it too.';
+const HAVE_INTRO = 'Enter the e-mail address of your Paceline account. We mail it a link and a code: used in this browser, they sign you in and add Discord to your account.';
+const NO_ACCOUNT_SUBJECT = 'Paceline: no account with this address';
+const BACK_TO_CHOICE = /<a class="uplink" href="\/signin\/new">(<svg[\s\S]*?<\/svg>)?Back to the choice<\/a>/;
+const CHOICE_NEW = /<a class="btn primary block" href="\/signin\/new\?as=new">(<svg[\s\S]*?<\/svg>)?I am new to Paceline: create my account<\/a>/;
+const CHOICE_HAVE = /<a class="btn primary block" href="\/signin\/new\?as=have">(<svg[\s\S]*?<\/svg>)?I have an account: add Discord to it<\/a>/;
+
+
+test('an unlinked account lands on the choice: two equal buttons, nothing Discord reported; each choice has its page', async () => {
+    const srv = await setup({discord: fakeDiscord({c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}})});
+    try {
+        const {state, dc: flow} = await begin(srv, {purpose: 'continue'});
+        const dc = newcomerOf(await back(srv, {code: 'c1', state}, {cookie: flow}));
+        const before = changes(srv.server.db);
+        // the choice
+        const choice = await get(srv.base, '/signin/new', {cookie: dc});
+        assert.equal(choice.status, 200);
+        const body = await choice.text();
+        assert.match(body, /<h1>Continue with Discord<\/h1>/);
+        assert.ok(body.includes(CHOICE_INTRO), body);
+        const isNew = CHOICE_NEW.exec(body);
+        const isHave = CHOICE_HAVE.exec(body);
+        assert.ok(isNew && isHave, body);
+        assert.ok(isNew.index < isHave.index, 'new first');
+        assert.ok(body.includes(`<p class="hint">${CHOICE_HINT}</p>`), body);
+        assert.doesNotMatch(body, /<form|<input|<script/i);
+        assert.ok(!body.includes('Mia K') && !body.includes('mia@example.org'), 'nothing Discord reported');
+        assert.doesNotMatch(choice.headers.get('content-security-policy'), /discord/, 'no way button on it');
+        const nope = await get(srv.base, '/signin/new?as=nope', {cookie: dc});
+        assert.equal(nope.status, 200);
+        assert.equal(await nope.text(), body, 'any other as: the choice');
+        // I am new to Paceline: today's form, and the way back to the choice
+        const asNew = await get(srv.base, '/signin/new?as=new', {cookie: dc});
+        assert.equal(asNew.status, 200);
+        const newBody = await asNew.text();
+        assert.match(newBody, /<h1>Create account<\/h1>/);
+        assert.match(newBody, /<form class="stack" method="post" action="\/signin\/new">/);
+        assert.match(newBody, /<input type="text" name="name" value="Mia K" maxlength="60" required autocomplete="name">/);
+        assert.match(newBody, /<input type="email" name="email" value="mia@example\.org" maxlength="254" required autocomplete="email">/);
+        assert.ok(newBody.includes(esc(CREATE_INTRO)), newBody);
+        assert.ok(newBody.includes(esc(EMAIL_HINT)), newBody);
+        assert.match(newBody, /<a class="uplink" href="\/privacy">/);
+        assert.match(newBody, BACK_TO_CHOICE);
+        assert.doesNotMatch(newBody, /<script/i);
+        assert.doesNotMatch(asNew.headers.get('content-security-policy'), /discord/);
+        // I have an account: the address only, empty, never the one Discord reported
+        const asHave = await get(srv.base, '/signin/new?as=have', {cookie: dc});
+        assert.equal(asHave.status, 200);
+        const haveBody = await asHave.text();
+        assert.match(haveBody, /<h1>Add Discord to your account<\/h1>/);
+        assert.ok(haveBody.includes(`<p>${HAVE_INTRO}</p>`), haveBody);
+        assert.ok(haveBody.includes('<form class="stack" method="post" action="/signin/new"><input type="hidden" name="as" value="have">'), haveBody);
+        assert.ok(haveBody.includes('<input type="email" name="email" value="" maxlength="254" required autocomplete="email">'), haveBody);
+        assert.match(haveBody, /<button class="btn primary block" type="submit">(<svg[\s\S]*?<\/svg>)?Continue<\/button>/);
+        assert.match(haveBody, BACK_TO_CHOICE);
+        assert.ok(!haveBody.includes('mia@example.org') && !haveBody.includes('Mia K'), 'nothing Discord reported');
+        assert.doesNotMatch(haveBody, /<script/i);
+        assert.doesNotMatch(asHave.headers.get('content-security-policy'), /discord/);
+        // the GETs store nothing and use nothing up
+        assert.equal(changes(srv.server.db), before, 'nothing stored');
+        assert.equal((await get(srv.base, '/signin/new', {cookie: dc})).status, 200, 'the registration still works');
+        assert.deepEqual(srv.mailer.sent, []);
+        // without a registration: the Sign in page, whatever is asked
+        for (const q of ['', '?as=new', '?as=have']) {
+            const none = await get(srv.base, `/signin/new${q}`);
+            assert.deepEqual([none.status, none.headers.get('location')], [303, '/signin'], q);
+        }
     } finally {
         await srv.stop();
     }
@@ -691,6 +779,53 @@ test('kept: the account is made confirmed with Discord linked, signed in, no mai
     } finally {
         await srv.stop();
     }
+});
+
+
+test('the no-club page of an account made with Discord says to remove Discord here first', async () => {
+    const srv = await setup({discord: fakeDiscord({c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}})});
+    try {
+        const {dc} = await newcomer(srv, 'c1');
+        const res = await post(srv.base, '/signin/new', {name: 'Mia', email: 'mia@example.org'}, {cookie: dc});
+        assert.equal(res.status, 303, await res.clone().text());
+        const {pair} = meCookieOf(res);
+        const home = await get(srv.base, '/', {cookie: pair});
+        assert.equal(home.status, 200);
+        const body = await home.text();
+        assert.ok(textOf(body).includes('You are in no club yet.'), textOf(body));
+        assert.ok(body.includes('<p class="hint">Do you have a Paceline account under another address? To sign in to it with Discord: '
+            + 'remove Discord in Your account here, log out, sign in with the other address and add Discord in Your account there.</p>'), textOf(body));
+        assert.ok(!body.includes('Log out, then sign in with that address.'), 'not the plain line');
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('a server that cannot send a sign-in mail: the no-club page has no line for an account under another address, plain or with Discord', async () => {
+    const OTHER = 'Do you have a Paceline account under another address?';
+    const seen = [];
+    // no mailer (PUBLIC_URL set), and a mailer without PUBLIC_URL (no link for a mail); Discord on in both
+    for (const [what, env, mailer] of [['no mailer', {PUBLIC_URL}, null], ['no PUBLIC_URL', {SMTP_HOST: ENV.SMTP_HOST, MAIL_FROM: ENV.MAIL_FROM}, fakeMailer()]]) {
+        const srv = await startServer({env, clock: {now: START}, mailer, discord: fakeDiscord()});
+        try {
+            assert.equal(srv.server.mailer, mailer, what);
+            seedPerson(srv.store);
+            seedPerson(srv.store, {pid: TOM, name: 'Tom', email: 'tom@example.org', discord: {id: ID2, at: iso(START)}});
+            for (const pid of [LENA, TOM]) {
+                const home = await get(srv.base, '/', {cookie: deviceCookie(srv.store, pid)});
+                assert.equal(home.status, 200);
+                const text = textOf(await home.text());
+                assert.ok(text.includes('You are in no club yet.') && text.includes('Your account') && text.includes('Log out'), text);
+                if (text.includes(OTHER)) {
+                    seen.push([what, pid, text.slice(text.indexOf(OTHER), text.indexOf(OTHER) + 120)]);
+                }
+            }
+        } finally {
+            await srv.stop();
+        }
+    }
+    assert.deepEqual(seen, []);
 });
 
 
@@ -761,21 +896,72 @@ test('kept: a refusal the store gives (the person too big) is "This page has exp
 });
 
 
-test('kept but Lena\'s address: 409 way-address-taken, nothing made', async () => {
-    const srv = await setup({discord: fakeDiscord({c1: {id: ID2, email: 'Captain@Example.org', verified: true, name: 'Mia K'}})});
+// After a Create account mail to Lena's address (the browser with the ask cookie `ask`): the mail says
+// it adds Discord; its code in that browser signs Lena in by mail and adds Discord (the 'way-added'
+// mail, Add's own flash on Your account); then Continue with Discord (`code`) signs her in.
+// `others`: mails to other addresses this test sent before, left out.
+async function codeAddsDiscord(srv, ask, {code: way = 'c1', others = []} = {}) {
+    const mine = () => srv.mailer.sent.filter(m => !others.includes(m.to));
+    assert.deepEqual(mine().map(m => [m.kind, m.to, m.budget, m.subject]), [['sign-in', ADDRESS, 'signin', WAY_SUBJECT]]);
+    assert.ok(mine()[0].text.includes('to add Discord to it'), mine()[0].text);
+    assert.ok(mine()[0].text.includes('Do not pass the code on'), mine()[0].text);
+    const {code} = mailed(mine()[0]);
+    const done = await post(srv.base, '/signin/code', {code}, {cookie: ask});
+    assert.equal(done.status, 303, await done.clone().text());
+    assert.equal(done.headers.get('location'), '/account');
+    const {pair, token} = meCookieOf(done);
+    const lena = srv.store.person(LENA);
+    assert.deepEqual({name: lena.name, email: lena.email, discord: lena.discord},
+        {name: 'Lena', email: ADDRESS, discord: {id: ID2, at: iso(START)}}, 'not renamed, Discord added');
+    assert.deepEqual(devices(srv.store).map(d => [d.hash, d.via]), [[tokenHash(token), 'mail']]);
+    assert.deepEqual(lena.log.slice(-2).map(l => [l.what, l.by]), [['device-signin', LENA], ['discord-added', LENA]], 'signed in first, then added');
+    assert.equal(srv.store.people().length, 1, 'no new person');
+    assert.deepEqual(mine().map(m => [m.kind, m.to, m.budget, m.subject]),
+        [['sign-in', ADDRESS, 'signin', WAY_SUBJECT], ['way-added', ADDRESS, 'other', 'Discord was added to your account']]);
+    const {body} = await follow(srv, done, pair);
+    assert.ok(textOf(body).includes(LINK_DONE), textOf(body));
+    assert.match(body, UNLINK_FORM);
+    assert.doesNotMatch(body, LINK_FORM);
+    // that Discord account signs Lena in from now on
+    const {res} = await signInWith(srv, way);
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), '/manage');
+    meCookieOf(res);
+}
+
+
+test('kept but Lena\'s address: no refusal; the same answer as a changed address, her mail says it adds Discord; the code signs her in and adds Discord', async () => {
+    const srv = await setup({discord: fakeDiscord({
+        c1: {id: ID2, email: 'Captain@Example.org', verified: true, name: 'Mia K'},
+        c2: {id: ID3, email: 'mia@example.org', verified: true, name: 'Mia K'},
+    })});
     try {
         seed(srv.store);
+        // a second newcomer changes the address to one without an account: the answer to compare with
+        const other = await newcomer(srv, 'c2');
+        const changed = await post(srv.base, '/signin/new', {name: 'Mia', email: 'mia@example.net'}, {cookie: other.dc});
+        assert.equal(changed.status, 200);
+        const changedBody = await changed.text();
+        await settle();
+
         const {dc} = await newcomer(srv, 'c1');
         const before = [changes(srv.server.db), personJson(srv.server.db, LENA)];
         const res = await post(srv.base, '/signin/new', {name: 'Mia', email: 'captain@example.org'}, {cookie: dc});
-        assert.equal(res.status, 409);
+        assert.equal(res.status, 200);
         const body = await res.text();
-        assert.ok(textOf(body).includes(ADDRESS_TAKEN), textOf(body));
-        assert.equal(setCookie(res, '__Host-pl_me'), undefined);
-        assert.deepEqual([changes(srv.server.db), personJson(srv.server.db, LENA)], before, 'nothing made, Discord not linked to Lena');
+        assert.equal(body, changedBody, 'byte for byte the answer for an address without an account');
+        assert.ok(textOf(body).includes(SENT), textOf(body));
+        assert.match(body, /action="\/signin\/code"/);
+        assert.equal(setCookie(res, DC_COOKIE), DC_CLEARED, 'the registration cookie goes');
+        assert.equal(setCookie(res, '__Host-pl_me'), undefined, 'nobody signed in');
+        const ask = askOf(res);
+        assert.ok(ask, 'the ask cookie');
+        const gone = await get(srv.base, '/signin/new', {cookie: dc});
+        assert.deepEqual([gone.status, gone.headers.get('location')], [303, '/signin'], 'the registration is used up');
+        await settle();
+        assert.deepEqual([changes(srv.server.db), personJson(srv.server.db, LENA)], before, 'nothing stored before the code, Discord not linked to Lena');
         assert.equal(srv.store.personByDiscord(ID2), null);
-        assert.equal(srv.store.people().length, 1);
-        assert.deepEqual(srv.mailer.sent, []);
+        await codeAddsDiscord(srv, ask, {others: ['mia@example.net']});
     } finally {
         await srv.stop();
     }
@@ -870,7 +1056,35 @@ test('changed, the link opened in the browser that went to Discord: the account 
 });
 
 
-test('changed to Lena\'s address: her plain sign-in; the code signs her in and lands on Your account', async () => {
+test('changed, the link opened in another browser that has its own ask cookie: the account without Discord, Your account says so', async () => {
+    const srv = await setup({discord: fakeDiscord({c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}})});
+    try {
+        const {dc} = await newcomer(srv, 'c1');
+        const res = await post(srv.base, '/signin/new', {name: 'Mia', email: 'mia@example.net'}, {cookie: dc});
+        assert.equal(res.status, 200);
+        await res.text();
+        const ask = askOf(res);
+        await settle();
+        const {link} = mailed(srv.mailer.sent[0]);
+        // a laptop that asked for a sign-in itself: an ask cookie, but not the one of the request
+        const other = await otherBrowserAsk(srv, ask);
+        const done = await post(srv.base, `/s/${link}`, {}, {cookie: other});
+        assert.equal(done.status, 303, await done.clone().text());
+        assert.equal(done.headers.get('location'), '/account');
+        const {pair} = meCookieOf(done);
+        const mia = srv.store.personByAddress('mia@example.net');
+        assert.deepEqual({name: mia.name, discord: mia.discord, confirmedAt: mia.confirmedAt}, {name: 'Mia', discord: null, confirmedAt: iso(START)});
+        assert.equal(srv.store.personByDiscord(ID2), null);
+        assert.ok(!mia.log.some(l => l.what === 'discord-added'), JSON.stringify(mia.log.map(l => l.what)));
+        const {body} = await follow(srv, done, pair);
+        assert.ok(textOf(body).includes(textOf(esc(NOT_ADDED))), textOf(body));
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('changed to Lena\'s address: her mail says it adds Discord; the code signs her in and adds Discord', async () => {
     const srv = await setup({discord: fakeDiscord({c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}})});
     try {
         seed(srv.store);
@@ -881,19 +1095,542 @@ test('changed to Lena\'s address: her plain sign-in; the code signs her in and l
         assert.ok(textOf(body).includes(SENT), 'the same answer as for any address');
         const ask = askOf(res);
         await settle();
-        assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to, m.budget]), [['sign-in', ADDRESS, 'signin']]);
-        const {code} = mailed(srv.mailer.sent[0]);
-        const done = await post(srv.base, '/signin/code', {code}, {cookie: ask});
+        await codeAddsDiscord(srv, ask);
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+// Lena's address on Create account of a newcomer back from Discord with `code` (Discord verified
+// mia@example.org, so the address is a changed one): the ask cookie of that browser and the mail's
+// code and link.
+async function toLena(srv, code = 'c1') {
+    const {dc} = await newcomer(srv, code);
+    const res = await post(srv.base, '/signin/new', {name: 'Mia', email: 'Captain@example.org'}, {cookie: dc});
+    assert.equal(res.status, 200);
+    await res.text();
+    const ask = askOf(res);
+    assert.ok(ask, 'the ask cookie');
+    await settle();
+    assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to, m.subject]), [['sign-in', ADDRESS, WAY_SUBJECT]]);
+    return {ask, ...mailed(srv.mailer.sent[0])};
+}
+
+const wayAdded = mailer => mailer.sent.filter(m => m.kind === 'way-added');
+
+
+test('Lena\'s address, the link opened in another browser: she is signed in there, Discord is not added, and the code is used up', async () => {
+    const srv = await setup({discord: fakeDiscord({c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}})});
+    try {
+        seed(srv.store);
+        const {ask, code, link} = await toLena(srv);
+        // the phone: no ask cookie of the browser that went to Discord
+        const done = await post(srv.base, `/s/${link}`);
+        assert.equal(done.status, 303, await done.clone().text());
+        assert.equal(done.headers.get('location'), '/account');
+        const {pair} = meCookieOf(done);
+        assert.deepEqual(devices(srv.store).map(d => d.via), ['mail'], 'signed in there');
+        const {body} = await follow(srv, done, pair);
+        assert.ok(textOf(body).includes(textOf(esc(NOT_ADDED_HERE))), textOf(body));
+        assert.match(body, LINK_FORM, 'Add Discord is right there');
+        assert.equal(srv.store.person(LENA).discord, null);
+        assert.equal(srv.store.personByDiscord(ID2), null);
+        assert.equal(srv.mailer.sent.length, 1, 'no other mail');
+        // the code of the same mail, typed in the browser that went to Discord: used up with the link
+        const late = await post(srv.base, '/signin/code', {code}, {cookie: ask});
+        assert.equal(late.status, 400);
+        assert.ok(textOf(await late.text()).includes('That code is wrong or has expired.'));
+        assert.equal(setCookie(late, '__Host-pl_me'), undefined);
+        assert.equal(srv.store.person(LENA).discord, null);
+        assert.equal(srv.store.personByDiscord(ID2), null);
+        assert.equal(srv.mailer.sent.length, 1);
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('Lena\'s address, the link opened in the browser that went to Discord: signed in and Discord added', async () => {
+    const srv = await setup({discord: fakeDiscord({c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}})});
+    try {
+        seed(srv.store);
+        const {ask, link} = await toLena(srv);
+        const done = await post(srv.base, `/s/${link}`, {}, {cookie: ask});
         assert.equal(done.status, 303, await done.clone().text());
         assert.equal(done.headers.get('location'), '/account');
         const {pair, token} = meCookieOf(done);
+        assert.deepEqual(srv.store.person(LENA).discord, {id: ID2, at: iso(START)});
+        assert.deepEqual(personOf(srv).discord, {id: ID2, at: iso(START)}, 'stored: the id and the date only');
         assert.deepEqual(devices(srv.store).map(d => [d.hash, d.via]), [[tokenHash(token), 'mail']]);
-        const {body: account} = await follow(srv, done, pair);
-        assert.ok(textOf(account).includes(SIGNED_IN_HERE), textOf(account));
-        const lena = srv.store.person(LENA);
-        assert.deepEqual({name: lena.name, discord: lena.discord}, {name: 'Lena', discord: null}, 'not renamed, Discord not added');
-        assert.equal(srv.store.people().length, 1, 'no new person');
+        assert.deepEqual(wayAdded(srv.mailer).map(m => [m.to, m.budget]), [[ADDRESS, 'other']], 'one way-added mail');
+        assert.ok(textOf((await follow(srv, done, pair)).body).includes(LINK_DONE));
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('a Discord account another account holds by then is never moved; an account that has another Discord account keeps it', async () => {
+    const answers = {c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}};
+    // (a) Tom adds that Discord account to his while Lena's mail is on its way
+    let srv = await setup({discord: fakeDiscord(answers)});
+    try {
+        seed(srv.store);
+        seedPerson(srv.store, {pid: TOM, name: 'Tom', email: 'tom@example.org'});
+        const {ask, code} = await toLena(srv);
+        srv.store.changePerson(TOM, p => {
+            p.discord = {id: ID2, at: iso(START)};
+        });
+        const done = await post(srv.base, '/signin/code', {code}, {cookie: ask});
+        assert.equal(done.status, 303, await done.clone().text());
+        assert.equal(done.headers.get('location'), '/account');
+        const {pair} = meCookieOf(done);
+        assert.ok(textOf((await follow(srv, done, pair)).body).includes(OTHER_ACCOUNT));
+        assert.equal(srv.store.person(LENA).discord, null);
+        assert.equal(srv.store.personByDiscord(ID2).id, TOM, 'Tom keeps it');
+        assert.deepEqual(srv.store.person(TOM).discord, {id: ID2, at: iso(START)});
+        assert.deepEqual(wayAdded(srv.mailer), []);
+    } finally {
+        await srv.stop();
+    }
+    // (b) Lena has another Discord account: she keeps it
+    srv = await setup({discord: fakeDiscord(answers)});
+    try {
+        const had = {id: ID3, at: '2026-11-20T10:00:00.000Z'};
+        seed(srv.store, {discord: had});
+        const {ask, code} = await toLena(srv);
+        const done = await post(srv.base, '/signin/code', {code}, {cookie: ask});
+        assert.equal(done.status, 303, await done.clone().text());
+        assert.equal(done.headers.get('location'), '/account');
+        const {pair} = meCookieOf(done);
+        const {body} = await follow(srv, done, pair);
+        assert.ok(textOf(body).includes(ALREADY), textOf(body));
+        assert.match(body, UNLINK_FORM, 'Remove is right there');
+        assert.deepEqual(srv.store.person(LENA).discord, had, 'not swapped');
         assert.equal(srv.store.personByDiscord(ID2), null);
+        assert.deepEqual(wayAdded(srv.mailer), []);
+    } finally {
+        await srv.stop();
+    }
+    // (c) Lena added that very Discord account meanwhile: nothing to add, nothing to say
+    srv = await setup({discord: fakeDiscord(answers)});
+    try {
+        seed(srv.store);
+        const {ask, code} = await toLena(srv);
+        const had = {id: ID2, at: '2026-11-20T10:00:00.000Z'};
+        srv.store.changePerson(LENA, p => {
+            p.discord = had;
+        });
+        const done = await post(srv.base, '/signin/code', {code}, {cookie: ask});
+        assert.equal(done.status, 303, await done.clone().text());
+        assert.equal(done.headers.get('location'), '/manage');
+        meCookieOf(done);
+        assert.deepEqual(srv.store.person(LENA).discord, had, 'its date unchanged');
+        assert.deepEqual(wayAdded(srv.mailer), []);
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('the sign-in comes first: a full account or a refused link write adds nothing half', async () => {
+    const answers = {c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}};
+    // (a) Lena at her size cap: no device fits, so nothing is added either; also when the link alone
+    // would still fit (room for it, not for a device)
+    const linked = p => {
+        const after = structuredClone(p);
+        linkWay(after, 'discord', {id: ID2}, START, {by: LENA});
+        return Buffer.byteLength(JSON.stringify(after)) - Buffer.byteLength(JSON.stringify(p));
+    };
+    for (const room of [10, 'link']) {
+        const srv = await setup({discord: fakeDiscord(answers)});
+        try {
+            seed(srv.store);
+            const {ask, code} = await toLena(srv);
+            srv.store.changePerson(LENA, p => {
+                p.log.push({at: iso(START), what: 'name', label: ''});
+            });
+            const free = room === 'link' ? linked(srv.store.person(LENA)) : room;
+            const size = () => Buffer.byteLength(JSON.stringify(srv.store.person(LENA)));
+            srv.store.changePerson(LENA, p => {
+                p.log.at(-1).label = 'x'.repeat(MAX_PERSON_BYTES - free - size());
+            });
+            assert.equal(size(), MAX_PERSON_BYTES - free);
+            const done = await post(srv.base, '/signin/code', {code}, {cookie: ask});
+            assert.equal(done.status, 409, `room ${room}`);
+            assert.ok(textOf(await done.text()).includes('This account is full'));
+            assert.equal(setCookie(done, '__Host-pl_me'), undefined);
+            assert.equal(srv.store.person(LENA).discord, null, `room ${room}`);
+            assert.equal(srv.store.personByDiscord(ID2), null);
+            assert.deepEqual(wayAdded(srv.mailer), []);
+        } finally {
+            await srv.stop();
+        }
+    }
+    // (b, c) the write after the sign-in's (the link) refused by the store, or failing
+    for (const error of [new ClubError('too-big'), new Error('disk')]) {
+        const srv = await setup({discord: fakeDiscord(answers)});
+        try {
+            seed(srv.store);
+            const {ask, code} = await toLena(srv);
+            const changePerson = srv.store.changePerson;
+            srv.store.changePerson = (pid, fn) => {
+                if (pid === LENA && devices(srv.store).length > 0) {
+                    throw error;
+                }
+                return changePerson.call(srv.store, pid, fn);
+            };
+            let done;
+            try {
+                done = await post(srv.base, '/signin/code', {code}, {cookie: ask});
+            } finally {
+                srv.store.changePerson = changePerson;
+            }
+            if (error instanceof ClubError) {
+                assert.equal(done.status, 303, await done.clone().text());
+                assert.equal(done.headers.get('location'), '/account');
+                const {pair} = meCookieOf(done);
+                assert.match((await follow(srv, done, pair)).body, /<div class="flash err" role="status">/);
+            } else {
+                assert.equal(done.status, 500);
+                await done.text();
+            }
+            assert.deepEqual(devices(srv.store).map(d => d.via), ['mail'], `${error.message}: signed in first`);
+            assert.equal(srv.store.person(LENA).discord, null, error.message);
+            assert.equal(srv.store.personByDiscord(ID2), null, error.message);
+            assert.deepEqual(wayAdded(srv.mailer), [], error.message);
+        } finally {
+            await srv.stop();
+        }
+    }
+});
+
+
+test('no way without Create account: a plain sign-in from a browser with a registration adds nothing; a newer request replaces the one with the way', async () => {
+    const answers = {c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}};
+    // (a) a newcomer's browser signs in by mail on the Sign in page
+    let srv = await setup({discord: fakeDiscord(answers)});
+    try {
+        seed(srv.store);
+        const {dc} = await newcomer(srv, 'c1');
+        const asked = await post(srv.base, '/signin', {email: 'captain@example.org'}, {cookie: dc});
+        assert.equal(asked.status, 200);
+        await asked.text();
+        await settle();
+        assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to, m.subject]), [['sign-in', ADDRESS, 'Your Paceline sign-in']]);
+        const {code} = mailed(srv.mailer.sent[0]);
+        const done = await post(srv.base, '/signin/code', {code}, {cookie: `${dc}; ${askOf(asked)}`});
+        assert.equal(done.status, 303, await done.clone().text());
+        assert.equal(done.headers.get('location'), '/manage');
+        meCookieOf(done);
+        assert.equal(srv.store.person(LENA).discord, null);
+        assert.equal(srv.store.personByDiscord(ID2), null);
+        assert.deepEqual(wayAdded(srv.mailer), []);
+    } finally {
+        await srv.stop();
+    }
+    // (b) the page of the Create account mail asks again on the Sign in page: that request replaces it
+    srv = await setup({discord: fakeDiscord(answers)});
+    try {
+        seed(srv.store);
+        const first = await toLena(srv);
+        const asked = await post(srv.base, '/signin', {email: 'captain@example.org'}, {cookie: first.ask});
+        assert.equal(asked.status, 200);
+        await asked.text();
+        await settle();
+        assert.deepEqual(srv.mailer.sent.map(m => m.subject), [WAY_SUBJECT, 'Your Paceline sign-in']);
+        const second = mailed(srv.mailer.sent[1]);
+        const old = await post(srv.base, '/signin/code', {code: first.code}, {cookie: first.ask});
+        assert.equal(old.status, 400);
+        await old.text();
+        const done = await post(srv.base, '/signin/code', {code: second.code}, {cookie: first.ask});
+        assert.equal(done.status, 303, await done.clone().text());
+        assert.equal(done.headers.get('location'), '/manage');
+        meCookieOf(done);
+        assert.equal(srv.store.person(LENA).discord, null);
+        assert.deepEqual(wayAdded(srv.mailer), []);
+    } finally {
+        await srv.stop();
+    }
+    // (c) the mail refused (over its budget): the same answer, nothing opened, nothing sent
+    srv = await setup({discord: fakeDiscord(answers)});
+    try {
+        seed(srv.store);
+        srv.mailer.refuse = true;
+        const plain = await post(srv.base, '/signin', {email: 'captain@example.org'});
+        assert.equal(plain.status, 200);
+        const plainBody = await plain.text();
+        const {dc} = await newcomer(srv, 'c1');
+        const res = await post(srv.base, '/signin/new', {name: 'Mia', email: 'Captain@example.org'}, {cookie: dc});
+        assert.equal(res.status, 200);
+        assert.equal(await res.text(), plainBody, 'the answer of the Sign in page');
+        await settle();
+        assert.equal(srv.server.web.signins.size(), 0, 'no request opened');
+        assert.deepEqual(srv.mailer.sent, []);
+        assert.equal(srv.store.person(LENA).discord, null);
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+// I have an account: POST /signin/new with `as` have and the address `email`, from the browser of the
+// registration cookie `dc` (and `cookie` beside it, e.g. an ask cookie).
+const askHave = (srv, dc, email, {cookie, site} = {}) => post(srv.base, '/signin/new', {as: 'have', email}, {cookie: cookie ? `${dc}; ${cookie}` : dc, site});
+
+// Six digits that are not `code`.
+const wrongCode = code => String((Number(code) + 1) % 1e6).padStart(6, '0');
+
+
+test('I have an account, Lena\'s address: the same answer as any sign-in; the code signs her in and adds Discord', async () => {
+    const answers = {c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}};
+    let srv = await setup({discord: fakeDiscord(answers)});
+    try {
+        seed(srv.store);
+        // the answers to compare with: the Sign in page's, and another newcomer's for an address without an account
+        const plain = await post(srv.base, '/signin', {email: 'nobody@example.net'});
+        assert.equal(plain.status, 200);
+        const plainBody = await plain.text();
+        const other = await newcomer(srv, 'c1');
+        const nobody = await askHave(srv, other.dc, 'nobody@example.net');
+        assert.equal(nobody.status, 200);
+        const nobodyBody = await nobody.text();
+        await settle();
+        const others = ['nobody@example.net'];
+
+        const {dc} = await newcomer(srv, 'c1');
+        // same origin only: refused, the registration stays
+        const cross = await askHave(srv, dc, 'Captain@example.org', {site: 'cross-site'});
+        assert.equal(cross.status, 403);
+        await cross.text();
+        assert.equal((await get(srv.base, '/signin/new?as=have', {cookie: dc})).status, 200, 'the registration stays');
+        const before = [changes(srv.server.db), personJson(srv.server.db, LENA)];
+        const res = await askHave(srv, dc, 'Captain@example.org');
+        assert.equal(res.status, 200);
+        const body = await res.text();
+        assert.equal(body, nobodyBody, 'byte for byte the answer for an address without an account');
+        assert.equal(body, plainBody, 'byte for byte the Sign in page\'s answer');
+        assert.equal(setCookie(res, DC_COOKIE), DC_CLEARED, 'the registration cookie goes');
+        assert.equal(setCookie(res, '__Host-pl_me'), undefined, 'nobody signed in');
+        const ask = askOf(res);
+        assert.ok(ask, 'the ask cookie');
+        assert.deepEqual(res.headers.getSetCookie().map(l => l.split('=')[0]).sort(), nobody.headers.getSetCookie().map(l => l.split('=')[0]).sort(),
+            'the same cookies as for an address without an account');
+        const gone = await get(srv.base, '/signin/new', {cookie: dc});
+        assert.deepEqual([gone.status, gone.headers.get('location')], [303, '/signin'], 'the registration is used up');
+        await settle();
+        assert.deepEqual([changes(srv.server.db), personJson(srv.server.db, LENA)], before, 'nothing stored before the code');
+        assert.deepEqual(srv.mailer.sent.filter(m => !others.includes(m.to)).map(m => [m.kind, m.to, m.budget, m.subject]),
+            [['sign-in', ADDRESS, 'signin', WAY_SUBJECT]]);
+        await codeAddsDiscord(srv, ask, {others});
+        assert.deepEqual({name: srv.store.person(LENA).name, discord: srv.store.person(LENA).discord}, {name: 'Lena', discord: {id: ID2, at: iso(START)}});
+        assert.equal(wayAdded(srv.mailer).length, 1, 'one way-added mail');
+    } finally {
+        await srv.stop();
+    }
+    // the link opened in another browser (no ask cookie): signed in there, Discord not added
+    srv = await setup({discord: fakeDiscord(answers)});
+    try {
+        seed(srv.store);
+        const {dc} = await newcomer(srv, 'c1');
+        const res = await askHave(srv, dc, 'captain@example.org');
+        assert.equal(res.status, 200);
+        await res.text();
+        await settle();
+        const {link} = mailed(srv.mailer.sent[0]);
+        const done = await post(srv.base, `/s/${link}`);
+        assert.equal(done.status, 303, await done.clone().text());
+        assert.equal(done.headers.get('location'), '/account');
+        const {pair} = meCookieOf(done);
+        assert.ok(textOf((await follow(srv, done, pair)).body).includes(textOf(esc(NOT_ADDED_HERE))));
+        assert.equal(srv.store.person(LENA).discord, null);
+        assert.equal(srv.store.personByDiscord(ID2), null);
+        assert.deepEqual(wayAdded(srv.mailer), []);
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('Lena\'s address, the link opened in another browser that has its own ask cookie: she is signed in there, Discord is not added', async t => {
+    const answers = {c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}};
+    for (const from of ['Create account', 'I have an account']) {
+        await t.test(from, async () => {
+            const srv = await setup({discord: fakeDiscord(answers)});
+            try {
+                seed(srv.store);
+                let ask, link;
+                if (from === 'Create account') {
+                    ({ask, link} = await toLena(srv));
+                } else {
+                    const {dc} = await newcomer(srv, 'c1');
+                    const res = await askHave(srv, dc, 'captain@example.org');
+                    assert.equal(res.status, 200);
+                    await res.text();
+                    ask = askOf(res);
+                    await settle();
+                    assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to, m.subject]), [['sign-in', ADDRESS, WAY_SUBJECT]]);
+                    ({link} = mailed(srv.mailer.sent[0]));
+                }
+                // a laptop that asked for a sign-in itself: an ask cookie, but not the one of the request
+                const other = await otherBrowserAsk(srv, ask);
+                const done = await post(srv.base, `/s/${link}`, {}, {cookie: other});
+                assert.equal(done.status, 303, await done.clone().text());
+                assert.equal(done.headers.get('location'), '/account');
+                const {pair} = meCookieOf(done);
+                const {body} = await follow(srv, done, pair);
+                assert.ok(textOf(body).includes(textOf(esc(NOT_ADDED_HERE))), textOf(body));
+                assert.equal(srv.store.person(LENA).discord, null);
+                assert.equal(srv.store.personByDiscord(ID2), null);
+                assert.deepEqual(wayAdded(srv.mailer), []);
+                assert.ok(!srv.store.person(LENA).log.some(l => l.what === 'discord-added'), 'no discord-added in her log');
+            } finally {
+                await srv.stop();
+            }
+        });
+    }
+});
+
+
+test('I have an account, an address without one: the same answer; the mail says no account uses it and has no code; nothing is made', async () => {
+    const srv = await setup({discord: fakeDiscord({c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}})});
+    try {
+        seed(srv.store);
+        const {dc} = await newcomer(srv, 'c1');
+        const people = srv.store.people().map(p => p.id);
+        const writes = changes(srv.server.db);
+        const requests = srv.server.web.signins.size();
+        const res = await askHave(srv, dc, 'nobody@example.net');
+        assert.equal(res.status, 200);
+        const body = await res.text();
+        assert.ok(textOf(body).includes(SENT), textOf(body));
+        const ask = askOf(res);
+        assert.ok(ask, 'the ask cookie');
+        await settle();
+        assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to, m.budget, m.subject]), [['sign-in', 'nobody@example.net', 'new', NO_ACCOUNT_SUBJECT]]);
+        const {text, html} = srv.mailer.sent[0];
+        assert.ok(text.includes('no Paceline account uses this address'), text);
+        assert.deepEqual(text.match(/https?:\/\/\S+/g), [`${PUBLIC_URL}/signin`], 'the Sign in page its one link');
+        for (const part of [text, html]) {
+            assert.doesNotMatch(part, /\b\d{6}\b/, 'no code');
+            assert.doesNotMatch(part, /\/s\//, 'no sign-in link');
+        }
+        assert.equal(srv.server.web.signins.size(), requests, 'no request opened');
+        assert.deepEqual(srv.store.people().map(p => p.id), people, 'nobody made');
+        assert.equal(changes(srv.server.db), writes, 'nothing stored');
+        assert.equal(srv.store.personByDiscord(ID2), null);
+        // a code typed on that page: the wrong-code answer, as on the page of an address that has an account
+        const wrong = await post(srv.base, '/signin/code', {code: '123456'}, {cookie: ask});
+        const wrongBody = await wrong.text();
+        const lena = await newcomer(srv, 'c1');
+        const asked = await askHave(srv, lena.dc, 'captain@example.org');
+        assert.equal(asked.status, 200);
+        await asked.text();
+        await settle();
+        const {code} = mailed(srv.mailer.sent.at(-1));
+        const lenaWrong = await post(srv.base, '/signin/code', {code: wrongCode(code)}, {cookie: askOf(asked)});
+        assert.deepEqual([wrong.status, wrongBody], [lenaWrong.status, await lenaWrong.text()], 'the same answer to a wrong code');
+        assert.equal(wrong.status, 400);
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('I have an account: no address is the page again; over the client\'s limit the same answer and nothing sent', async () => {
+    const srv = await setup({discord: fakeDiscord({
+        c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'},
+        c2: {id: ID3, email: 'Captain@Example.org', verified: true, name: 'Mia K'},
+    })});
+    try {
+        seed(srv.store);
+        const {dc} = await newcomer(srv, 'c1');
+        const bad = await askHave(srv, dc, 'no address');
+        assert.equal(bad.status, 400);
+        const badBody = await bad.text();
+        assert.match(badBody, /<h1>Add Discord to your account<\/h1>/);
+        assert.ok(textOf(badBody).includes('Enter an e-mail address in Latin letters, digits and dots before the @.'), textOf(badBody));
+        assert.ok(badBody.includes('<input type="email" name="email" value="no address" maxlength="254" required autocomplete="email">'), badBody);
+        assert.ok(badBody.includes('<input type="hidden" name="as" value="have">'), 'the address form, not New account');
+        assert.ok(!badBody.includes('name="name"'), 'not New account');
+        assert.equal(setCookie(bad, DC_COOKIE), undefined, 'the registration cookie stays');
+        // the registration still works: the answer below the limit
+        const below = await askHave(srv, dc, 'captain@example.org');
+        assert.equal(below.status, 200);
+        const belowBody = await below.text();
+        await settle();
+        assert.deepEqual(srv.mailer.sent.map(m => [m.to, m.subject]), [[ADDRESS, WAY_SUBJECT]]);
+        // five more mail requests from this client: over its limit
+        for (let i = 0; i < 5; i++) {
+            const r = await post(srv.base, '/signin', {email: 'other@example.net'});
+            assert.equal(r.status, 200);
+            await r.text();
+        }
+        await settle();
+        const sent = srv.mailer.sent.length;
+        const requests = srv.server.web.signins.size();
+        // I have an account over the limit: the same answer, nothing sent or opened, the registration gone
+        const over = await newcomer(srv, 'c1');
+        const res = await askHave(srv, over.dc, 'captain@example.org');
+        assert.equal(res.status, 200);
+        assert.equal(await res.text(), belowBody, 'the same answer as below the limit');
+        assert.equal(setCookie(res, DC_COOKIE), DC_CLEARED);
+        await settle();
+        assert.equal(srv.mailer.sent.length, sent, 'nothing sent');
+        assert.equal(srv.server.web.signins.size(), requests, 'nothing opened');
+        const gone = await get(srv.base, '/signin/new', {cookie: over.dc});
+        assert.deepEqual([gone.status, gone.headers.get('location')], [303, '/signin'], 'the registration is used up');
+        // New account keeping the verified address of Lena's account, over the limit: the same
+        const kept = await newcomer(srv, 'c2');
+        const keptRes = await post(srv.base, '/signin/new', {name: 'Mia', email: 'captain@example.org'}, {cookie: kept.dc});
+        assert.equal(keptRes.status, 200);
+        assert.equal(await keptRes.text(), belowBody, 'the same answer as below the limit');
+        assert.equal(setCookie(keptRes, DC_COOKIE), DC_CLEARED);
+        assert.equal(setCookie(keptRes, '__Host-pl_me'), undefined, 'nobody signed in');
+        await settle();
+        assert.equal(srv.mailer.sent.length, sent, 'nothing sent');
+        assert.equal(srv.server.web.signins.size(), requests, 'nothing opened');
+        const keptGone = await get(srv.base, '/signin/new', {cookie: kept.dc});
+        assert.deepEqual([keptGone.status, keptGone.headers.get('location')], [303, '/signin'], 'the registration is used up');
+        assert.equal(srv.store.person(LENA).discord, null);
+        assert.equal(srv.store.people().length, 1);
+    } finally {
+        await srv.stop();
+    }
+});
+
+
+test('I have an account, the account gone before the code: the plain name page, no Discord', async () => {
+    const srv = await setup({discord: fakeDiscord({c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'}})});
+    try {
+        seedPerson(srv.store, {pid: TOM, name: 'Tom', email: 'tom@example.org'});
+        const {dc} = await newcomer(srv, 'c1');
+        const res = await askHave(srv, dc, 'tom@example.org');
+        assert.equal(res.status, 200);
+        await res.text();
+        const ask = askOf(res);
+        await settle();
+        assert.deepEqual(srv.mailer.sent.map(m => [m.kind, m.to, m.budget, m.subject]), [['sign-in', 'tom@example.org', 'signin', WAY_SUBJECT]]);
+        const {code} = mailed(srv.mailer.sent[0]);
+        srv.store.changeTogether({pid: TOM, dropPerson: true}, () => {});
+        assert.equal(srv.store.person(TOM), null);
+        const named = await post(srv.base, '/signin/code', {code}, {cookie: ask});
+        assert.equal(named.status, 200, await named.clone().text());
+        const page = await named.text();
+        assert.match(page, /<h1>Create account<\/h1>/);
+        assert.match(page, /action="\/signin\/name"/);
+        const proof = /<input type="hidden" name="proof" value="([A-Za-z0-9_-]{22})">/.exec(page)?.[1];
+        assert.ok(proof, page);
+        SECRETS.add(proof);
+        const made = await post(srv.base, '/signin/name', {proof, name: 'Tom'}, {cookie: ask});
+        assert.equal(made.status, 303, await made.clone().text());
+        meCookieOf(made);
+        const tom = srv.store.personByAddress('tom@example.org');
+        assert.ok(tom);
+        assert.deepEqual({name: tom.name, discord: tom.discord}, {name: 'Tom', discord: null});
+        assert.equal(srv.store.personByDiscord(ID2), null);
+        assert.deepEqual(wayAdded(srv.mailer), []);
     } finally {
         await srv.stop();
     }
@@ -1080,10 +1817,11 @@ test('old purposes are read as continue', async () => {
 });
 
 
-test('from an invite: Create account kept or by code goes back to the invite page; a cancel lands there too', async () => {
+test('from an invite: Create account kept or by code, and I have an account, go back to the invite page; a cancel lands there too', async () => {
     const srv = await setup({discord: fakeDiscord({
         c1: {id: ID2, email: 'mia@example.org', verified: true, name: 'Mia K'},
         c2: {id: ID3, email: 'tom@example.org', verified: true, name: 'Tom'},
+        c3: {id: ID4, email: 'mia@example.org', verified: true, name: 'Mia K'},
     })});
     try {
         seed(srv.store);
@@ -1115,6 +1853,20 @@ test('from an invite: Create account kept or by code goes back to the invite pag
         assert.equal(done.headers.get('location'), `/i/${tok}`);
         meCookieOf(done);
         assert.equal(srv.store.personByAddress('tom@example.net').discord.id, ID3);
+        // I have an account (Lena's address): the code goes back to the invite page, Discord added
+        const have = await newcomer(srv, 'c3', {form: {invite: tok}});
+        const haveAsked = await askHave(srv, have.dc, 'captain@example.org');
+        assert.equal(haveAsked.status, 200);
+        assert.match(await haveAsked.text(), new RegExp(`<input type="hidden" name="invite" value="${tok}">`), 'the code page knows the way back');
+        await settle();
+        assert.deepEqual([srv.mailer.sent.at(-1).to, srv.mailer.sent.at(-1).subject], [ADDRESS, WAY_SUBJECT]);
+        const lenaCode = mailed(srv.mailer.sent.at(-1)).code;
+        const added = await post(srv.base, '/signin/code', {code: lenaCode, invite: tok}, {cookie: askOf(haveAsked)});
+        assert.equal(added.status, 303, await added.clone().text());
+        assert.equal(added.headers.get('location'), `/i/${tok}`);
+        meCookieOf(added);
+        assert.deepEqual(srv.store.person(LENA).discord, {id: ID4, at: iso(START)});
+        assert.deepEqual(wayAdded(srv.mailer).map(m => m.to), [ADDRESS], 'one way-added mail');
         // a cancel on Discord: the invite page with the line
         const {state, dc} = await begin(srv, {purpose: 'continue', form: {invite: tok}});
         const cancelled = await back(srv, {error: 'access_denied', state}, {cookie: dc});

@@ -553,6 +553,15 @@ test('run: git error details keep the reason and drop git\'s hint: lines', async
     assert.ok(!h.out().includes('hint:'), h.out());
 });
 
+test('run: a git error with only hint: lines or no output says so, never a bare exit code', async () => {
+    const hints = harness({fail: {'push origin main': {code: 1, stdout: '', stderr: 'hint: one\nhint: two\n'}}});
+    assert.equal(await run(hints.io), 1);
+    assert.match(hints.out(), /git push origin main failed \(exit 1\): only hints: "hint: one\\nhint: two"/);
+    const none = harness({fail: {'push origin main': {code: 1, stdout: '', stderr: ''}}});
+    assert.equal(await run(none.io), 1);
+    assert.match(none.out(), /git push origin main failed \(exit 1\): git printed nothing/);
+});
+
 test('run: this pipeline\'s commit is on main but main is not in next: exit 1, merge main into next by hand', async () => {
     const h = harness({ancestors: [`${OLDNEXT} origin/main`]}, {CI_COMMIT_SHA: OLDNEXT});
     assert.equal(await run(h.io), 1);
@@ -628,7 +637,8 @@ function realSetup({serverOnly = false} = {}) {
         const env = {...process.env, ...opts.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
             GIT_CONFIG_VALUE_0: PUSH_URL, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null'};
         const r = spawnSync(cmd, args, {cwd: ci, env, encoding: 'utf8'});
-        return {code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? ''};
+        const why = r.error ? String(r.error) : r.signal ? `killed by ${r.signal}` : '';
+        return {code: r.status ?? 1, stdout: r.stdout ?? '', stderr: [r.stderr ?? '', why].filter(Boolean).join('\n')};
     };
     const lines = [];
     const io = {
@@ -751,7 +761,7 @@ test('real git: next moved between fetch and push: main out, next kept, both run
         assert.equal(await run(s.io), 1, s.out());
         assert.match(s.out(), /pushed main/);
         assert.match(s.out(), /next moved during the promote/);
-        assert.match(s.out(), /\[rejected\]/, 'the reason, not hint: lines');
+        assert.match(s.out(), /\[rejected\]/, `the reason, not hint: lines (${sh(s.ci, '--version')})`);
         assert.equal(sh(s.origin, 'rev-parse', 'next'), moved, 'the newer next survives, never forced');
         assert.match(sh(s.origin, 'log', '-1', '--format=%s', 'main'), /^Promote next to production: /);
         const main = sh(s.origin, 'rev-parse', 'main');

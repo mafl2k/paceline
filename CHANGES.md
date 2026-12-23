@@ -20,8 +20,13 @@ store and both parts for the GitHub and GitLab releases (`node scripts/changes.m
 
 - The windows show rider names without team tags, emojis and the junk Zwift leaves on cut-off names (`Tom Baker [XYZ]` shows as `Tom Baker`, very long names end in `…`), so the Info window's text gets larger.
 - In a wide Info window the letters get wider when there is room, at the same text size.
+- A descent counts as a real descent after about 15 s instead of 45 s, or at once when a rider sprints forward. A sprint is a rider's jump from rolling to well over his own usual power, and riders without a weight in the plan count too. Riders who sprint past and drop back again on a descent no longer take the countdown over: while the puller rides at his usual power his countdown keeps running, and the windows show `▼` only while the order is broken.
 
 ### Server
+
+- Continue with Google or Discord when you already have an account: if the address you keep on Create account has a Paceline account, it now gets a mail with a link and a 6-digit code instead of a refusal. Used in the browser that went to Google or Discord, they sign you in and add Google or Discord to your account, and the mail says so; opened anywhere else they only sign you in.
+- After Continue with Google or Discord, a Google or Discord account that is not added anywhere yet is asked first: "I am new to Paceline: create my account" or "I have an account: add Google to it". With an account you type only its address, say captain@example.org; the mail's link or code then signs you in and adds Google. An address without an account gets a mail that says so, and nothing is made.
+- "You are in no club yet." also says what to do when you have an account under another address: log out and sign in with that address, and, when Google or Discord signs in to the new account, how to get it to the other one.
 
 ## 0.3.8 (2026-12-10)
 

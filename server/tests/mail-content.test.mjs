@@ -309,6 +309,44 @@ test('mailContent sign-in: subject, link, code, the ignore line, no address; it 
 });
 
 
+test('mailContent sign-in-way: it says it signs in and adds Discord, and warns about the code', () => {
+    const c = mailContent('sign-in-way', {link: `${PUBLIC}/s/SIGNINTOKEN`, code: '048213', way: 'Discord'}, cfg);
+    assert.equal(c.subject, 'Paceline: sign in and add Discord');
+    assert.equal(c.text, [
+        'Someone asked to sign in to your Paceline account and to add Discord to it: that Discord account then signs in to your account too. If that was you, open this link and press the button:',
+        `${PUBLIC}/s/SIGNINTOKEN`,
+        'Or type this code on the page where you asked for the link: 048213',
+        'The link and the code both work for 15 minutes, once. Discord is added only in the browser that went to Discord; in any other browser they only sign in. Do not pass the code on: whoever types it gets into your account and adds their own Discord account to it.',
+        'If you did not ask for this, ignore it: nothing changes.',
+    ].join('\n\n') + '\n');
+    assert.match(c.html, /<h1 [^>]*>Sign in and add Discord<\/h1>/);
+    assert.match(c.html, /<span[^>]*letter-spacing[^>]*>048213<\/span>/, 'the code shows large');
+    assert.ok(c.html.includes(`href="${PUBLIC}/s/SIGNINTOKEN"`), 'the link is a button');
+    assert.match(c.html, />Sign in and add Discord<\/a>/, 'the button says what it does');
+    assert.ok(c.html.includes('Do not pass the code on'));
+    assert.equal(c.text.includes('@'), false, 'the text has no @ at all');
+});
+
+
+test('mailContent way-no-account: no account uses the address, the Sign in page as its one link, no code', () => {
+    const c = mailContent('way-no-account', {link: `${PUBLIC}/signin`, way: 'Discord'}, cfg);
+    assert.equal(c.subject, 'Paceline: no account with this address');
+    assert.equal(c.text, [
+        'Someone asked to add Discord to the Paceline account of this address, but no Paceline account uses this address. Nothing was made or changed. If your account has another address, ask again with that one. If you are new to Paceline, open this link, press Continue with Discord and choose "I am new to Paceline":',
+        `${PUBLIC}/signin`,
+        'If you did not ask for this, ignore it: nothing changes.',
+    ].join('\n\n') + '\n');
+    assert.match(c.html, /<h1 [^>]*>No account with this address<\/h1>/);
+    assert.match(c.html, />Open Paceline<\/a>/, 'the button');
+    assert.ok(c.html.includes(`href="${PUBLIC}/signin"`));
+    for (const part of [c.text, c.html]) {
+        assert.doesNotMatch(part, /\b\d{6}\b/, 'no code');
+        assert.doesNotMatch(part, /\/s\//, 'no sign-in link');
+    }
+    assert.equal(c.text.includes('@'), false, 'the text has no @ at all');
+});
+
+
 test('mailContent way-notice: the label and "with Discord", the start page; the label escaped in the HTML', () => {
     const c = mailContent('way-notice', {label: 'Chrome on Mac', way: 'Discord', link: `${PUBLIC}/`}, cfg);
     assert.equal(c.subject, 'Paceline: signed in with Discord');

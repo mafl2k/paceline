@@ -272,8 +272,14 @@ export async function run({env = process.env, exec = realExec, writeFile = write
             const r = await exec('git', args, {env: gitEnv});
             if (!ok.includes(r.code)) {
                 // git's hint: lines would push the reason (e.g. "! [rejected]") out of the tail
-                const detail = String(r.stderr || r.stdout || '').split('\n')
+                let detail = String(r.stderr || r.stdout || '').split('\n')
                     .filter(l => l.trim() && !/^hint:/.test(l)).slice(-3).join(' | ');
+                if (!detail) {
+                    // nothing but hint: lines, or no output at all: say so instead of a bare exit code
+                    // (scrubbed before the cut, so no piece of the token survives it)
+                    const raw = scrub([r.stderr, r.stdout].map(t => String(t || '').trim()).filter(Boolean).join('\n'));
+                    detail = raw ? `only hints: ${JSON.stringify(raw.slice(-300))}` : 'git printed nothing';
+                }
                 throw new Error(`git ${strip(args)} failed (exit ${r.code})${detail ? `: ${detail}` : ''}`);
             }
             return r;
@@ -457,7 +463,9 @@ export async function run({env = process.env, exec = realExec, writeFile = write
 
 function realExec(cmd, args, {env} = {}) {
     const r = spawnSync(cmd, args, {encoding: 'utf8', env: env ?? process.env, maxBuffer: 64 * 1024 * 1024});
-    return {code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? String(r.error ?? '')};
+    // a git killed by a signal or never started has no status: keep why, the error message shows it
+    const why = r.error ? String(r.error) : r.signal ? `killed by ${r.signal}` : '';
+    return {code: r.status ?? 1, stdout: r.stdout ?? '', stderr: [r.stderr ?? '', why].filter(Boolean).join('\n')};
 }
 
 // True when this file is the program node was started with (also through a symlink).

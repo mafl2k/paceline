@@ -38,6 +38,7 @@ No output of `ask.mjs` holds a rider name or a Zwift id: riders are plan positio
 - `racesfile.mjs`: the one writer of `races.json` (`add-race` and the Ladder page's save): its form, indent and
   trailing newline kept, a backup first, written through a temp file and a rename.
 - `changes.mjs`: the engine's owner changes of a run by distinct situation, and the page of the wrong ones (below).
+- `cdref.mjs`: the countdown of two runs against the reference countdown, on descents too (below).
 - `search-change.mjs`: the change score's weight search (below).
 - `query.mjs`: the query functions (`ask.mjs` and the pages share them).
 - `ask.mjs`: the command tool below.
@@ -100,6 +101,7 @@ name of the `references` in `races.json`, or an identity. Elements: `countdown`,
 | `cleanup`: the runs to delete: trials older than 14 days or whose branch was merged into next or deleted, a release run (bare tag) that is no reference, and every run of a reference but its newest; deleted only with `--yes`, with their outputs, the unused engine folders and old `.tmp-*` folders | `ask.mjs cleanup --yes` |
 | `changes`: a run's owner changes (kinds next, skip, back) by distinct situation: the tally of right, wrong and unjudged against the new owner's distance in the line, kind and way, and the change account's abreast stretches (`--races K,K` to count those races only) | `ask.mjs changes next --races T22,F12` |
 | `wrong-changes`: the page of the run's wrong changes, grouped by type, each with a link to the signals page around it; written to `--out`, a `.html` file inside the data folder (a relative path is taken from the data folder, not the working folder; its folder must exist; anything else is refused) | `ask.mjs wrong-changes next --out change-score/wrong-next.html` (after a search made `change-score`), `ask.mjs wrong-changes next --out wrong-changes.html` |
+| `cdref`: the countdown of run B against run A, each against the reference countdown, per view and in total, for all judged seconds and for the descent seconds (below); `--view <id>` lists that view's stretches, `--races K,K` measures those races only | `ask.mjs cdref '#102' '#104'`, `ask.mjs cdref '#102' '#104' --view F10a` |
 | `sql`: one read-only `SELECT` or `WITH` query; the positions file is attached as `pos` | `ask.mjs sql "SELECT identity, status FROM runs"` |
 
 A run with settings is named by its identity: the engine (a release tag, or the 12 hex of a commit as `runs` lists it,
@@ -131,6 +133,22 @@ followed` (he was in front by the reference for a moment, the engine went back),
 `blip without a reference front` and `other`. Its links open the signals page on `http://localhost:8799` (your own
 server: `serve.mjs --port 8799`) with run #id on both sides and side B. The page holds positions and view ids only; like
 everything the tools write it stays inside the data folder.
+
+**The countdown against the reference** (`cdref`). A query on the stored outputs (`toMy`, `mine`, `x.terr`), so every
+stored run stays current. The views are those `changes` counts (no excluded or chaos-only recording, no stale or gone
+view) that both runs have; a view left out is listed with the reason (also `no terrain stored`, a run without `x.terr`).
+`me` is the view's plan position. A second is judged unless the reference has it as the race start (`ctx` `start`), it
+lies in the climb part of a reference hill (`start` to `climbEnd`, both in, a hill without `descentOnly`), A's or B's
+live terrain shows a climb (`x.terr` with a `mode` and no `descent`), or it lies in a range `[from, to)` of the race's
+`unjudgedS`. A run shows a countdown when `toMy` is a number and `mine` is not set. Class 1, on judged seconds with a
+reference countdown of `me`: the error `|toMy - ref.countdown[me]|`; over the seconds both runs show the count, each
+run's mean error and `B-A`, the summed difference of B's error minus A's (minus: B nearer the reference); over the
+seconds only one run shows the count and its mean error. Class 2 (`own A`, `own B`): the judged seconds inside a
+reference turn of `me` in which a run shows a countdown (the reference has none there, so class 1 cannot see them).
+Both again for the descent seconds alone (`x.terr` `descent` in A or B). The level says little (the reference countdown
+is built from plan pulls); read the difference of two runs. `--view` lists the stretches to read by hand: consecutive
+seconds both show with `B-A` of one sign and at least 3 s, and those only one run shows, with from and to (`m:ss`), the
+length, the summed `B-A` (or the shown side's summed error) and the descent seconds among them.
 
 **The change score's weight search** (`search-change.mjs`, not part of `ask.mjs`).
 `node tools/analyser/search-change.mjs --engine <commit> [--races F12,T12,H12,F19,T22,Z17] [--data <dir>] [--out <dir>]`

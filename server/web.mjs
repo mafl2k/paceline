@@ -7,8 +7,9 @@
 // one way in by mail (/signin, the code, /s/<token>: device sign-in of the person with that address,
 // signin.mjs and devices.mjs; for an address without an account the name page, POST /signin/name,
 // which makes the account; /lost of before goes to the start page, /register of before to Sign in;
-// a request from Create account with Google or Discord carries the name and the way, ways-web.mjs,
-// which also has the routes of both ways, /discord/…, /google/… and /signin/new), the checks before
+// a request from Create account with Google or Discord carries create {name, way, key} for someone
+// new or {way, key} for someone adding the way to their account, ways-web.mjs, which also has the
+// routes of both ways, /discord/…, /google/… and /signin/new), the checks before
 // a new club starts (newClubRefusal: Register a club, account.mjs),
 // renewing the device on a captain page (renewSignIn), the privacy page (§9), the club worked in
 // (POST /switch sets __Host-pl_at; /logout-all ends this browser's device, endSignIn), the operator
@@ -33,7 +34,7 @@ import {isAddress} from './mail.mjs';
 import {mailContent, operatorAddress} from './mail-content.mjs';
 import {clientIp, makeLimiter, makeSlots, SHEET_UPLOADS_MAX} from './limits.mjs';
 import {readBody, BODY_MS, send, html, sameOrigin, parseForm, parseCookies} from './http.mjs';
-import {esc, t, maskAddress, retentionText, monthsText} from './pages.mjs';
+import {esc, t, andList, maskAddress, retentionText, monthsText} from './pages.mjs';
 import {logoHref} from './static.mjs';
 import {usableLink, addConfirm, addEmailToken, liveToken, takeToken} from './tokens.mjs';
 import {makeFlashes, redirectWithFlash} from './flash.mjs';
@@ -48,7 +49,7 @@ import {clubPeople, isLastClub, memberOf, removeMember, roleLabel, isDeleteLinkO
 // cycles (invite.mjs and ways-web.mjs import this module): each only calls the other's functions,
 // never at load
 import {answerInvite} from './invite.mjs';
-import {PROVIDERS, wayButtons, waysHtml} from './ways-web.mjs';
+import {PROVIDERS, addWay, wayButtons, waysHtml, waysOn} from './ways-web.mjs';
 
 // The club cookie of before captain accounts: only read (its devices become the sign-in once,
 // upgradeOldCookie; old club links, the old-cookie page) and cleared, never written.
@@ -688,12 +689,20 @@ export function inviteNext(value) {
 // confirmed that only pending clubs list) gets the same mail at `address` as typed when it is one
 // (isAddress), budget 'new' (new people must not use up the mails that let captains back in), and
 // the request carries `create` ({email: address}): its link or code leads to the name page
-// (signInRequest). `create` from Create account with a way ({name, way, key}) goes on the request in
-// both cases, with the address (`{email: address, ...create}`): for a new address the link or code
-// makes the account at once, for an account's address it signs that account in and says so; without
-// it a request for an account's address carries none. Nothing without mail. The link and code are
-// drawn first and the request is stored only once the mail is accepted: a refused mail (over its
-// budget) opens nothing, so it never replaces or pushes out a request whose mail went out before.
+// (signInRequest). `create` from Create account with a way goes on the request in both cases, with
+// the address (`{email: address, ...create}`), in one of two shapes: {name, way, key} (New account)
+// or {way, key} (I have an account, no name). For a new address a New account request's link or code
+// makes the account at once; for an account's address either shape's signs that account in and adds
+// the way to it, in the browser that went to the way only (signInRequest); without `create` a request
+// for an account's address carries none. I have an account for an address without an account opens
+// no request and draws no link or code: its mail says no account uses the address, with the Sign in
+// page as its link ('way-no-account'), so this path never makes an account. The text: for an
+// account's address with a way on the request, 'sign-in-way' (it says the link or code also adds that
+// way); for I have an account and an address without one, 'way-no-account'; else 'sign-in'. Kind,
+// budget and recipient are the same for all three (the mail limits never tell). Nothing without mail.
+// The link and code are drawn first and the request is stored only once the mail is accepted: a
+// refused mail (over its budget) opens nothing, so it never replaces or pushes out a request whose
+// mail went out before.
 function mailSignIn(ctx, address, requester, next = null, create = null) {
     const {store, cfg, mailer, now, web} = ctx;
     if (mailer === null || !cfg.publicUrl) {
@@ -703,10 +712,16 @@ function mailSignIn(ctx, address, requester, next = null, create = null) {
     if (!taken && !isAddress(address)) {
         return;
     }
+    const P = typeof create?.way === 'string' && Object.hasOwn(PROVIDERS, create.way) ? PROVIDERS[create.way] : null;
+    if (!taken && P !== null && !create.name) {
+        mailer.send({kind: 'sign-in', to: address, budget: 'new', ...mailContent('way-no-account', {link: `${cfg.publicUrl}/signin`, way: P.label}, cfg)});
+        return;
+    }
     const drawn = drawSignIn();
+    const vars = {link: `${cfg.publicUrl}/s/${drawn.link}`, code: drawn.code};
     const sent = mailer.send({
         kind: 'sign-in', to: taken ? known.email : address, budget: taken ? 'signin' : 'new',
-        ...mailContent('sign-in', {link: `${cfg.publicUrl}/s/${drawn.link}`, code: drawn.code}, cfg),
+        ...(taken && P !== null ? mailContent('sign-in-way', {...vars, way: P.label}, cfg) : mailContent('sign-in', vars, cfg)),
     });
     if (sent) {
         web.signins.open({
@@ -725,7 +740,8 @@ function mailSignIn(ctx, address, requester, next = null, create = null) {
 // page's older request when that was for another address, before the lookup. The lookup and
 // the mail run after the answer, so neither the answer nor its time tells whether the address has an
 // account. `next`: where the sign-in goes once the link or code is used (inviteNext), else /manage.
-// `create` ({name, way, key}: Create account with a way, ways-web.mjs) goes on the request (mailSignIn).
+// `create`, from Create account with a way (ways-web.mjs) only: {name, way, key} (New account) or
+// {way, key} (I have an account); it goes on the request, or picks the mail's text (mailSignIn).
 export function askMail(req, res, ctx, address, {next = null, create = null} = {}) {
     let requester = askOf(req);
     if (requester === null) {
@@ -912,15 +928,23 @@ function pickerPage(store, clubs) {
 
 // GET / for a person in no club (yet): the line, then Register a club as the primary button (with
 // registration closed the line that says so instead), the hint that a club's captain can invite
-// them, Your account and Log out. A public page: there is no club to frame.
-function noClubHomePage(ctx) {
+// them, the hint for an account under another address, Your account and Log out. A public page:
+// there is no club to frame. The last hint names the ways that are on and `person` has linked
+// (Google first): a way another account holds is never moved, so it says to remove them here first.
+// It is only there when the server can send a sign-in mail (as mailSignIn): both variants say to
+// sign in with the other address, which needs that mail.
+function noClubHomePage(ctx, person) {
     const register = registrationOpen(ctx)
         ? `<a class="btn primary block" href="/new-club">${ic('plus')}${esc(t('new-club-link'))}</a>`
         : sevLine('neutral', 'info', t('register-closed'));
+    const mail = ctx.mailer !== null && Boolean(ctx.cfg.publicUrl);
+    const ways = waysOn(ctx).filter(P => person?.[P.field]).map(P => P.label);
+    const other = ways.length ? t('home-no-club-other-way', {way: andList(ways)}) : t('home-no-club-other');
     return publicPage(card(t('home-heading'), `${sevLine('neutral', 'info', t('home-no-club'))}
     ${register}
     <p class="hint">${esc(t('home-no-club-invite'))}</p>
-    ${accountLink()}
+    ${mail ? `<p class="hint">${esc(other)}</p>
+    ` : ''}${accountLink()}
     ${logoutButton()}`));
 }
 
@@ -1452,9 +1476,14 @@ async function signIn(req, res, ctx) {
 // code is used in the browser that asked (its ask cookie is the request's requester: the browser that
 // went to the way; Ruling 3), and signs it in by mail. A link opened in another browser makes the
 // account without the way, as does a way that another account holds by now; either says so on Your
-// account (`flash`). An account's address typed on Create account signs that account in, its way not
-// added (nothing attaches by address), and says so too. The answer: signInPerson's, with `pid` and
-// `flash` ({kind: 'err', text}) when there is something to say; a store refusal (logged with the
+// account (`flash`). A way is added to an account that exists only on both proofs: the mail's link or
+// code for the account's address (the request's), used in the browser that went to the way. So an
+// account's address on Create account signs that account in first, and only once that succeeded:
+// the same way's account already there adds nothing and says nothing; another account of that way
+// there is kept (never swapped), and says so; the link opened in another browser adds nothing, and
+// says so; else addWay with the key the request carries (a way's account another person holds is
+// never moved), whose flash goes to Your account. The answer: signInPerson's, with `pid` and `flash`
+// ({kind: 'ok' | 'err', text}) when there is something to say; a store refusal (logged with the
 // person id and its code) is {ok: false, error: 'none'}.
 function signInRequest(req, res, ctx, r) {
     const {store, now, web} = ctx;
@@ -1465,8 +1494,23 @@ function signInRequest(req, res, ctx, r) {
     const said = (done, pid, key) => (done.ok && key !== null ? {...done, pid, flash: {kind: 'err', text: t(key, {way: P.label})}} : done);
     const {known, taken} = takeoverOf(store, r.address);
     if (taken) {
+        // the first proof: the mail; nothing of the way before the sign-in succeeded
         const done = signInPerson(req, res, ctx, {pid: known.id, address: r.address, via: 'mail'});
-        return said(done, known.id, P ? 'way-address-signed-in' : null);
+        if (P === null || !done.ok) {
+            return done;
+        }
+        const had = store.person(known.id)?.[P.field] ?? null;
+        if (had !== null && had[P.key] === r.create.key) {
+            return done;
+        }
+        if (had !== null) {
+            return said(done, known.id, 'way-already-linked');
+        }
+        // the second proof: the browser that went to the way (no ask cookie is no match)
+        if (askOf(req) !== r.requester) {
+            return said(done, known.id, 'way-signed-in-not-added');
+        }
+        return {...done, pid: known.id, flash: addWay(ctx, known.id, P, r.create.key)};
     }
     if (!r.create.name) {
         return {ok: false, error: 'name', proof: web.signins.prove({address: r.address, email: r.create.email, next: r.next, now})};
@@ -1741,7 +1785,7 @@ function homeSignedIn(req, res, ctx, me) {
     } else if (clubs.length) {
         html(res, 200, pickerPage(ctx.store, clubs));
     } else {
-        html(res, 200, noClubHomePage(ctx));
+        html(res, 200, noClubHomePage(ctx, ctx.store.person(me.pid)));
     }
 }
 

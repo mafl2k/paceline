@@ -1,16 +1,21 @@
 // The ways in beside the mail (captain accounts spec "Signing in"; register-simple "With Google or
 // Discord"): Discord (discord.mjs) and Google (google.mjs), each off unless configured (ctx.discord,
 // ctx.google). Both run the same routes, POST /<way>/start and GET /<way>/back, with two purposes:
-// Continue (the person that account is linked to signs in; anyone else gets the Create account page,
-// /signin/new, with the name and verified address the way suggested) and Link (Add Discord / Add
+// Continue (the person that account is linked to signs in; anyone else gets Create account,
+// /signin/new: the question first, then New account with the name and verified address the way
+// suggested, or I have an account with the account's address only) and Link (Add Discord / Add
 // Google in Your account). The purposes of before (signin, register, create) are read as continue.
 // One flow store and one state cookie serve both (discord.mjs makeDiscordFlows, __Host-pl_dc): the
 // flow keeps the way it went to, and a return on the other way's route is no return. Each way counts
 // its starts and returns per client apart (20 an hour each). No account ever attaches itself by an
 // address the way gives: Continue finds the account by the way's own id only; Create account makes
-// the account with the way added only for the verified address kept as it is (an address that has an
-// account is refused there), a changed or unverified one gets a code by mail first (web.mjs askMail,
-// the way carried in the request's `create`); Link links whatever comes back to the signed-in person.
+// the account with the way added only for the verified address kept as it is when that address has
+// no account; any other address (changed, unverified, or one that has an account), and every address
+// typed on I have an account, gets the one sign-in mail first (web.mjs askMail, the way carried in the
+// request's `create`; I have an account never makes an account). A way is added to an account
+// that exists only on both proofs: the mail's link or code for the account's address, used in the
+// browser that went to the way (web.mjs signInRequest, addWay); Link links whatever comes back to the
+// signed-in person (addWay too).
 // What a way reports is kept only as the person leaves it on Create account. A page with a way's
 // button answers through waysHtml, whose CSP form-action allows that way's host (the 303 of the start
 // goes on there). The server log names person and club ids only: never a code, a state, a token, an
@@ -120,7 +125,9 @@ export function wayButtons(ctx, fields = {}) {
 }
 
 
-// The Create account page of someone new back from a way (GET and POST /signin/new).
+// Create account, for someone back from a way that no account holds yet (GET and POST /signin/new):
+// someone new, or someone adding the way to their account. The question, New account (?as=new) and
+// I have an account (?as=have).
 export const WAY_ACCOUNT = '/signin/new';
 
 
@@ -262,11 +269,9 @@ function wayContinue(req, res, ctx, P, who, flow) {
 // Link (Your account's Add …): this browser must still be signed in as the flow's person (meOf: its
 // own sign-in, whatever operator cookie it also holds), else 403 with the Sign in page and nothing
 // linked (the operator cookie alone: "Not in the operator view."). The person is signed in, so
-// whatever account comes back is linked to it (people.mjs linkWay), its address verified or not,
-// and it replaces the one linked before; an account another person holds is refused ("This <way>
-// account belongs to another Paceline account."). No device signs in; a link mails the person's
-// address "<way> was added to your account" (best effort). 303 to the flow's page (/account) with
-// the flash, kept for the person.
+// whatever account comes back is linked to it (addWay), its address verified or not, and it replaces
+// the one linked before. No device signs in. 303 to the flow's page (/account) with addWay's flash,
+// kept for the person.
 function wayLink(req, res, ctx, P, {key}, flow) {
     const me = meOf(req, ctx);
     if (me === null || me.pid !== flow.pid) {
@@ -274,25 +279,36 @@ function wayLink(req, res, ctx, P, {key}, flow) {
         signInAnswer(res, ctx, 403, sevLine('err', 'alert', t(op ? 'op-not-here' : `${P.name}-link-gone`)));
         return;
     }
+    flashBack(res, ctx, me.pid, flow.back, addWay(ctx, me.pid, P, key));
+}
+
+
+// Adds the way `P` (its account `key`) to the stored person `pid`: Link above, and a sign-in mail's
+// link or code from Create account used in the browser that went to the way (web.mjs signInRequest,
+// which checks both proofs first). An account another person holds is never moved: nothing written or
+// mailed, flash "This <way> account belongs to another Paceline account." (also when the store finds
+// it in the write). Else one write (people.mjs linkWay, logged by `pid`; it replaces a link of that
+// way already there, which only Link's page from before can reach), then the "<way> was added to
+// your account" mail (best effort). Another store refusal: its text. Any other throw passes through.
+// The flash: {kind: 'ok' | 'err', text}.
+export function addWay(ctx, pid, P, key) {
     const other = P.byKey(ctx.store, key);
     const taken = {kind: 'err', text: t('way-other-account', {way: P.label})};
-    let flash = {kind: 'ok', text: t(`${P.name}-link-done`)};
-    if (other !== null && other.id !== me.pid) {
-        flash = taken;
-    } else {
-        try {
-            ctx.store.changePerson(me.pid, p => {
-                linkWay(p, P.field, {[P.key]: key}, ctx.now, {by: me.pid});
-            });
-            wayMail(ctx, ctx.store.person(me.pid), 'way-added', P.label);
-        } catch (e) {
-            if (!(e instanceof ClubError)) {
-                throw e;
-            }
-            flash = e.code === `${P.name}-taken` ? taken : {kind: 'err', text: clubErrorText(e)};
-        }
+    if (other !== null && other.id !== pid) {
+        return taken;
     }
-    flashBack(res, ctx, me.pid, flow.back, flash);
+    try {
+        ctx.store.changePerson(pid, p => {
+            linkWay(p, P.field, {[P.key]: key}, ctx.now, {by: pid});
+        });
+        wayMail(ctx, ctx.store.person(pid), 'way-added', P.label);
+    } catch (e) {
+        if (!(e instanceof ClubError)) {
+            throw e;
+        }
+        return e.code === `${P.name}-taken` ? taken : {kind: 'err', text: clubErrorText(e)};
+    }
+    return {kind: 'ok', text: t(`${P.name}-link-done`)};
 }
 
 
@@ -395,10 +411,28 @@ const card = (heading, inner) => `<section class="card">
   </section>`;
 
 
-// The Create account page of the registration `reg`: what the way suggested ("Keep them or change
-// them"), or when it gave no verified address the line that the address gets a code; "Your name" and
-// "E-mail address" prefilled (`name` and `email`: the registration's, or as typed before a refusal,
-// `error` above them), the privacy link, Create account. No way button: the plain CSP.
+// The question first (GET /signin/new without ?as=new or ?as=have): "Continue with <way>", the line
+// that this way's account is not added to an account yet, then the two choices as equal buttons, new
+// first (?as=new, ?as=have), and the hint that an account made by mail counts. Nothing the way
+// reported, no form: the plain CSP.
+function wayChoicePage(reg) {
+    const P = PROVIDERS[reg.provider];
+    const way = P.label;
+    return publicPage(card(t(`continue-${P.name}`), `${sevLine('neutral', 'info', t('way-choice-intro', {way}))}
+    <a class="btn primary block" href="${WAY_ACCOUNT}?as=new">${ic('plus')}${esc(t('way-choice-new'))}</a>
+    <a class="btn primary block" href="${WAY_ACCOUNT}?as=have">${ic('link')}${esc(t('way-choice-have', {way}))}</a>
+    <p class="hint">${esc(t('way-choice-hint', {way}))}</p>`));
+}
+
+// The way back from either choice to the question.
+const backToChoice = () => `<a class="uplink" href="${WAY_ACCOUNT}">${ic('left')}${esc(t('way-choice-back'))}</a>`;
+
+
+// The Create account page of the registration `reg` (I am new to Paceline, ?as=new): what the way
+// suggested ("Keep them or change them"), or when it gave no verified address the line that the
+// address gets a code; "Your name" and "E-mail address" prefilled (`name` and `email`: the
+// registration's, or as typed before a refusal, `error` above them), the privacy link, Create
+// account; the way back to the question. No way button: the plain CSP.
 function createAccountPage(reg, {name = reg.name, email = reg.email ?? '', error = null} = {}) {
     const way = PROVIDERS[reg.provider].label;
     const top = error ? `${flashBlock({kind: 'err', text: error})}
@@ -410,26 +444,50 @@ function createAccountPage(reg, {name = reg.name, email = reg.email ?? '', error
       <label class="field">${esc(t('register-email-label'))} <span class="hint">${esc(t('create-email-hint', {way}))}</span><input type="email" name="email" value="${esc(email)}" maxlength="254" required autocomplete="email"></label>
       <a class="uplink" href="/privacy">${ic('info')}${esc(t('register-privacy'))}</a>
       <button class="btn primary block" type="submit">${ic('plus')}${esc(t('create-button'))}</button>
-    </form>`));
+    </form>
+    ${backToChoice()}`));
 }
 
 
-// POST /signin/new (name, email): Create account of this browser's registration. Same origin; the
-// registration must be live (liveRegistration: 10 minutes from the return, used once), else 400 "This
-// page has expired. Start again." on the Sign in page and the state cookie goes (sent twice, the back
-// button, too late). "Your name" 1 to 60 characters and an address, else the page again (400) with
-// the reason and what was typed. Then:
-// - the verified address kept as it is (register-simple Ruling 4: mailAddress, case ignored): an
-//   address that has an account (takeoverOf: taken) is refused, 409 "This address has a Paceline
-//   account: sign in by mail and add <way> in your account", nothing made, the registration kept;
-//   else the account is made confirmed with the way added (makeAccount, as typed; that way's account
-//   linked to someone meanwhile, 409 "This <way> account belongs to another Paceline account."), the
-//   registration is used up and this browser signs in with the way (no notice: no device of the
-//   person existed), then `next` or /manage;
-// - any other address (changed, or none was verified): the registration is used up and the address
-//   gets the one sign-in mail (askMail, within the client's web.lost limit, the same answer for every
-//   address), its request carrying `create` {name, way, key}: the code or link makes the account
-//   (web.mjs signInRequest), with the way only in this browser.
+// The address form of I have an account (?as=have): "Add <way> to your account", what the mail does,
+// the one field (`email`: empty, or as typed before a refusal, `error` above it; never the address
+// the way reported), Continue; the way back to the question. No way button: the plain CSP.
+function haveAccountPage(reg, {email = '', error = null} = {}) {
+    const way = PROVIDERS[reg.provider].label;
+    const top = error ? `${flashBlock({kind: 'err', text: error})}
+    ` : '';
+    return publicPage(card(t('way-have-heading', {way}), `${top}<p>${esc(t('way-have-intro', {way}))}</p>
+    <form class="stack" method="post" action="${WAY_ACCOUNT}">${hidden({as: 'have'})}
+      <label class="field">${esc(t('signin-label'))}<input type="email" name="email" value="${esc(email)}" maxlength="254" required autocomplete="email"></label>
+      <button class="btn primary block" type="submit">${ic('mail')}${esc(t('signin-button'))}</button>
+    </form>
+    ${backToChoice()}`));
+}
+
+
+// POST /signin/new: Create account of this browser's registration. Same origin; the registration
+// must be live (liveRegistration: 10 minutes from the return, used once), else 400 "This page has
+// expired. Start again." on the Sign in page and the state cookie goes (sent twice, the back button,
+// too late). With `as` have (I have an account) the fields read are `as` and `email` only: an
+// address, else the address form again (400) with the reason and what was typed, the registration
+// kept; then, whatever the address, the registration is used up and askMail answers (within the
+// client's web.lost limit), its request carrying `create` {way, key}, the way and key the
+// registration's. Nothing is looked up by the address before that answer, also when it is the one
+// the way verified: the answer is the same for every address (mailSignIn picks the mail's text after
+// it). Any other `as`, or none (a form from before), is New account (name, email): "Your name" 1 to
+// 60 characters and an address, else the New account page again (400) with the reason and what was
+// typed. Then:
+// - the verified address kept as it is (register-simple Ruling 4: mailAddress, case ignored) when it
+//   has no account (takeoverOf): the account is made confirmed with the way added (makeAccount, as
+//   typed; that way's account linked to someone meanwhile, 409 "This <way> account belongs to another
+//   Paceline account."), the registration is used up and this browser signs in with the way (no
+//   notice: no device of the person existed), then `next` or /manage;
+// - any other address (changed, none was verified, or the kept one when it has an account): the
+//   registration is used up and the address gets the one sign-in mail (askMail, within the client's
+//   web.lost limit), its request carrying `create` {name, way, key}. The answer is the same for every
+//   address, the kept one with an account included (no 409 tells it): the same lines give it. The code
+//   or link makes the account, or signs in the account the address has and adds the way to it, the
+//   way only in this browser (web.mjs signInRequest).
 // A store refusal logs the person id and its code only, ends the registration and answers the
 // expired page; a failed write (an internal error) leaves the registration, so the page still works.
 async function createAccount(req, res, ctx) {
@@ -449,8 +507,24 @@ async function createAccount(req, res, ctx) {
         return;
     }
     const P = PROVIDERS[reg.provider];
-    const typedName = String(form.get('name') ?? '');
     const typedEmail = String(form.get('email') ?? '');
+    // the code by mail: the one answer for every address that does not make the account here
+    const byMail = (email, create) => {
+        const allowed = web.lost.allow(clientIp(req, cfg.trustedProxyHops), now);
+        web.discordFlows.dropRegistration(reg.token);
+        clearWayCookie(res);
+        askMail(req, res, ctx, allowed ? email : null, {next: reg.next, create});
+    };
+    if (form.get('as') === 'have') {
+        const email = mailAddress(typedEmail);
+        if (!isAddress(email)) {
+            html(res, 400, haveAccountPage(reg, {email: typedEmail, error: t('register-email-bad')}));
+            return;
+        }
+        byMail(email, {way: P.name, key: reg.key});
+        return;
+    }
+    const typedName = String(form.get('name') ?? '');
     const again = (status, error) => html(res, status, createAccountPage(reg, {name: typedName, email: typedEmail, error}));
     const name = cleanName(typedName, 1, PERSON_NAME_MAX);
     if (name === null) {
@@ -462,16 +536,10 @@ async function createAccount(req, res, ctx) {
         again(400, t('register-email-bad'));
         return;
     }
+    const newAccount = () => byMail(email, {name, way: P.name, key: reg.key});
     const kept = reg.email !== null && email.toLowerCase() === reg.email.toLowerCase();
-    if (!kept) {
-        const allowed = web.lost.allow(clientIp(req, cfg.trustedProxyHops), now);
-        web.discordFlows.dropRegistration(reg.token);
-        clearWayCookie(res);
-        askMail(req, res, ctx, allowed ? email : null, {next: reg.next, create: {name, way: P.name, key: reg.key}});
-        return;
-    }
-    if (takeoverOf(store, email).taken) {
-        again(409, t('way-address-taken', {way: P.label}));
+    if (!kept || takeoverOf(store, email).taken) {
+        newAccount();
         return;
     }
     let made;
@@ -492,10 +560,10 @@ async function createAccount(req, res, ctx) {
         dead();
         return;
     }
-    // a guard only: takeoverOf above refused an address that has an account, and nothing runs in
-    // between (makeAccount checks it again and answers made: false)
+    // a guard only: takeoverOf above sent an address that has an account to the mail, and nothing runs
+    // in between (makeAccount checks it again and answers made: false)
     if (!made.made) {
-        again(409, t('way-address-taken', {way: P.label}));
+        newAccount();
         return;
     }
     web.discordFlows.dropRegistration(reg.token);
@@ -508,19 +576,27 @@ async function createAccount(req, res, ctx) {
 // ---- the routes ----
 
 // POST /<way>/start and GET /<way>/back for each way that is on, and /signin/new (Create account:
-// GET the page of this browser's live registration, else 303 /signin; POST createAccount); false
-// for any other path, or a way that is off (the server answers 404). `method` has HEAD as GET. ctx:
-// as handleWeb's, with `discord` and `google` (null: off).
+// POST createAccount; GET, for this browser's live registration, one of three pages by the query's
+// `as`: new, the New account form (createAccountPage); have, the address form of I have an account
+// (haveAccountPage); anything else or none, the question between the two (wayChoicePage); without a
+// live registration 303 /signin. A GET shows only: it neither uses the registration up nor stores
+// anything); false for any other path, or a way that is off (the server answers 404). `method` has
+// HEAD as GET. ctx: as handleWeb's, with `discord` and `google` (null: off).
 export async function handleWays(req, res, ctx, p, method) {
     if (p === WAY_ACCOUNT) {
         if (method === 'POST') {
             await createAccount(req, res, ctx);
         } else if (method === 'GET') {
             const reg = liveRegistration(req, ctx);
+            const as = new URL(req.url, 'http://localhost').searchParams.get('as');
             if (reg === null) {
                 redirect(res, '/signin');
-            } else {
+            } else if (as === 'new') {
                 html(res, 200, createAccountPage(reg));
+            } else if (as === 'have') {
+                html(res, 200, haveAccountPage(reg));
+            } else {
+                html(res, 200, wayChoicePage(reg));
             }
         } else {
             methodNotAllowed(res, 'GET, POST');

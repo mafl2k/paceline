@@ -70,7 +70,8 @@
 //                       (any method) 303 to /signin
 //   POST /discord/start, GET /discord/back   Discord: continue (sign in, or Create account), link (ways-web.mjs); 404 while Discord is off
 //   POST /google/start, GET /google/back     Google: the same (ways-web.mjs); 404 while Google is off
-//   GET/POST /signin/new                     Create account of someone new back from either way (ways-web.mjs)
+//   GET/POST /signin/new                     Create account back from either way: the question, then New
+//                                            account or I have an account (ways-web.mjs)
 //   GET /manage…, POST /manage/…   the captain pages and their actions (manage.mjs)
 //   GET /account, POST /account/…   Your account: name, address, ways, devices, clubs, Delete account (account.mjs)
 //   GET/POST /new-club   Register a club for a signed-in person (account.mjs)

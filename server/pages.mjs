@@ -27,6 +27,10 @@ export const T = {
     'home-pick-open': 'Open',
     'home-no-club': 'You are in no club yet.',
     'home-no-club-invite': 'A club\'s captain can also invite you: the invite comes by mail or as a link.',
+    // the account under another address (way-existing Ruling 11): {way} the ways this account has
+    // linked that are on (Google and Discord), which it must give up here before the other can add them
+    'home-no-club-other': 'Do you have a Paceline account under another address? Log out, then sign in with that address.',
+    'home-no-club-other-way': 'Do you have a Paceline account under another address? To sign in to it with {way}: remove {way} in Your account here, log out, sign in with the other address and add {way} in Your account there.',
     'home-signin': 'Sign in',
     'home-privacy': 'Privacy',
     'home-imprint': 'Impressum',
@@ -93,15 +97,25 @@ export const T = {
     'google-link-cancelled': 'Add Google was cancelled. Nothing was added.',
     'google-link-gone': 'Nothing was added: this browser is no longer signed in to that account. Sign in and add Google again.',
     // the sign-in ways (Discord, Google): {way} is the provider's name
-    'way-address-taken': 'This address has a Paceline account: sign in by mail and add {way} in your account',
     'way-other-account': 'This {way} account belongs to another Paceline account.',
-    // Create account of someone new back from a way (ways-web.mjs /signin/new), and the flashes on
-    // Your account after its code or link (web.mjs signInRequest)
+    // Create account of someone back from a way (ways-web.mjs /signin/new), and the flashes on Your
+    // account after its code or link (web.mjs signInRequest): a new account, or the account the
+    // address has
     'create-way-intro': '{way} suggested this name and address. Keep them or change them: what you leave here becomes your account\'s.',
     'create-way-unverified': '{way} gave no verified address. Type yours: we mail it a code.',
-    'create-email-hint': 'Sign-in mails and notices go here. An address {way} has not verified gets a code by mail first.',
+    'create-email-hint': 'Sign-in mails and notices go here. An address {way} has not verified, or one that has a Paceline account, gets a code by mail first.',
     'way-not-added': 'Your account is made. {way} was not added: the mail\'s link was opened in another browser than the one that went to {way}. Add {way} here.',
-    'way-address-signed-in': 'This address has a Paceline account, and you are signed in to it now. Add {way} here.',
+    'way-signed-in-not-added': 'You are signed in. {way} was not added: the mail\'s link was opened in another browser than the one that went to {way}. Add {way} here.',
+    'way-already-linked': 'You are signed in. {way} was not added: your account already has another {way} account. Remove that one here first, then add this one.',
+    // the question before Create account (ways-web.mjs GET /signin/new), and the address form of I have
+    // an account (?as=have); `continue-<way>` is the question's heading
+    'way-choice-intro': 'This {way} account is not added to a Paceline account yet. Are you new to Paceline, or do you have an account already?',
+    'way-choice-new': 'I am new to Paceline: create my account',
+    'way-choice-have': 'I have an account: add {way} to it',
+    'way-choice-hint': 'An account you made by mail counts: {way} then signs in to it too.',
+    'way-choice-back': 'Back to the choice',
+    'way-have-heading': 'Add {way} to your account',
+    'way-have-intro': 'Enter the e-mail address of your Paceline account. We mail it a link and a code: used in this browser, they sign you in and add {way} to your account.',
 
     'manage-no-longer': 'This browser is no longer signed in.',
     // a /manage POST of a person without a club to work in (it left the one it had open)
@@ -913,8 +927,10 @@ export const T = {
     'mail-brand': 'Paceline',
     'mail-copy-link': 'Or copy this link into your browser:',
 
-    // the sign-in mail (signin.mjs): a link and a code, both for 15 minutes; the one mail for every
-    // address, so worded for an account and a first visit alike
+    // the sign-in mail (signin.mjs): a link and a code, both for 15 minutes, worded for an account and
+    // a first visit alike. The one sign-in mail has three texts (web.mjs mailSignIn): this one; the
+    // -way one below for an account's address asked from Create account with a way; and the
+    // way-no-account one for I have an account with an address that has none
     'mail-signin-subject': 'Your Paceline sign-in',
     'mail-signin-heading': 'Sign in',
     'mail-signin-lead': 'Someone asked to sign in to Paceline with this address. To go on, open this link and press the button:',
@@ -922,6 +938,25 @@ export const T = {
     'mail-signin-code': 'Or type this code on the page where you asked for the link: {code}',
     'mail-signin-note': 'The link and the code both work for 15 minutes, once. If this address has no Paceline account yet, the link or code makes it.',
     'mail-signin-not-you': 'If you did not ask for this, ignore it: nothing changes.',
+
+    // the sign-in mail of a request from Create account with a way (Discord, Google) to an address
+    // that has an account (web.mjs mailSignIn): its link or code also adds {way}, in the browser that
+    // went there only. The code line has mail-signin-code's words.
+    'mail-signin-way-subject': 'Paceline: sign in and add {way}',
+    'mail-signin-way-heading': 'Sign in and add {way}',
+    'mail-signin-way-lead': 'Someone asked to sign in to your Paceline account and to add {way} to it: that {way} account then signs in to your account too. If that was you, open this link and press the button:',
+    'mail-signin-way-button': 'Sign in and add {way}',
+    'mail-signin-way-code': 'Or type this code on the page where you asked for the link: {code}',
+    'mail-signin-way-note': 'The link and the code both work for 15 minutes, once. {way} is added only in the browser that went to {way}; in any other browser they only sign in. Do not pass the code on: whoever types it gets into your account and adds their own {way} account to it.',
+    'mail-signin-way-not-you': 'If you did not ask for this, ignore it: nothing changes.',
+
+    // the sign-in mail of I have an account (ways-web.mjs, web.mjs mailSignIn) to an address without an
+    // account: no link or code that signs in, nothing opened; the Sign in page as its link
+    'mail-way-no-account-subject': 'Paceline: no account with this address',
+    'mail-way-no-account-heading': 'No account with this address',
+    'mail-way-no-account-lead': 'Someone asked to add {way} to the Paceline account of this address, but no Paceline account uses this address. Nothing was made or changed. If your account has another address, ask again with that one. If you are new to Paceline, open this link, press Continue with {way} and choose "I am new to Paceline":',
+    'mail-way-no-account-button': 'Open Paceline',
+    'mail-way-no-account-not-you': 'If you did not ask for this, ignore it: nothing changes.',
 
     // a new device signed in with a way (Discord, Google; ways-web.mjs wayNotice): to the person's address, the
     // start page as the link
@@ -1072,7 +1107,7 @@ export const T = {
     'privacy-backups-who': 'The operator',
     'privacy-backups-kept': 'Database dumps: 7 days; the operator\'s backups of the whole server (recordings included): {months}. Backups are encrypted and cannot be changed: data removed here stays in them until they expire, is never used, and if a backup is ever restored, every removal is applied again.',
     'privacy-backups-kept-nomail': 'Database dumps: 7 days; the operator\'s backups of the whole server (recordings included): {months}. Backups are encrypted and cannot be changed: data removed here stays in them until they expire and is never used. If the database or the recordings are restored from a backup, every removal is applied again; after a restore of the whole server, the operator applies them again from their own records.',
-    'privacy-limits-data': 'Rate-limit counters (network and e-mail addresses); sign-ins under way: a request by mail (the address, and hashes of its link and code; for a new account made with Google or Discord, also the name typed and that Google or Discord ID) and a trip to Discord or Google and back (with Create account, that Google or Discord ID and the name and address it reported until the form is sent)',
+    'privacy-limits-data': 'Rate-limit counters (network and e-mail addresses); sign-ins under way: a request by mail (the address, and hashes of its link and code; from Continue with Google or Discord, also that Google or Discord ID and, for a new account, the name typed) and a trip to Discord or Google and back (with Create account, that Google or Discord ID and the name and address it reported until the form is sent)',
     'privacy-limits-who': 'Nobody: they are kept in memory only',
     'privacy-limits-kept': 'about 24 hours; a sign-in request and its name page 15 minutes, a trip to Discord or Google with its Create account form 10 minutes',
     'privacy-bases-heading': 'Legal bases',
@@ -1096,7 +1131,7 @@ export const T = {
     'privacy-way-not-label': 'Not done',
     'privacy-google-get': 'Your Google account\'s ID (its "sub"). Each time you come back from Google also the name and e-mail address Google reports and whether Google has verified the address: we use and keep these only when you make a Paceline account with Google, and drop them otherwise. Google also offers your profile picture with the name; we never read it.',
     'privacy-discord-get': 'Your Discord user ID. Each time you come back from Discord also the name (its display name, else its username) and e-mail address Discord reports and whether Discord has verified the address: we use and keep these only when you make a Paceline account with Discord, and drop them otherwise.',
-    'privacy-way-use': 'To recognise that {way} account when you sign in with it, and to suggest your name and address when you make an account. A verified address you keep there needs no confirmation mail. Nothing else.',
+    'privacy-way-use': 'To recognise that {way} account when you sign in with it, and to suggest your name and address when you make an account. A verified address you keep there needs no confirmation mail, unless it already has a Paceline account: then the mail\'s link or code adds {way} to that account. Nothing else.',
     'privacy-way-share': 'With nobody but the processors named above. No page shows the ID, not even Your account, which shows only that {way} is added and since when.',
     'privacy-way-protect': 'HTTPS only. {way}\'s token is used once to read these details and is never stored; this browser\'s sign-in is kept on the server only as a hash.',
     'privacy-way-keep': 'The ID until you remove {way} in Your account, the account is deleted (by you, or as the table says) or the operator changes the account\'s address; backups as "How long" says. A name or address only if you kept it for your account, and then as any account\'s (see the table). To have it deleted, ask the contact above.',

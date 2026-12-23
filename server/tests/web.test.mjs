@@ -45,7 +45,7 @@ async function setup({env = ENV, refuse = false} = {}) {
     const clock = {now: START};
     const mailer = fakeMailer({refuse});
     const srv = await startServer({env, clock, mailer});
-    STORES.set(srv.base, srv.store);
+    STORES.set(srv.base, {store: srv.store, clock});
     return {...srv, clock, mailer};
 }
 
@@ -79,7 +79,7 @@ const post = (base, p, form = {}, {cookie, site, xff} = {}) => fetch(base + p, {
         'content-type': 'application/x-www-form-urlencoded',
         ...(cookie ? {cookie} : {}), ...(site ? {'sec-fetch-site': site} : {}), ...(xff ? {'x-forwarded-for': xff} : {}),
     },
-    body: new URLSearchParams(STORES.has(base) ? pageFields(STORES.get(base), cookie, p, form) : form).toString(),
+    body: new URLSearchParams(STORES.has(base) ? pageFields(STORES.get(base).store, cookie, p, form, STORES.get(base).clock.now) : form).toString(),
 });
 
 // /lost answers first and does its per-club work right after: let that run.
@@ -383,7 +383,7 @@ test('a refused mail stores no confirmation', async () => {
 test('a confirmation without mail', async () => {
     const clock = {now: START};
     const plain = {...await startServer({clock}), clock};
-    STORES.set(plain.base, plain.store);
+    STORES.set(plain.base, {store: plain.store, clock});
     try {
         assert.equal(plain.server.mailer, null);
         const cookie = await activate(plain, seedPending(plain.store, START));
@@ -844,7 +844,7 @@ test('privacy: the account, its devices, Discord and Google (captain accounts; r
             const pairs = [...sec[1].matchAll(/<dt>([^<]*)<\/dt><dd>([^<]*)<\/dd>/g)].map(m => [m[1], m[2].replaceAll('&#39;', "'").replaceAll('&quot;', '"')]);
             assert.deepEqual(pairs.map(x => x[0]), labels, way);
             assert.deepEqual(pairs.map(x => x[1]), [get,
-                `To recognise that ${way} account when you sign in with it, and to suggest your name and address when you make an account. A verified address you keep there needs no confirmation mail. Nothing else.`,
+                `To recognise that ${way} account when you sign in with it, and to suggest your name and address when you make an account. A verified address you keep there needs no confirmation mail, unless it already has a Paceline account: then the mail's link or code adds ${way} to that account. Nothing else.`,
                 `With nobody but the processors named above. No page shows the ID, not even Your account, which shows only that ${way} is added and since when.`,
                 `HTTPS only. ${way}'s token is used once to read these details and is never stored; this browser's sign-in is kept on the server only as a hash.`,
                 `The ID until you remove ${way} in Your account, the account is deleted (by you, or as the table says) or the operator changes the account's address; backups as "How long" says. A name or address only if you kept it for your account, and then as any account's (see the table). To have it deleted, ask the contact above.`,
@@ -860,7 +860,7 @@ test('privacy: the account, its devices, Discord and Google (captain accounts; r
             + '<tr><td>With Google: the Google account ID (its &quot;sub&quot;) added to your account, and its date</td>'
             + '<td>The operator holds it, but no page shows it: you see that Google is added and since when</td>'
             + '<td>until you remove it, the account is deleted (by you, or as the row of the name and address says) or the operator changes the account&#39;s address</td></tr>'), 'the ways\' rows');
-        assert.ok(text.includes('sign-ins under way: a request by mail (the address, and hashes of its link and code; for a new account made with Google or Discord, also the name typed and that Google or Discord ID)'
+        assert.ok(text.includes('sign-ins under way: a request by mail (the address, and hashes of its link and code; from Continue with Google or Discord, also that Google or Discord ID and, for a new account, the name typed)'
             + ' and a trip to Discord or Google and back (with Create account, that Google or Discord ID and the name and address it reported until the form is sent)'), text);
         assert.ok(text.includes('about 24 hours; a sign-in request and its name page 15 minutes, a trip to Discord or Google with its Create account form 10 minutes'), text);
         assert.ok(text.includes('a captain\'s name and address from the captain (or the name and address Discord or Google suggested, when kept for a new account)'), text);
@@ -1643,11 +1643,14 @@ test('public pages: the app frame, not the plain one', async () => {
         assert.equal(back.headers.get('location'), '/signin/new');
         const dc = back.headers.getSetCookie().find(l => l.startsWith('__Host-pl_dc=')).split(';')[0];
         TOKENS.add(dc.split('=')[1]);
-        const page = await get(ways.base, '/signin/new', dc);
-        assert.equal(page.status, 200, 'create account (Discord)');
-        const body = await page.text();
-        frame(body, 'create account (Discord)');
-        assert.match(body, /<h1>Create account<\/h1>/);
+        for (const [q, h1] of [['', 'Continue with Discord'], ['?as=new', 'Create account'], ['?as=have', 'Add Discord to your account']]) {
+            const what = `create account (Discord) ${q || 'choice'}`;
+            const page = await get(ways.base, `/signin/new${q}`, dc);
+            assert.equal(page.status, 200, what);
+            const body = await page.text();
+            frame(body, what);
+            assert.ok(body.includes(`<h1>${h1}</h1>`), what);
+        }
     } finally {
         await ways.stop();
     }

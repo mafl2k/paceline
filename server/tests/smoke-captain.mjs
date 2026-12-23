@@ -27,7 +27,16 @@
 //        as wide as Discord's, and its "G" (Google's own, register-simple Task 5) is 20 x 20, its
 //        gradient and mask styled from app.css and drawn in colour; Discord's button is blurple
 //        #5865F2 with white text, at least 44 px high, its logo 20 x 20 in white; with --shots
-//        public-signin-{390-light,390-dark,1280-light}.png;
+//        public-signin-{390-light,390-dark,1280-light}.png. That server's fake Google sends the
+//        browser straight back to the server's own /google/back (no network) with a code it reads
+//        as someone new (Tom, tom@example.org, verified); after the four passes, at 390 px light,
+//        Continue with Google lands on /signin/new, the question (way-existing): "Continue with
+//        Google" and the two buttons "I am new to Paceline: create my account" and "I have an
+//        account: add Google to it", both inside the first screen; the second leads to
+//        /signin/new?as=have, "Add Google to your account" with the address field empty;
+//        /signin/new?as=new is "Create account" with Tom and tom@example.org prefilled; each loads
+//        clean, fits 390 and 1280 px and has 44 px targets; with --shots
+//        public-way-{choice,have}-390-light.png;
 //   1e.  Your account (/account) with a club open is a captain page: clean, fits and has 44 px
 //        targets at 390 and 1280; at 1280 the sidebar, the breadcrumb "Kettenfett RC › Your account",
 //        the cards in two columns, Your account marked in the footer; at 390 the back bar, one
@@ -257,7 +266,8 @@
 //        the sign-in cookies asks on /signin for tom@example.org, which has no account, and gets the
 //        sign-in mail (kind sign-in, budget 'new'); its code typed on the page opens the name page
 //        (clean without a script, fits 390 and 1280 px); "Tom" and Create account land on / with
-//        "You are in no club yet." and Register a club as the primary button (a public page); with
+//        "You are in no club yet.", Register a club as the primary button and the line "Do you have
+//        a Paceline account under another address?" (a public page); with
 //        the browser's time zone set to America/New_York, /new-club (signed in: it runs the script)
 //        shows that zone in its select (drawn with the server's Europe/Berlin) and loads clean;
 //        Chainring CC with the riders box opens on /manage, stored with America/New_York. The club
@@ -927,11 +937,24 @@ try {
     // ---- 1b: Google and Discord configured (a second server: the first one's pages and shots stay
     // as they are) ----
     {
-        // no network: the buttons only post to /<way>/start, which this check never presses
+        // no network: Discord's button is never pressed; Google's goes straight back to this
+        // server's own /google/back with a code and the flow's state (the server's base is known
+        // only once startServer has answered: the fake reads it when it is asked), and that code is
+        // someone new
         const way = host => ({authorizeUrl: s => `https://${host}/a?state=${s}`, identify: async () => {
             throw new Error('not asked in the smoke test');
         }});
-        const ways = await startServer({clock, mailer: fakeMailer(), discord: way('discord.test'), google: way('google.test'),
+        const GOOGLE_CODE = 'smoke-google-code';
+        const google = {
+            authorizeUrl: s => `${ways.base}/google/back?code=${GOOGLE_CODE}&state=${encodeURIComponent(s)}`,
+            identify: async code => {
+                if (code !== GOOGLE_CODE) {
+                    throw new Error('not asked in the smoke test');
+                }
+                return {sub: 'smoke-sub-1', email: 'tom@example.org', verified: true, name: 'Tom'};
+            },
+        };
+        const ways = await startServer({clock, mailer: fakeMailer(), discord: way('discord.test'), google,
             env: {PUBLIC_URL: 'https://paceline.example.org', SMTP_HOST: 'smtp.example.org', MAIL_FROM: 'Paceline <paceline@example.org>'}});
         try {
             // Google's button in Google's colours (its branding guidelines), light and dark
@@ -988,6 +1011,51 @@ try {
                     }
                 }
             }
+            // Continue with Google pressed by someone new (way-existing): the question, I have an
+            // account, New account; 390 px, light
+            await tab.send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 2, mobile: true});
+            await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: 'light'}]});
+            const atSignin = tab.once('Page.loadEventFired');
+            await tab.send('Page.navigate', {url: `${ways.base}/signin`});
+            await atSignin;
+            await sleep(250);
+            tab.logs.length = 0;
+            await follow('document.querySelector(\'form[action="/google/start"] button\').click()');
+            const choice = JSON.parse(await tab.evaluate(`JSON.stringify({h1: document.querySelector('h1')?.textContent.trim() ?? '',
+              buttons: [...document.querySelectorAll('a.btn.primary.block')].map(a => ({text: a.textContent.trim(),
+                top: Math.round(a.getBoundingClientRect().top), bottom: Math.round(a.getBoundingClientRect().bottom)})),
+              screen: innerHeight})`));
+            const choiceWant = ['I am new to Paceline: create my account', 'I have an account: add Google to it'];
+            report(await pathOf() === '/signin/new' && choice.h1 === 'Continue with Google'
+                && JSON.stringify(choice.buttons.map(b => b.text)) === JSON.stringify(choiceWant),
+                '1b: Continue with Google for someone new lands on /signin/new: the question with its two buttons', JSON.stringify({at: await pathOf(), ...choice}));
+            report(choice.buttons.length === 2 && choice.buttons.every(b => b.top >= 0 && b.bottom <= choice.screen),
+                '1b: both buttons of the question are inside the first screen at 390 px', JSON.stringify(choice));
+            await cleanPublicBoth('/signin/new (the question)');
+            if (shotsDir) {
+                await shootNow('public-way-choice-390-light.png');
+            }
+            tab.logs.length = 0;
+            await follow('document.querySelectorAll(\'a.btn.primary.block\')[1].click()');
+            const have = JSON.parse(await tab.evaluate(`JSON.stringify({h1: document.querySelector('h1')?.textContent.trim() ?? '',
+              email: document.querySelector('form[action="/signin/new"] input[name=email]')?.value ?? null})`));
+            report(await pathOf() === '/signin/new?as=have' && have.h1 === 'Add Google to your account' && have.email === '',
+                '1b: I have an account leads to /signin/new?as=have, "Add Google to your account", the address field empty', JSON.stringify({at: await pathOf(), ...have}));
+            await cleanPublicBoth('/signin/new?as=have');
+            if (shotsDir) {
+                await shootNow('public-way-have-390-light.png');
+            }
+            tab.logs.length = 0;
+            const atNew = tab.once('Page.loadEventFired');
+            await tab.send('Page.navigate', {url: `${ways.base}/signin/new?as=new`});
+            await atNew;
+            await sleep(250);
+            const made = JSON.parse(await tab.evaluate(`JSON.stringify({h1: document.querySelector('h1')?.textContent.trim() ?? '',
+              name: document.querySelector('form[action="/signin/new"] input[name=name]')?.value ?? null,
+              email: document.querySelector('form[action="/signin/new"] input[name=email]')?.value ?? null})`));
+            report(made.h1 === 'Create account' && made.name === 'Tom' && made.email === 'tom@example.org',
+                '1b: /signin/new?as=new is Create account with Tom and tom@example.org prefilled', JSON.stringify(made));
+            await cleanPublicBoth('/signin/new?as=new');
             await blank.send('Page.close');
             blank.close();
         } finally {
@@ -3594,6 +3662,8 @@ try {
               button: document.querySelector('a.btn.primary[href="/new-club"]')?.textContent.trim() ?? null})`));
             report(await pathOf() === '/' && none.text.includes('You are in no club yet.') && none.button === 'Register a club' && tom?.name === 'Tom' && tom.confirmedAt !== null,
                 '15: Create account lands on "You are in no club yet." with Register a club as the primary button', JSON.stringify({at: await pathOf(), button: none.button, tom: tom?.name}));
+            report(none.text.includes('Do you have a Paceline account under another address?'),
+                '15: the no-club page has the line for an account under another address', none.text);
             await cleanPublic('/ (no club yet)');
 
             // Register a club in a browser in New York: the select shows the browser's zone

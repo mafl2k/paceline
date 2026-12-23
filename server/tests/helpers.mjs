@@ -245,7 +245,8 @@ export async function startServer({env = {}, clock, prepare, mailer = null, disc
         await new Promise(r => server.close(r));
         fs.rmSync(dataDir, {recursive: true, force: true});
     }
-    return {base, server, store: server.store, dataDir, stop};
+    // the clock goes back too: pageFields reads it, so a test's devices never age by the wall clock
+    return {base, server, store: server.store, dataDir, stop, clock};
 }
 
 

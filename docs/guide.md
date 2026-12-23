@@ -381,9 +381,10 @@ With **Fields while resting** unticked and no Rest window, the Action window sho
 and your place.
 
 When there is no countdown at all, the left and middle fields still show. That is the case with no
-plan yet, in the start pen, at the finish, when riding alone, on a climb or descent and in the quiet
-after it, until one rider clearly leads and the countdown is back. The right field then stays empty,
-or shows the dim `▲` / `▼` or the amber `?` that the big countdown would show.
+plan yet, in the start pen, at the finish, when riding alone, while the order on a climb or descent
+is broken and in the quiet after it, until one rider clearly leads and the countdown is back. The
+right field then stays empty, or shows the dim `▲` / `▼` or the amber `?` that the big countdown
+would show.
 
 [The pictures](../README.md) on the front page show the Action window with fields and the countdown
 as its right field.
@@ -398,7 +399,8 @@ The Rest window shows the countdown only, never the fields.
   disappears completely, background included, until your pull is over, and also while you are not in
   the group the team's time is taken on (see "Groups"). In place of the
   countdown the Rest window shows a dim `▲` or `▼` while the order on a real climb or descent is
-  broken. Once the team rides its order again on the hill, the countdown is back there. When the
+  broken (on a descent, while the puller rides at his usual power, only after a sprint; see
+  "Rollers and real climbs"). Once the team rides its order again on the hill, the countdown is back there. When the
   hill ends first, it shows nothing until one rider clearly leads, when the countdown is back (see
   "Rollers and real climbs").
 - While a Rest window shows the countdown, the Action window leaves it to it. The Paceline windows
@@ -565,9 +567,10 @@ seconds. The same goes for a descent ahead. The profile only helps to see a hill
 riding decides. Without a route profile, because Sauce has none for the route or it could not be
 loaded yet, everything works the same, only without that head start.
 
-A hill is a roller until it has lasted 45 seconds or gone 15 m up or down from where it started. A
-roller changes nothing: the rotation and the countdown go on as on the flat. From then on it is a
-real climb or descent. On it the rotation goes on as well, as long as the team keeps its order.
+A climb is a roller until it has lasted 45 seconds, a descent until it has lasted 15 seconds, or
+until it has gone 15 m up or down from where it started. A roller changes nothing: the rotation and
+the countdown go on as on the flat. From then on it is a real climb or descent. On it the rotation
+goes on as well, as long as the team keeps its order.
 Once one of these happens, the order counts as broken and the windows show a triangle (`▲`, or
 `▼` for a descent) instead of the countdown:
 - A rider who is neither the puller nor the plan's next rider has been in front for 3 seconds. The
@@ -575,8 +578,20 @@ Once one of these happens, the order counts as broken and the windows show a tri
   return, and it shows no triangle.
 - A gap of 15 m or more opens in the line.
 
-The puller's power does not count: on a climb teams ride level W/kg, so a puller well under his
-planned pull power is normal climbing.
+On a climb the puller's power does not count: teams ride level W/kg there, so a puller well under
+his planned pull power is normal climbing.
+
+On a descent it does count. While the puller rides at his usual power (0.7 to 1.3 times his planned
+pull power over the last 5 seconds), his countdown runs on and nobody takes his turn over, also when
+riders roll past him. Riders who sprint forward and drop back again do not take it over either. A
+sprint is judged against the rider's own planned pull power: over the 10 seconds before it he rolled
+at 0.6 times that power or less on average, then he rides 1.5 times it or more for 4 seconds, and at
+least 4.5 W/kg by his weight in the plan (250 W for a rider without a weight there). A rider without
+a planned pull power never counts as sprinting. A sprint also makes a descent real at once, before
+its 15 seconds. After a sprint the windows can show `▼` while a rider who is not the plan's next
+stays in front; the countdown then comes back with the rider who clearly leads. Without a `▼` the
+turn passes only once the puller eases off or the descent is over. A puller without a planned pull
+power in the plan gets none of this: his turn passes by the rules above for every hill.
 
 The triangle ends as soon as the order is back: there is a clear puller, a rider in front for at
 least half his planned pull and at least 20 seconds. Before the last 20 minutes of the race, the
@@ -937,21 +952,36 @@ changes nothing: ignore it.
 An address that has an account is signed in. A new address asks one more question, **Your name**
 (1 to 60 characters; the other people of your clubs see it), and **Create account** makes your
 account with this browser signed in. You land on "You are in no club yet." with **Register a club**
-(below); a captain can also invite you to their club.
+(below); a captain can also invite you to their club. The page also has a line for an account you
+made before under another address: log out and sign in with that address. When this account has
+Google or Discord added, the line says to remove it here first, so you can add it there: a Google or
+Discord account belongs to one Paceline account only.
 
 When the server offers them, **Continue with Google** and **Continue with Discord** are on the same
-page, under the address. They sign in the account that Google or Discord account was added to. For
-anyone else they open **Create account** with the name and address Google or Discord suggested, both
-to keep or to change: what you leave there becomes your account's. Kept as Google or Discord gave it
-(and verified there), the address needs no mail: **Create account** makes the account at once, with
-this browser signed in and that Google or Discord account added. A changed address, or one Google
-or Discord has not verified, first gets the mail with its code, and the account is made when you use
-it (the mail's link opened in another browser makes it without Google or Discord: add that in
-**Your account**). The address Google or Discord gave, kept as it is, is refused there when it
-already has an account ("This address has a Paceline account: sign in by mail and add Google in your
-account", and the same with Discord); a changed address that has an account gets that account's
-sign-in mail, whose link or code signs you in to it. Google or Discord never signs in an account
-because it has the same address.
+page, under the address. They sign in the account that Google or Discord account was added to.
+Anyone else is asked first: **I am new to Paceline: create my account** or **I have an account: add
+Google to it** (and the same with Discord). An account you made by mail counts.
+
+**I am new to Paceline** opens **Create account** with the name and address Google or Discord
+suggested, both to keep or to change: what you leave there becomes your account's. Kept as Google or
+Discord gave it (and verified there), an address that has no account yet needs no mail: **Create
+account** makes the account at once, with this browser signed in and that Google or Discord account
+added. A changed address, or one Google or Discord has not verified, first gets the mail with its
+code, and the account is made when you use it (the mail's link opened in another browser makes it
+without Google or Discord: add that in **Your account**).
+
+An address that has an account, kept or typed, gets the mail "Paceline: sign in and add Google" (or
+Discord) instead. Its link or code signs you in to that account and adds Google to it when you use
+it in the browser that went to Google; anywhere else it only signs you in (add Google there in
+**Your account**). If your account already has another Google account, that one stays: remove it in
+**Your account** first, then add the new one.
+
+**I have an account** asks only for your account's address and sends it that same mail. An address
+without an account gets a mail that says no Paceline account uses it, with nothing to sign in: ask
+again with your account's address, or choose **I am new to Paceline**.
+
+Google or Discord never signs in or is added to an account because it has the same address; it takes
+the mail's link or code, in the browser that went to Google or Discord.
 
 Your account is yours, not a club's: one name, one address, your devices.
 

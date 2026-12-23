@@ -17,7 +17,8 @@ export const RATE_MAX = 1.5;                // hillEnd: the end on the hill at m
 // not a rider who never joined or already hangs, nor one far ahead of us all (19 Nov 2026). No power
 // trigger: teams level their W/kg on climbs, so the puller under 70 % of his plan watts is normal
 // climbing (22 Nov 2026; user, 23 Nov: "power trigger raus"). Meanwhile the front rider of
-// NEXT_HOLD_MS leads, with no owner change.
+// NEXT_HOLD_MS leads, with no owner change. The descent hold (terrainlive.mjs HOLD_LO; st.hill.hold, the puller in his
+// range on a real descent): no display starts, by either trigger; a display already on is not touched.
 // Inputs from turnsStep: `f` the reference group's front rider (null: none, or a group of one), `holds` he
 // held the front NEXT_HOLD_MS, `held` how long he holds it (ms) and `clearNeed` his clearMs (a clear puller), `owner` the
 // owner this step started with, `isNext(id)` the plan's next, `returning` the return rule's case (step 8),
@@ -40,7 +41,7 @@ export function climbStep(st, {now, plan, f, holds, held, clearNeed, owner, isNe
     let disp = st.disp;
     const ended = real && !!st.ended;
     const over = rate !== null && rate > RATE_MAX;
-    if (!disp && owner != null && real && (!ended || over)) {
+    if (!disp && owner != null && real && (!ended || over) && !st.hill?.hold) {
         const why = f != null && f !== owner && !isNext(f) && !returning && holds ? 'front' :
             lineOpenGap(st.inline, CLIMB_GAP_M, (id, r) => (r.behind || [id]).some(x => st.line.includes(x)) &&
                 (st.line.includes(r.ahead) || st.present.includes(r.ahead))) ? 'gap' : null;

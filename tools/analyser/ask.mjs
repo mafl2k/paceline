@@ -15,6 +15,7 @@ import {INPUTS_FILE, importAll, openInputs, listViews} from './inputs.mjs';
 import {resolveEngine} from './engines.mjs';
 import {RUNS_FILE, openRuns, runIdentity, listRuns, rescore} from './runs.mjs';
 import {CLASSES, DISTANCES, WAYS, changeSituations, pageTarget, tallyBy, wrongChangesPage} from './changes.mjs';
+import {STRETCH_MIN_S, cdref} from './cdref.mjs';
 import {withStores} from './web/data.mjs';
 import {referenceList, referenceStates, cleanupList, cleanup, addRace} from './refs.mjs';
 import {ELEMENTS, FIGURES, VIEWCHECK_FIELDS, raceContext, isCounted, resolveRun, figuresTable, diffStretches,
@@ -39,6 +40,7 @@ const USAGE = `usage: node tools/analyser/ask.mjs <command> [--data <dir>] [--li
   viewcheck --race <r> [--run <A>]
   changes <run> [--races <key>,<key>...]
   wrong-changes <run> --out <file.html> [--races <key>,<key>...]
+  cdref <A> <B> [--races <key>,<key>...] [--view <id>]
   sql "<SELECT or WITH query>"
   add-race --key <K> --recordings <file> [<file> ...] --plans <SIG>=<file> [<SIG>=<file> ...] [--route <file>] [--live-plans]
   refs [--dry]
@@ -62,6 +64,7 @@ const COMMANDS = {
     viewcheck: {args: 0, opts: ['race', 'run'], need: ['race']},
     changes: {args: 1, opts: ['races']},
     'wrong-changes': {args: 1, opts: ['out', 'races'], need: ['out']},
+    cdref: {args: 2, opts: ['races', 'view']},
     sql: {args: 1, opts: []},
     'add-race': {args: 0, opts: ['key', 'recordings', 'plans', 'route', 'live-plans'], need: ['key', 'recordings', 'plans']},
     refs: {args: 0, opts: ['dry']},
@@ -481,6 +484,45 @@ function cmdChanges(o, [spec], ctx) {
 }
 
 
+// Seconds as m:ss (95 -> 1:35, 7735 -> 128:55).
+const mss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+
+// cdref: the countdown of run B against run A, both against the reference countdown, per view and in total, for all
+// judged seconds and for the descent seconds (cdref.mjs); --view lists that view's stretches.
+function cmdCdref(o, [specA, specB], {dataDir, repo, limit}) {
+    const res = withStores(dataDir, stores => {
+        if (!stores.runs) {
+            throw new Error(`${RUNS_FILE} does not exist: no run was made yet`);
+        }
+        const A = resolveRun(stores.runs, specA, {dataDir, repo});
+        const B = resolveRun(stores.runs, specB, {dataDir, repo});
+        return {A, B, ...cdref(stores, A, B, {races: racesOpt(o.races), view: o.view ?? null})};
+    });
+    const signed = n => (n > 0 ? `+${n}` : String(n));
+    const head = ['view', 'both s', 'err A', 'err B', 'B-A s', 'only A', 'err', 'only B', 'err', 'own A', 'own B'];
+    const one = v => (v === null ? null : v.toFixed(1));
+    const row = (label, t) => [label, t.both.n, one(t.both.meanA), one(t.both.meanB), signed(t.both.diff),
+                               t.onlyA.n, one(t.onlyA.mean), t.onlyB.n, one(t.onlyB.mean), t.cls2.A, t.cls2.B];
+    const part = scope => table(head, [...res.views.map(v => row(v.view, v[scope])), row('total', res.total[scope])]);
+    const text = [runLine('A', res.A), runLine('B', res.B),
+                  'the countdown against the reference countdown: mean error over the seconds both show, B-A the summed',
+                  'difference (minus: B nearer), only A / only B the seconds one shows; own A / own B a countdown in my own turn',
+                  '', 'all judged seconds', ...part('all'), '', 'descent seconds (a descent in A or B)', ...part('descent')];
+    if (res.skipped.length) {
+        text.push('', `left out: ${res.skipped.map(s => `${s.view} (${s.why})`).join(', ')}`);
+    }
+    if (res.stretches) {
+        text.push('', `${o.view}: ${plural(res.stretches.length, 'stretch', 'stretches')} (B-A of one sign and at least ${STRETCH_MIN_S} s, ` +
+                      'or shown by one side; sum: B-A, or the error of the side that shows)',
+                  ...limited(['from', 'to', 'length s', 'kind', 'sum', 'descent s'],
+                             res.stretches.map(x => [mss(x.from), mss(x.to), x.lengthS, x.kind, x.diff === null ? x.err : signed(x.diff), x.descentS]),
+                             limit));
+    }
+    return {result: res, text};
+}
+
+
 // wrong-changes: the page of the wrong changes (changes.mjs), written inside the data folder only.
 function cmdWrongChanges(o, [spec], ctx) {
     const target = pageTarget(o.out, ctx.dataDir);
@@ -628,6 +670,8 @@ export async function run(argv, {log = console.log, warn = line => console.error
             out = cmdChanges(opts, args, ctx);
         } else if (command === 'wrong-changes') {
             out = cmdWrongChanges(opts, args, ctx);
+        } else if (command === 'cdref') {
+            out = cmdCdref(opts, args, ctx);
         } else if (command === 'add-race') {
             out = cmdAddRace(opts, ctx);
         } else if (command === 'refs') {

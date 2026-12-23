@@ -3503,3 +3503,762 @@ test('change score on: wait shows the score', () => {
         assert.deepEqual(Object.keys(T.turnDet(r.st).wait), ['id', 'on', 'obs']);
     }
 });
+
+
+// ---------- the descent sprint trigger (terrain.SPRINT_ON; on by default since 16 Dec 2026) ----------
+
+// Race F10 (10 Dec 2026): on a descent roller a rider who is not the plan's next rode to the front for ~14 s and the
+// change signals made him owner; riders drop back and sprint forward on descents. A descent roller of the route profile
+// from 10 on.
+const DESC_ROLLER = s => ({hill: s >= 10 ? {kind: 'descent', roller: true} : null});
+const changesOf = rows => rows.filter(r => r.change && r.s > 5).map(r => [r.s, r.owner, r.change, r.st.change.via]);
+
+// The live descent script (Ann in front to 100 at 42 km/h, then -6 % at 55 km/h, Dan at
+// the front from 120): the live descent roller starts at 111, Ann owns until Dan's change. `sprint` [idx, W, from, to):
+// that rider's power for those seconds (the others ride 250 W, I ride 200 W; my own sprint is me.power). `flat`: 42 km/h
+// and no grade throughout.
+const sprintRide = ([idx, w, a, b] = [], {flat = false} = {}) => s => {
+    const sc = {...(s < 100 ? {...line([[0, 0]])(s), draft: {0: 0}} : crossing({to: 3})(s - 100)),
+                me: flat || s < 100 ? {speed: 42} : {speed: 55, grade: -6}};
+    if (idx === undefined || s < a || s >= b) {
+        return sc;
+    }
+    return idx === 5 ? {...sc, me: {...sc.me, power: w}} : {...sc, power: {...sc.power, [idx]: w}};
+};
+// The descent hold's script: sprintRide's live descent with `to` at the front from 120 (crossing({to}) shifted by 100 s;
+// default Dan) and power spans [[idx, W, from, to), ...] (idx 5: me).
+const holdRide = ({to = 3, spans = []} = {}) => s => {
+    let sc = {...(s < 100 ? {...line([[0, 0]])(s), draft: {0: 0}} : crossing({to})(s - 100)),
+              me: s < 100 ? {speed: 42} : {speed: 55, grade: -6}};
+    for (const [idx, w, a, b] of spans) {
+        if (s >= a && s < b) {
+            sc = idx === 5 ? {...sc, me: {...sc.me, power: w}} : {...sc, power: {...sc.power, [idx]: w}};
+        }
+    }
+    return sc;
+};
+// The sprint tests keep the descent a roller for ROLLER_S (45) samples, the roller they were written for (111 to 155):
+// with the default ROLLER_DOWN_S 15 it is real from 126 anyway, and 'flag' at 140 would no longer show that no sprint
+// fired (11 Dec 2026, ROLLER_DOWN_S 15 the default).
+const ROLLER_45 = Object.freeze({ROLLER_DOWN_S: ROLLER_S});
+// The defaults before 16 Dec 2026 (the user's pick "W/kg + Halten 0.7" made SPRINT_ON 1, SPRINT_F 1.75, SPRINT_WKG 1 and
+// HOLD_LO 0.7 the shipped setting; on 17 Dec 2026 SPRINT_OWN 1 replaced the median test). The sprint, W/kg and hold
+// tests below were written for them: SPRINT_OPTS, sprintOn, sprintKeys and holdKeys start from OLD, so "off" and
+// "without" in their names mean these values, and the sprint is the median test. The shipped configuration has its
+// own test.
+const OLD = Object.freeze({SPRINT_ON: 0, SPRINT_F: 2, SPRINT_WKG: 0, HOLD_LO: 0, SPRINT_OWN: 0});
+const SPRINT_OPTS = Object.freeze({dur: 160, signals: true, terrainMode: 'live', params: {terrain: {...ROLLER_45, ...OLD}}});
+const sprintOn = level => ({terrain: {...ROLLER_45, ...OLD, SPRINT_ON: level}});
+const laterChanges = rows => changesOf(rows).filter(c => c[0] > 100);
+const DAN_SKIP = [[123, 'Dan', 'skip', 'signals']];
+
+test('SPRINT_ON 0 (roller 45 pinned): a sprint changes nothing; the live state has no sprint counts', () => {
+    const rows = ride(sprintRide([3, 600, 113, 118]), SPRINT_OPTS);
+    assert.deepEqual(laterChanges(rows), DAN_SKIP);
+    assert.equal(hillOf(at(rows, 117)), 'flag');
+    assert.equal(hillOf(at(rows, 155)), 'flag');
+    assert.equal(hillOf(at(rows, 156)), 'pause');
+    assert.ok(rows.every(r => !('spr' in r.st.live)), 'no spr in st.live');
+    sameRows(ride(sprintRide([3, 600, 113, 118]), {...SPRINT_OPTS, params: sprintOn(0)}), rows);
+});
+
+test('shipped configuration (no params: ROLLER_DOWN_S 15, the own-baseline sprint, the hold at 0.7)', () => {
+    const SHIP = {dur: 160, signals: true, terrainMode: 'live'};
+    // No sprint: the live descent roller starts at 111; 15 samples of 'flag' (111 to 125), real from 126.
+    const rows = ride(sprintRide(), SHIP);
+    assert.equal(hillOf(at(rows, 125)), 'flag');
+    assert.equal(hillOf(at(rows, 126)), 'pause');
+    // The user's picks (16 Dec 2026, "W/kg + Halten 0.7", run #104; 17 Dec 2026, the own-baseline sprint, run #109):
+    // no params gives the rows of these five keys.
+    const pick = {terrain: {SPRINT_ON: 1, SPRINT_F: 1.75, SPRINT_WKG: 1, HOLD_LO: 0.7, SPRINT_OWN: 1}};
+    const dan = sprintRide([3, 600, 113, 118]);
+    sameRows(ride(dan, SHIP), ride(dan, {...SHIP, params: pick}));
+    // The descent from 85 (real from 111); Ben, Ann's next, in front from 120. Eve rolls behind at 100 W (115 to 129,
+    // 0.33 of her 300 W) and jumps to 600 W (2.0 times, 8.6 W/kg) for 4 samples (130 to 133), while Ann, the owner,
+    // rides in her range (250 of her 300 W).
+    const run = holdRide({to: 1, spans: [[4, 100, 115, 130], [4, 600, 130, 134]]});
+    const eve = s => ({...run(s), me: s < 85 ? {speed: 42} : {speed: 55, grade: -6}});
+    const held = ride(eve, SHIP);
+    sameRows(held, ride(eve, {...SHIP, params: pick}));
+    // The jump is seen at its fourth sample (median test: never, 4 of 5), and the turn stays with Ann.
+    assert.equal(held.find(r => r.st.live?.hill?.sprint === true)?.s, 133);
+    assert.deepEqual(changesOf(held), []);
+});
+
+test('SPRINT_ON 1: a sprint of a rider of my chain (not the owner) makes the descent roller real; no change, the dash', () => {
+    const rows = ride(sprintRide([3, 600, 113, 118]), {...SPRINT_OPTS, params: sprintOn(1)});
+    assert.equal(hillOf(at(rows, 116)), 'flag');
+    assert.deepEqual(at(rows, 117).st.hill, {mode: 'pause', descent: true});
+    assert.equal(T.terrainDet(at(rows, 117).st).mode, 'pause');
+    assert.deepEqual(laterChanges(rows), []);
+    assert.equal(at(rows, 122).reason, null);
+    assert.equal(at(rows, 122).st.disp, null);
+    assert.equal(at(rows, 123).st.disp.why, 'front');
+    assert.equal(at(rows, 123).reason, 'descent');
+    assert.equal(at(rows, 123).st.change, null);
+});
+
+test('SPRINT_ON 2: on a descent roller as SPRINT_ON 1', () => {
+    const rows = ride(sprintRide([3, 600, 113, 118]), {...SPRINT_OPTS, params: sprintOn(2)});
+    assert.equal(hillOf(at(rows, 116)), 'flag');
+    assert.deepEqual(at(rows, 117).st.hill, {mode: 'pause', descent: true});
+    assert.equal(T.terrainDet(at(rows, 117).st).mode, 'pause');
+    assert.deepEqual(laterChanges(rows), []);
+});
+
+test('SPRINT_ON 1: the owner sprinting is no sprint', () => {
+    const rows = ride(sprintRide([0, 600, 113, 118]), {...SPRINT_OPTS, params: sprintOn(1)});
+    assert.deepEqual(laterChanges(rows), DAN_SKIP);
+    assert.equal(hillOf(at(rows, 117)), 'flag');
+    assert.equal(hillOf(at(rows, 140)), 'flag');
+    assert.ok(rows.every(r => !r.st.disp), 'no climb display');
+});
+
+test('SPRINT_ON 1: a sprinter is at least SPRINT_F times the others\' median (2 x 250 W)', () => {
+    const under = ride(sprintRide([3, 499, 113, 118]), {...SPRINT_OPTS, params: sprintOn(1)});
+    assert.deepEqual(laterChanges(under), DAN_SKIP);
+    assert.equal(hillOf(at(under, 117)), 'flag');
+    const on = ride(sprintRide([3, 500, 113, 118]), {...SPRINT_OPTS, params: sprintOn(1)});
+    assert.equal(hillOf(at(on, 117)), 'pause');
+    assert.deepEqual(laterChanges(on), []);
+});
+
+test('SPRINT_ON 1: 4 samples are no sprint (SPRINT_S 5)', () => {
+    const rows = ride(sprintRide([3, 600, 113, 117]), {...SPRINT_OPTS, params: sprintOn(1)});
+    assert.deepEqual(laterChanges(rows), DAN_SKIP);
+    assert.equal(hillOf(at(rows, 117)), 'flag');
+    assert.equal(hillOf(at(rows, 140)), 'flag');
+});
+
+test('SPRINT_ON 1: my own sprint counts (I ride in my chain)', () => {
+    const rows = ride(sprintRide([5, 600, 113, 118]), {...SPRINT_OPTS, params: sprintOn(1)});
+    assert.equal(hillOf(at(rows, 116)), 'flag');
+    assert.equal(hillOf(at(rows, 117)), 'pause');
+});
+
+test('SPRINT_ON 1: the front rider who is not the owner sprints: the owner decides, not the front', () => {
+    const rows = ride(sprintRide([3, 600, 119, 124]), {...SPRINT_OPTS, params: sprintOn(1)});
+    assert.equal(hillOf(at(rows, 122)), 'flag');
+    assert.equal(hillOf(at(rows, 123)), 'pause');
+    assert.deepEqual(laterChanges(rows), []);
+    assert.equal(at(rows, 123).st.disp.why, 'front');
+    assert.deepEqual(laterChanges(ride(sprintRide([3, 600, 119, 124]), SPRINT_OPTS)), DAN_SKIP);
+});
+
+test('SPRINT_ON 2: a sprint while the descent score builds starts a real descent; SPRINT_ON 1 waits for the roller', () => {
+    const two = ride(sprintRide([3, 600, 101, 106]), {...SPRINT_OPTS, params: sprintOn(2)});
+    assert.equal(hillOf(at(two, 104)), null);
+    assert.deepEqual(at(two, 105).st.hill, {mode: 'pause', descent: true});
+    assert.deepEqual(at(two, 105).st.live.out.det.score, [0, 6]);
+    assert.deepEqual(laterChanges(two), []);
+    assert.equal(at(two, 123).st.disp.why, 'front');
+    const one = ride(sprintRide([3, 600, 101, 106]), {...SPRINT_OPTS, params: sprintOn(1)});
+    assert.equal(hillOf(at(one, 110)), null);
+    assert.equal(hillOf(at(one, 111)), 'flag');
+    assert.equal(hillOf(at(one, 140)), 'flag');
+    assert.deepEqual(laterChanges(one), DAN_SKIP);
+});
+
+test('SPRINT_ON 2: a sprint on the flat starts no hill', () => {
+    const rows = ride(sprintRide([3, 600, 101, 140], {flat: true}), {...SPRINT_OPTS, params: sprintOn(2)});
+    assert.ok(rows.every(r => hillOf(r) === null), 'no hill');
+    assert.deepEqual(turnRows(rows), turnRows(ride(sprintRide([3, 600, 101, 140], {flat: true}), SPRINT_OPTS)));
+});
+
+test('SPRINT_ON 2: the route profile\'s terrain (terrainMode profile) knows no sprint', () => {
+    const opts = {...SPRINT_OPTS, terrainMode: 'profile', terrain: DESC_ROLLER};
+    sameRows(ride(sprintRide([3, 600, 113, 118]), {...opts, params: sprintOn(2)}), ride(sprintRide([3, 600, 113, 118]), opts));
+});
+
+
+// ---------- the sprint in W/kg (terrain.SPRINT_WKG, on since 16 Dec 2026) and the coasting puller (SPRINT_COAST_WKG) ------
+
+// Plan weights: Dan 100 kg, Eve 50 kg, the rest 70. The others ride 250 W (3.57 W/kg; Dan 2.5, Eve 5.0), I ride 200 W.
+const weighed = (w = {}) => {
+    const plan = mkPlan();
+    return {...plan, riders: plan.riders.map(r => (r.name in w ? {...r, weight: w[r.name]} : r))};
+};
+const HEAVY = weighed({Dan: 100, Eve: 50});
+const sprintKeys = (keys, plan = mkPlan()) => ({...SPRINT_OPTS, plan, params: {terrain: {...ROLLER_45, ...OLD, ...keys}}});
+const WKG_ON = Object.freeze({SPRINT_ON: 1, SPRINT_WKG: 1});
+const COAST_ON = Object.freeze({SPRINT_ON: 1, SPRINT_COAST_WKG: 1});
+// One more rider's power on top of a sprint script: [idx, W, from, to).
+const alsoPower = (script, [idx, w, a, b]) => s => {
+    const sc = script(s);
+    return s >= a && s < b ? {...sc, power: {...sc.power, [idx]: w}} : sc;
+};
+
+test('SPRINT_WKG 1: Dan at 600 W is a sprint in watts, at 6.0 W/kg under 2 x 3.57 no sprint', () => {
+    const w = ride(sprintRide([3, 600, 113, 118]), sprintKeys({SPRINT_ON: 1}, HEAVY));
+    assert.equal(hillOf(at(w, 116)), 'flag');
+    assert.equal(hillOf(at(w, 117)), 'pause');
+    assert.deepEqual(laterChanges(w), []);
+    const wkg = ride(sprintRide([3, 600, 113, 118]), sprintKeys(WKG_ON, HEAVY));
+    assert.equal(hillOf(at(wkg, 117)), 'flag');
+    assert.equal(hillOf(at(wkg, 155)), 'flag');
+    assert.equal(hillOf(at(wkg, 156)), 'pause');
+    assert.deepEqual(laterChanges(wkg), DAN_SKIP);
+});
+
+test('SPRINT_WKG 1: the factor on the others\' median W/kg (Dan 715 W against 714 W)', () => {
+    assert.equal(hillOf(at(ride(sprintRide([3, 715, 113, 118]), sprintKeys(WKG_ON, HEAVY)), 117)), 'pause');
+    assert.equal(hillOf(at(ride(sprintRide([3, 714, 113, 118]), sprintKeys(WKG_ON, HEAVY)), 117)), 'flag');
+});
+
+test('SPRINT_WKG 1: a light rider sprints in W/kg below the watts line; my own sprint counts', () => {
+    assert.equal(hillOf(at(ride(sprintRide([4, 360, 113, 118]), sprintKeys({SPRINT_ON: 1}, HEAVY)), 117)), 'flag');
+    assert.equal(hillOf(at(ride(sprintRide([4, 360, 113, 118]), sprintKeys(WKG_ON, HEAVY)), 117)), 'pause');
+    assert.equal(hillOf(at(ride(sprintRide([4, 357, 113, 118]), sprintKeys(WKG_ON, HEAVY)), 117)), 'flag');
+    assert.equal(hillOf(at(ride(sprintRide([5, 600, 113, 118]), sprintKeys(WKG_ON, HEAVY)), 117)), 'pause');
+    const keys = {...WKG_ON, SPRINT_F: 1.75, SPRINT_MIN_WKG: 3.5};
+    assert.equal(hillOf(at(ride(sprintRide([4, 315, 113, 118]), sprintKeys(keys, HEAVY)), 117)), 'pause');
+    assert.equal(hillOf(at(ride(sprintRide([4, 312, 113, 118]), sprintKeys(keys, HEAVY)), 117)), 'flag');
+});
+
+test('SPRINT_WKG 1: a plan without weights never fires in W/kg; watts mode does not read them', () => {
+    const light = weighed({Ann: 0, Ben: 0, Cleo: 0, Dan: 0, Eve: 0, Finn: 0});
+    const base = ride(sprintRide([3, 600, 113, 118]), sprintKeys({}, light));
+    assert.deepEqual(turnRows(ride(sprintRide([3, 600, 113, 118]), sprintKeys(WKG_ON, light))), turnRows(base));
+    assert.equal(hillOf(at(ride(sprintRide([3, 600, 113, 118]), sprintKeys({SPRINT_ON: 1}, light)), 117)), 'pause');
+});
+
+test('SPRINT_COAST_WKG 1: a sprint needs the owner under 1 W/kg in one of its 5 samples', () => {
+    const dan = sprintRide([3, 600, 113, 118]);
+    const steady = ride(dan, sprintKeys(COAST_ON));
+    assert.equal(hillOf(at(steady, 117)), 'flag');
+    assert.equal(hillOf(at(steady, 156)), 'pause');
+    assert.equal(hillOf(at(ride(alsoPower(dan, [0, 60, 117, 118]), sprintKeys(COAST_ON)), 117)), 'pause');
+    assert.equal(hillOf(at(ride(alsoPower(dan, [0, 60, 113, 114]), sprintKeys(COAST_ON)), 117)), 'pause');
+    assert.equal(hillOf(at(ride(alsoPower(dan, [0, 60, 112, 113]), sprintKeys(COAST_ON)), 117)), 'flag');
+    assert.equal(hillOf(at(ride(alsoPower(dan, [0, 70, 117, 118]), sprintKeys(COAST_ON)), 117)), 'flag');
+    assert.equal(hillOf(at(ride(alsoPower(dan, [0, 69, 117, 118]), sprintKeys(COAST_ON)), 117)), 'pause');
+});
+
+test('SPRINT_COAST_WKG 1: the owner is the puller; another rider coasting, or no plan weight, is no coasting', () => {
+    const ben = alsoPower(sprintRide([3, 600, 113, 118]), [1, 0, 110, 118]);
+    assert.equal(hillOf(at(ride(ben, sprintKeys(COAST_ON)), 117)), 'flag');
+    assert.equal(hillOf(at(ride(ben, sprintKeys({SPRINT_ON: 1})), 117)), 'pause');
+    const ann = alsoPower(sprintRide([3, 600, 113, 118]), [0, 0, 117, 118]);
+    assert.equal(hillOf(at(ride(ann, sprintKeys(COAST_ON, weighed({Ann: 0}))), 117)), 'flag');
+});
+
+test('SPRINT_COAST_WKG 1: the live state counts the samples since the owner coasted; the dash as SPRINT_ON 1', () => {
+    const rows = ride(alsoPower(sprintRide([3, 600, 113, 118]), [0, 60, 117, 118]), sprintKeys(COAST_ON));
+    assert.deepEqual([116, 117, 118].map(s => at(rows, s).st.live.low), [5, 0, 1]);
+    assert.equal(at(rows, 122).st.disp, null);
+    assert.equal(at(rows, 123).st.disp.why, 'front');
+    assert.deepEqual(laterChanges(rows), []);
+});
+
+test('SPRINT_WKG and SPRINT_COAST_WKG without SPRINT_ON change nothing; the live state has no low', () => {
+    const rows = ride(sprintRide([3, 600, 113, 118]), sprintKeys({SPRINT_WKG: 1, SPRINT_COAST_WKG: 1}));
+    sameRows(rows, ride(sprintRide([3, 600, 113, 118]), sprintKeys({})));
+    assert.ok(rows.every(r => !('low' in r.st.live)), 'no low in st.live');
+});
+
+
+// ---------- the descent hold (terrain.HOLD_LO, HOLD_HI; on since 16 Dec 2026) ----------
+
+// Ann owns from the start and rides 250 W, 0.833 of her plan's 300 W. R0: the live descent is real from 111.
+const R0 = Object.freeze({ROLLER_DOWN_S: 0});
+const holdKeys = terrain => ({dur: 160, signals: true, terrainMode: 'live', params: {terrain: {...OLD, ...terrain}}});
+const HELD = Object.freeze({mode: 'pause', descent: true, hold: true});
+const holding = rows => rows.filter(r => r.st.hill.hold === true).map(r => r.s);
+const fromTo = (a, b) => [...Array(b - a + 1).keys()].map(k => a + k);
+
+test('hold 1: without the hold, Dan at the front of a real descent starts the display at 123', () => {
+    const rows = ride(holdRide(), holdKeys(R0));
+    assert.equal(hillOf(at(rows, 110)), null);
+    assert.ok(rows.filter(r => r.s >= 111).every(r => hillOf(r) === 'pause'), 'pause from 111');
+    assert.ok(rows.filter(r => r.s < 123).every(r => !r.st.disp), 'no display before 123');
+    const r = at(rows, 123);
+    assert.equal(r.st.disp.why, 'front');
+    assert.equal(r.reason, 'descent');
+    assert.deepEqual([r.owner, r.since], ['Dan', 120]);
+    assert.deepEqual(changesOf(rows), []);
+});
+
+test('hold 2: HOLD_LO 0.8, Ann in her range: her countdown runs on, no display, no change', () => {
+    const rows = ride(holdRide(), holdKeys({...R0, HOLD_LO: 0.8}));
+    const on = rows.filter(r => r.s >= 111);
+    assert.equal(on.length, 49);
+    for (const r of on) {
+        assert.deepEqual(r.st.hill, HELD, `s ${r.s}`);
+        assert.deepEqual([r.owner, r.since, r.reason], ['Ann', 0, null], `s ${r.s}`);
+    }
+    assert.ok(rows.every(r => !r.st.disp), 'no display');
+    assert.deepEqual(changesOf(rows), []);
+    assert.equal(T.terrainDet(at(rows, 123).st).hold, true);
+    assert.deepEqual(at(rows, 123).st.live.pul, {id: ID.Ann, f: Array(5).fill(250 / 300)});
+});
+
+test('hold 3: HOLD_LO 0.85: Ann at 0.833 is out of range (today\'s rows); at 255 W (0.85) she holds', () => {
+    const out = ride(holdRide(), holdKeys({...R0, HOLD_LO: 0.85}));
+    assert.deepEqual(holding(out), []);
+    assert.deepEqual(turnRows(out), turnRows(ride(holdRide(), holdKeys(R0))));
+    const rows = ride(holdRide({spans: [[0, 255, 0, 160]]}), holdKeys({...R0, HOLD_LO: 0.85}));
+    assert.deepEqual(holding(rows), fromTo(111, 159));
+    assert.ok(rows.every(r => !r.st.disp), 'no display');
+});
+
+test('hold 4: Ann eases off at 130: the hold ends in that step and the display starts with Dan since 120', () => {
+    const rows = ride(holdRide({spans: [[0, 100, 130, 160]]}), holdKeys({...R0, HOLD_LO: 0.8}));
+    assert.deepEqual(holding(rows).filter(s => s <= 134), fromTo(111, 129));
+    for (const r of rows.filter(x => x.s >= 111 && x.s <= 129)) {
+        assert.deepEqual([r.owner, r.reason], ['Ann', null], `s ${r.s}`);
+    }
+    const r = at(rows, 130);
+    assert.equal(r.st.disp.why, 'front');
+    assert.equal(r.reason, 'descent');
+    assert.deepEqual([r.owner, r.since], ['Dan', 120]);
+    assert.deepEqual(changesOf(rows), []);
+    // During the display its leader Dan is the puller; from 135 he is in range and st.hill shows the hold, which does
+    // nothing to a display that is on: it stays, with the dash.
+    assert.equal(at(rows, 135).st.hill.hold, true);
+    assert.ok(rows.filter(x => x.s >= 130).every(x => x.st.disp && x.reason === 'descent'), 'the display stays');
+});
+
+test('hold 5: Ann sprints at 130: the mean of 5 holds her to 131 (1.07, 1.3), the display from 132', () => {
+    const rows = ride(holdRide({spans: [[0, 600, 130, 160]]}), holdKeys({...R0, HOLD_LO: 0.8}));
+    for (const s of [130, 131]) {
+        assert.deepEqual([at(rows, s).owner, at(rows, s).reason], ['Ann', null], `s ${s}`);
+        assert.equal(at(rows, s).st.hill.hold, true, `s ${s}`);
+        assert.equal(at(rows, s).st.disp, null, `s ${s}`);
+    }
+    assert.equal(at(rows, 132).st.disp.why, 'front');
+    assert.ok(!('hold' in at(rows, 132).st.hill));
+});
+
+test('hold 6: Ben, Ann\'s next, at the front: the rule makes him owner at 123; the hold keeps Ann until she eases off', () => {
+    assert.deepEqual(changesOf(ride(holdRide({to: 1}), holdKeys(R0))), [[123, 'Ben', 'next', 'rule']]);
+    const held = ride(holdRide({to: 1}), holdKeys({...R0, HOLD_LO: 0.8}));
+    assert.deepEqual(changesOf(held), []);
+    assert.deepEqual(holding(held), fromTo(111, 159));
+    const eased = ride(holdRide({to: 1, spans: [[0, 100, 130, 160]]}), holdKeys({...R0, HOLD_LO: 0.8}));
+    assert.deepEqual(changesOf(eased), [[130, 'Ben', 'next', 'rule']]);
+    assert.equal(at(eased, 130).since, 120);
+});
+
+test('hold 7: a sprint in the roller makes it real and latched: no hold, the display at 123', () => {
+    const rows = ride(sprintRide([3, 600, 113, 118]), holdKeys({ROLLER_DOWN_S: 45, SPRINT_ON: 1, HOLD_LO: 0.8}));
+    assert.equal(hillOf(at(rows, 117)), 'pause');
+    assert.equal(at(rows, 117).st.live.hill.sprint, true);
+    assert.deepEqual(holding(rows), []);
+    assert.equal(at(rows, 123).st.disp.why, 'front');
+    assert.deepEqual(changesOf(rows), []);
+});
+
+test('hold 8: Eve sprints on the real descent: the hold ends at 134 for the rest of it, the display starts', () => {
+    const rows = ride(holdRide({spans: [[4, 600, 130, 135]]}), holdKeys({...R0, SPRINT_ON: 1, HOLD_LO: 0.8}));
+    assert.deepEqual(holding(rows), fromTo(111, 133));
+    const r = at(rows, 134);
+    assert.equal(r.st.disp.why, 'front');
+    assert.equal(r.reason, 'descent');
+    assert.deepEqual(changesOf(rows), []);
+});
+
+test('hold 9: the shipped roller of 15: a roller is never held; the new owner holds after 5 samples of his', () => {
+    const rows = ride(holdRide(), holdKeys({HOLD_LO: 0.8}));
+    assert.deepEqual(laterChanges(rows), DAN_SKIP);
+    assert.equal(holding(rows)[0], 128);
+});
+
+test('hold 10: HOLD_LO 0 is today; the live state has no pul', () => {
+    const rows = ride(holdRide(), holdKeys({...R0, HOLD_LO: 0}));
+    sameRows(rows, ride(holdRide(), holdKeys(R0)));
+    assert.ok(rows.every(r => !('pul' in r.st.live)), 'no pul in st.live');
+});
+
+test('hold 11: the route profile\'s terrain (terrainMode profile) knows no hold', () => {
+    const opts = {dur: 160, signals: true, terrainMode: 'profile', terrain: hills([[100, 300]], 'descent')};
+    sameRows(ride(holdRide(), {...opts, params: {terrain: {HOLD_LO: 0.8}}}),
+             ride(holdRide(), {...opts, params: {terrain: {HOLD_LO: 0}}}));
+});
+
+// The stay (review of Task 5, 14 Dec 2026, I1): a sprint ended the hold and in the same step the owner rules made the
+// plan's next the owner, though the puller still rode his power. Now the owner rules stay off until he eases off.
+const TH = Object.freeze({...R0, SPRINT_ON: 1, HOLD_LO: 0.8});
+const STAY = Object.freeze({mode: 'pause', descent: true, stay: true});
+const staying = rows => rows.filter(r => r.st.hill.stay === true).map(r => r.s);
+// holdRide whose sample of me has 42 km/h and no grade from second `end` on (its other keys kept).
+const endRide = (end, o) => {
+    const run = holdRide(o);
+    return s => {
+        const sc = run(s);
+        return s >= end ? {...sc, me: {...sc.me, speed: 42, grade: 0}} : sc;
+    };
+};
+
+test('hold 12: a sprint on a held descent never hands the turn over (review I1)', () => {
+    for (const spans of [[[4, 600, 130, 135]], [[1, 600, 130, 135]]]) {
+        const rows = ride(holdRide({to: 1, spans}), holdKeys(TH));
+        const who = `sprinter ${spans[0][0]}`;
+        assert.deepEqual(changesOf(rows), [], who);
+        assert.deepEqual(holding(rows), fromTo(111, 133), who);
+        assert.deepEqual(staying(rows), fromTo(134, 159), who);
+        assert.ok(rows.every(r => !r.st.disp), `no display, ${who}`);
+        for (const r of rows.filter(x => x.s >= 111)) {
+            assert.deepEqual([r.owner, r.since, r.reason], ['Ann', 0, null], `s ${r.s}, ${who}`);
+        }
+        assert.deepEqual(at(rows, 134).st.hill, STAY, who);
+        assert.equal(at(rows, 134).st.live.hill.sprint, true, who);
+        assert.ok(!at(rows, 133).st.live.hill.sprint, who);
+        assert.equal(T.terrainDet(at(rows, 134).st).stay, true, who);
+    }
+});
+
+test('hold 13: after the sprint the turn passes when the puller eases off', () => {
+    const rows = ride(holdRide({to: 1, spans: [[4, 600, 130, 135], [0, 100, 140, 160]]}), holdKeys(TH));
+    assert.deepEqual(changesOf(rows), [[140, 'Ben', 'next', 'rule']]);
+    assert.equal(at(rows, 140).since, 120);
+    assert.deepEqual(staying(rows), [...fromTo(134, 139), ...fromTo(145, 159)]);
+    assert.deepEqual(at(rows, 140).st.hill, {mode: 'pause', descent: true});
+});
+
+test('hold 14: a real handover after the descent still happens', () => {
+    const rows = ride(endRide(140, {to: 1, spans: [[4, 600, 130, 135]]}), {...holdKeys(TH), dur: 220});
+    assert.ok(rows.filter(r => r.s >= 111 && r.s <= 160).every(r => hillOf(r) === 'pause'), 'pause to 160');
+    assert.ok(rows.filter(r => r.s >= 161).every(r => hillOf(r) === null), 'no hill from 161');
+    assert.deepEqual(holding(rows), fromTo(111, 133));
+    assert.deepEqual(staying(rows), fromTo(134, 160));
+    for (const r of rows.filter(x => x.s >= 111 && x.s <= 160)) {
+        assert.deepEqual([r.owner, r.since], ['Ann', 0], `s ${r.s}`);
+    }
+    assert.deepEqual(changesOf(rows), [[161, 'Ben', 'next', 'signals']]);
+    const r = at(rows, 161);
+    assert.deepEqual(r.st.change, {kind: 'next', from: ID.Ann, to: ID.Ben, via: 'signals'});
+    assert.equal(r.since, 120);
+    assert.deepEqual([at(rows, 219).owner, at(rows, 219).since], ['Ben', 120]);
+    assert.ok(rows.every(x => !x.st.disp), 'no display');
+});
+
+test('hold 15: the puller\'s own surge keeps the turn too', () => {
+    const rows = ride(holdRide({to: 1, spans: [[0, 600, 130, 160]]}), holdKeys({...R0, HOLD_LO: 0.8}));
+    assert.deepEqual(changesOf(rows), []);
+    assert.deepEqual(holding(rows), fromTo(111, 131));
+    assert.deepEqual(staying(rows), fromTo(132, 159));
+    assert.ok(rows.every(r => !r.st.disp), 'no display');
+    const back = ride(holdRide({to: 1, spans: [[0, 600, 130, 135], [0, 100, 140, 160]]}), holdKeys({...R0, HOLD_LO: 0.8}));
+    assert.deepEqual(staying(back), fromTo(132, 136));
+    assert.deepEqual(holding(back).filter(s => s >= 132 && s <= 139), fromTo(137, 139));
+    assert.deepEqual(changesOf(back), [[140, 'Ben', 'next', 'rule']]);
+    assert.equal(at(back, 140).since, 120);
+});
+
+test('hold 16: stay does not block the display', () => {
+    const rows = ride(holdRide({spans: [[4, 600, 130, 135]]}), holdKeys(TH));
+    const r = at(rows, 134);
+    assert.deepEqual(r.st.hill, STAY);
+    assert.equal(r.st.disp.why, 'front');
+    assert.ok(rows.filter(x => x.s >= 134).every(x => x.st.disp), 'the display stays on to 159');
+    assert.deepEqual(changesOf(rows), []);
+});
+
+test('hold 17: without the hold no stay', () => {
+    const rows = ride(holdRide({to: 1, spans: [[4, 600, 130, 135]]}), holdKeys({...R0, SPRINT_ON: 1}));
+    assert.deepEqual(changesOf(rows), [[123, 'Ben', 'next', 'rule']]);
+    assert.ok(rows.every(r => !('stay' in r.st.hill)), 'no stay key');
+});
+
+
+// ---------- a rider without plan data is out of the descent rules only for himself (the user, 17 Dec 2026) ----------
+
+// "Nur für ihn": a plan rider without a value switches the descent rules off for himself, never for the team; without a
+// weight a rider is judged against himself in watts, W/kg only where riders are compared. There is no plan-data gate:
+// each rule reads only what it needs of the one rider it reads it of. SHIPPED: the shipped setting these tests were
+// written for (16 Dec 2026, the W/kg sprint against the others' median), so SPRINT_OWN 0 is pinned: since 17 Dec 2026
+// the own-baseline sprint is shipped (shipped configuration, above).
+const SHIPPED = Object.freeze({dur: 160, signals: true, terrainMode: 'live', params: {terrain: {SPRINT_OWN: 0}}});
+// The ride of `shipped configuration` up to 17 Dec 2026: the descent from 85 (real from 111), Ann owns, Ben, her next,
+// in front from 120; Eve sprints 600 W (130 to 134).
+const EVE_RUN = holdRide({to: 1, spans: [[4, 600, 130, 135]]});
+const EVE_RIDE = s => ({...EVE_RUN(s), me: s < 85 ? {speed: 42} : {speed: 55, grade: -6}});
+// sprintRide's live descent roller from 111, Dan sprints 600 W (113 to 117).
+const DAN_RIDE = sprintRide([3, 600, 113, 118]);
+// mkPlan() with the named riders' fields replaced (`all`: every rider's).
+const planWith = (fields = {}, all = null) => {
+    const plan = mkPlan();
+    return {...plan, riders: plan.riders.map(r => ({...r, ...all, ...fields[r.name]}))};
+};
+const NO_KG = {weight: 0};
+const NO_W = {watts: null};
+const hillsOf = rows => rows.map(r => r.st.hill);
+const sameTurns = (rows, base, msg) => {
+    assert.deepEqual(turnRows(rows), turnRows(base), msg);
+    assert.deepEqual(hillsOf(rows), hillsOf(base), msg);
+};
+const sprintSeen = rows => rows.filter(r => r.st.live?.hill?.sprint === true).map(r => r.s);
+
+test('per rider P1: the full plan holds Ann 111 to 133, Eve\'s sprint is seen at 134, she stays to 159', () => {
+    const rows = ride(EVE_RIDE, {...SHIPPED, plan: planWith()});
+    assert.deepEqual(changesOf(rows), []);
+    assert.deepEqual(holding(rows), fromTo(111, 133));
+    assert.deepEqual(staying(rows), fromTo(134, 159));
+    assert.equal(sprintSeen(rows)[0], 134);
+});
+
+test('per rider P2-P3, P5: no weight for anybody, for Eve, or Eve with one other: her sprint is not seen, Ann holds', () => {
+    for (const [what, plan] of [['every rider', planWith({}, NO_KG)],
+                                ['Eve', planWith({Eve: NO_KG})],
+                                ['Ben, Cleo, Dan, Finn', planWith({Ben: NO_KG, Cleo: NO_KG, Dan: NO_KG, Finn: NO_KG})]]) {
+        const rows = ride(EVE_RIDE, {...SHIPPED, plan});
+        assert.deepEqual(changesOf(rows), [], what);
+        assert.deepEqual(holding(rows), fromTo(111, 159), what);
+        assert.deepEqual(staying(rows), [], what);
+        assert.deepEqual(sprintSeen(rows), [], what);
+        sameTurns(rows, ride(EVE_RIDE, {...SHIPPED, plan, params: {terrain: {SPRINT_ON: 0}}}), what);
+    }
+});
+
+test('per rider P4, P6: a missing value of the owner\'s weight or of a rider who neither pulls nor sprints changes nothing', () => {
+    const full = ride(EVE_RIDE, {...SHIPPED, plan: planWith()});
+    for (const [what, fields] of [['Ann weight 0', {Ann: NO_KG}],
+                                  ['Cleo weight undefined', {Cleo: {weight: undefined}}],
+                                  ['Cleo watts 0', {Cleo: {watts: 0}}],
+                                  ['Eve watts null', {Eve: NO_W}],
+                                  ['Cleo, Dan, Finn weight 0', {Cleo: NO_KG, Dan: NO_KG, Finn: NO_KG}]]) {
+        sameTurns(ride(EVE_RIDE, {...SHIPPED, plan: planWith(fields)}), full, what);
+    }
+});
+
+test('per rider P7-P8: the owner without plan watts is not held; Ben takes the turn at 123 and holds himself from 128', () => {
+    const ann = ride(EVE_RIDE, {...SHIPPED, plan: planWith({Ann: NO_W})});
+    assert.deepEqual(changesOf(ann), [[123, 'Ben', 'next', 'rule']]);
+    assert.deepEqual(holding(ann), fromTo(128, 133));
+    assert.deepEqual(staying(ann), fromTo(134, 159));
+    const none = ride(EVE_RIDE, {...SHIPPED, plan: planWith({}, NO_W)});
+    assert.deepEqual(changesOf(none), [[123, 'Ben', 'next', 'rule']]);
+    assert.deepEqual(holding(none), []);
+    assert.deepEqual(staying(none), []);
+});
+
+test('per rider P9-P11: Dan\'s sprint in the roller needs his weight and the others\', never plan watts', () => {
+    const full = ride(DAN_RIDE, {...SHIPPED, plan: planWith()});
+    assert.equal(hillOf(at(full, 116)), 'flag');
+    assert.equal(hillOf(at(full, 117)), 'pause');
+    assert.deepEqual(changesOf(full), []);
+    assert.equal(full.find(r => r.st.disp)?.s, 123);
+    for (const [what, plan] of [['Dan', planWith({Dan: NO_KG})], ['every rider', planWith({}, NO_KG)]]) {
+        const rows = ride(DAN_RIDE, {...SHIPPED, plan});
+        assert.equal(hillOf(at(rows, 117)), 'flag', what);
+        assert.equal(hillOf(at(rows, 125)), 'flag', what);
+        assert.equal(hillOf(at(rows, 126)), 'pause', what);
+        assert.deepEqual(changesOf(rows), [[123, 'Dan', 'skip', 'signals']], what);
+        assert.ok(rows.every(r => !r.st.disp), `${what}: no display`);
+    }
+    // Without plan watts the trigger is P9's: the same turns, the same hill mode and display in every row. The hill's
+    // `stay` key is not compared: the stay reads the puller's plan watts, so it differs by design.
+    const modes = rows => rows.map(r => [r.st.hill.mode, r.st.hill.descent]);
+    const disps = rows => rows.map(r => r.st.disp?.why ?? null);
+    for (const [what, plan] of [['every rider', planWith({}, NO_W)], ['Ann', planWith({Ann: NO_W})]]) {
+        const rows = ride(DAN_RIDE, {...SHIPPED, plan});
+        assert.equal(hillOf(at(rows, 116)), 'flag', what);
+        assert.equal(hillOf(at(rows, 117)), 'pause', what);
+        assert.deepEqual(changesOf(rows), [], what);
+        assert.equal(rows.find(r => r.st.disp)?.s, 123, what);
+        assert.deepEqual(turnRows(rows), turnRows(full), what);
+        assert.deepEqual(modes(rows), modes(full), what);
+        assert.deepEqual(disps(rows), disps(full), what);
+    }
+});
+
+
+// ---------- the own-baseline sprint mode (terrain.SPRINT_OWN, on by default since 17 Dec 2026; the user, 17 Dec 2026) ----------
+
+// A rider is compared with himself: he rolls, then he jumps. Plan: 300 W and 70 kg each. ownJump(a, b, w, lo): Dan rides
+// `lo` watts from 100 and `w` watts in [a, b) (holdRide's live descent roller from 111, Dan in front from 120). "Fires":
+// no change, the first 'pause' row at 116 (four jumper samples) and a display from 123; "does not fire": Dan's skip at 123
+// and the roller real only at 156 (ROLLER_45).
+const K = (keys, plan = mkPlan()) => ({dur: 160, signals: true, terrainMode: 'live', plan, params: {terrain: {...OLD, ...keys}}});
+const OWNK = Object.freeze({SPRINT_ON: 1, SPRINT_OWN: 1});
+const MEDIAN_K = Object.freeze({SPRINT_ON: 1, SPRINT_WKG: 1, SPRINT_F: 1.75});
+const ownJump = (a, b, w = 600, lo = 100) => holdRide({to: 3, spans: [[3, lo, 100, a], [3, w, a, b]]});
+const firstPauseRow = rows => rows.find(r => hillOf(r) === 'pause')?.s;
+const fires = (rows, msg, pause = 116) => {
+    assert.deepEqual(changesOf(rows), [], msg);
+    assert.equal(firstPauseRow(rows), pause, msg);
+    assert.equal(rows.find(r => r.st.disp)?.s, 123, msg);
+};
+const noFire = (rows, msg) => {
+    assert.deepEqual(changesOf(rows), DAN_SKIP, msg);
+    assert.equal(firstPauseRow(rows), 156, msg);
+};
+const OWN_RK = K({...ROLLER_45, ...OWNK});
+
+test('own J1-J3: four samples after a low baseline fire; three do not; no baseline, no sprint', () => {
+    fires(ride(ownJump(113, 117), OWN_RK));
+    noFire(ride(ownJump(113, 116), OWN_RK));
+    noFire(ride(holdRide({to: 3, spans: [[3, 600, 113, 117]]}), OWN_RK), 'Dan at 250 W before');
+});
+
+test('own J4-J5: the median mode needs five samples and no baseline', () => {
+    noFire(ride(ownJump(113, 117), K({...ROLLER_45, ...MEDIAN_K})));
+    const five = holdRide({to: 3, spans: [[3, 600, 113, 118]]});
+    fires(ride(five, K({...ROLLER_45, ...MEDIAN_K})), 'median', 117);
+    noFire(ride(five, OWN_RK), 'own');
+});
+
+test('own J6-J8: the baseline at most 0.6, the jump at least 1.5 times plan watts and 4.5 W/kg', () => {
+    fires(ride(ownJump(113, 117, 600, 180), OWN_RK), '180 W before');
+    noFire(ride(ownJump(113, 117, 600, 181), OWN_RK), '181 W before');
+    fires(ride(ownJump(113, 117, 450), OWN_RK), '450 W');
+    noFire(ride(ownJump(113, 117, 449), OWN_RK), '449 W');
+    fires(ride(ownJump(113, 117, 450), K({...ROLLER_45, ...OWNK}, weighed({Dan: 100}))), '100 kg');
+    noFire(ride(ownJump(113, 117, 450), K({...ROLLER_45, ...OWNK}, weighed({Dan: 101}))), '101 kg');
+});
+
+test('own J9-J10: a takeover at plan power and the owner himself never count', () => {
+    noFire(ride(ownJump(113, 130, 330), OWN_RK));
+    noFire(ride(holdRide({to: 3, spans: [[0, 100, 100, 113], [0, 600, 113, 117]]}), OWN_RK));
+});
+
+// Eve rolls at 100 W from 115 and jumps to 600 W at 130 to 133 on Ann's held descent; Ben, Ann's next, in front from 120.
+const EVE_JUMP = holdRide({to: 1, spans: [[4, 100, 115, 130], [4, 600, 130, 134]]});
+const OWN_HK = K({...R0, ...OWNK, HOLD_LO: 0.8});
+const MEDIAN_HK = K({...R0, ...MEDIAN_K, HOLD_LO: 0.8});
+
+test('own J11: a jump on a held descent: the hold to 132, then the stay; no change, no display', () => {
+    const rows = ride(EVE_JUMP, OWN_HK);
+    assert.deepEqual(changesOf(rows), []);
+    assert.deepEqual(holding(rows), fromTo(111, 132));
+    assert.deepEqual(staying(rows), fromTo(133, 159));
+    assert.ok(rows.every(r => !r.st.disp), 'no display');
+    const live = at(rows, 133).st.live;
+    assert.deepEqual(live.spr, {[ID.Eve]: 4});
+    assert.equal(live.hill.sprint, true);
+    assert.deepEqual(live.base[ID.Eve], [...Array(6).fill(100 / 300), 2, 2, 2, 2]);
+    assert.deepEqual(at(rows, 132).st.hill, {mode: 'pause', descent: true, hold: true});
+    assert.deepEqual(at(rows, 133).st.hill, {mode: 'pause', descent: true, stay: true});
+});
+
+test('own J12-J14: the median mode misses the four samples; five without a baseline only the median sees; Dan in front', () => {
+    const median = ride(EVE_JUMP, MEDIAN_HK);
+    assert.deepEqual(holding(median), fromTo(111, 159));
+    assert.deepEqual(staying(median), []);
+    const five = holdRide({to: 1, spans: [[4, 600, 130, 135]]});
+    const own = ride(five, OWN_HK);
+    assert.deepEqual(holding(own), fromTo(111, 159));
+    assert.deepEqual(staying(own), []);
+    const med = ride(five, MEDIAN_HK);
+    assert.deepEqual(holding(med), fromTo(111, 133));
+    assert.deepEqual(staying(med), fromTo(134, 159));
+    // Dan in front: the display starts at the sprint (133) and the hold then follows its leader, Dan, whose five samples
+    // come first (134 to 137 plain pause). That is today's code after a sprint: the median mode's five samples give the
+    // same shape one second later (the plan said "staying 133 to 159"; measured, 17 Dec 2026).
+    const dan = ride(holdRide({to: 3, spans: [[4, 100, 115, 130], [4, 600, 130, 134]]}), OWN_HK);
+    assert.deepEqual(holding(dan), fromTo(111, 132));
+    assert.deepEqual(staying(dan), [133, ...fromTo(138, 159)]);
+    assert.equal(dan.find(r => r.st.disp)?.s, 133);
+    assert.deepEqual(changesOf(dan), []);
+    const danMedian = ride(holdRide({to: 3, spans: [[4, 600, 130, 135]]}), MEDIAN_HK);
+    assert.deepEqual(holding(danMedian), fromTo(111, 133));
+    assert.deepEqual(staying(danMedian), [134, ...fromTo(139, 159)]);
+    assert.equal(danMedian.find(r => r.st.disp)?.s, 134);
+});
+
+test('own J15-J17: SPRINT_OWN without the trigger, at 0, or in the profile mode changes nothing', () => {
+    sameRows(ride(EVE_JUMP, K({...R0, SPRINT_OWN: 1})), ride(EVE_JUMP, K({...R0})));
+    const shipped = ride(EVE_RIDE, SHIPPED);
+    sameRows(shipped, ride(EVE_RIDE, {...SHIPPED, params: {terrain: {SPRINT_OWN: 0}}}));
+    assert.deepEqual(Object.keys(at(shipped, 130).st.live), ['t', 'score', 'hill', 'ref', 'out', 'spr', 'pul']);
+    const profile = keys => ({...K(keys), terrainMode: 'profile', terrain: hills([[100, 300]], 'descent')});
+    sameRows(ride(EVE_JUMP, profile({...OWNK, HOLD_LO: 0.8})), ride(EVE_JUMP, profile({})));
+});
+
+test('own J18-J22: without a weight in watts (floor SPRINT_MIN_W); without plan watts never', () => {
+    const danNoKg = planWith({Dan: NO_KG});
+    fires(ride(ownJump(113, 117, 450), K({...ROLLER_45, ...OWNK}, danNoKg)), 'Dan without a weight');
+    noFire(ride(ownJump(113, 117, 450), K({...ROLLER_45, ...OWNK, SPRINT_MIN_W: 451}, danNoKg)), 'SPRINT_MIN_W 451');
+    fires(ride(ownJump(113, 117, 450), K({...ROLLER_45, ...OWNK, SPRINT_MIN_WKG: 99}, danNoKg)), 'SPRINT_MIN_WKG 99');
+    fires(ride(ownJump(113, 117, 450), K({...ROLLER_45, ...OWNK, SPRINT_MIN_W: 1000})), 'full plan, SPRINT_MIN_W 1000');
+    noFire(ride(ownJump(113, 117), K({...ROLLER_45, ...OWNK}, planWith({Dan: NO_W}))), 'Dan without plan watts');
+    noFire(ride(ownJump(113, 117), K({...ROLLER_45, ...OWNK}, planWith({Dan: {...NO_KG, ...NO_W}}))), 'Dan without both');
+    fires(ride(ownJump(113, 117), K({...ROLLER_45, ...OWNK}, planWith({}, NO_KG))), 'nobody with a weight');
+});
+
+test('own J23-J25: no weights change nothing; the owner without plan watts is not held; Eve without them is not seen', () => {
+    const full = ride(EVE_JUMP, OWN_HK);
+    const light = ride(EVE_JUMP, K({...R0, ...OWNK, HOLD_LO: 0.8}, planWith({}, NO_KG)));
+    assert.deepEqual(holding(light), fromTo(111, 132));
+    assert.deepEqual(staying(light), fromTo(133, 159));
+    sameTurns(light, full);
+    const ann = ride(EVE_JUMP, K({...R0, ...OWNK, HOLD_LO: 0.8}, planWith({Ann: NO_W})));
+    assert.deepEqual(changesOf(ann), [[123, 'Ben', 'next', 'rule']]);
+    assert.deepEqual(holding(ann), fromTo(128, 132));
+    assert.deepEqual(staying(ann), fromTo(133, 159));
+    const eve = ride(EVE_JUMP, K({...R0, ...OWNK, HOLD_LO: 0.8}, planWith({Eve: NO_W})));
+    assert.deepEqual(holding(eve), fromTo(111, 159));
+    assert.deepEqual(staying(eve), []);
+});
+
+// Under the engine's own defaults (no params, every switch the engine's): the own-baseline sprint is read on descents
+// only, and a plan with odd fields changes nothing (branch review 3, 17 Dec 2026). ENGINE_ALL: every turnsStep option at
+// the engine default; ENGINE_NO_SPRINT: the same with the descent sprint trigger off. `counted(rows)`: the rows where a
+// rider's own-mode count reached SPRINT_OWN_S (4). EVE_ROLL_JUMP: Eve rolls at 100 W (0.33) from 115 and jumps to
+// 600 W at 130 to 133 on the descent from 85, Ann's turn, Ben in front from 120.
+const ENGINE_ALL = Object.freeze({dur: 200, signals: ENGINE_DEFAULT, terrainMode: ENGINE_DEFAULT, hillEnd: ENGINE_DEFAULT,
+                                  change: ENGINE_DEFAULT, finishRule: ENGINE_DEFAULT});
+const ENGINE_NO_SPRINT = Object.freeze({...ENGINE_ALL, params: {terrain: {SPRINT_ON: 0}}});
+const counted = rows => rows.filter(r => Object.values(r.st.live?.spr ?? {}).some(n => n >= 4)).map(r => r.s);
+const EVE_ROLL_JUMP = s => ({...holdRide({to: 1, spans: [[4, 100, 115, 130], [4, 600, 130, 134]]})(s),
+                             me: s < 85 ? {speed: 42} : {speed: 55, grade: -6}});
+
+test('own mode, shipped: on the flat Eve\'s roll and jump are counted but change no row against SPRINT_ON 0', () => {
+    const script = s => ({...holdRide({to: 1, spans: [[4, 90, 110, 120], [4, 600, 120, 126]]})(s), me: {speed: 42}});
+    const own = ride(script, ENGINE_ALL);
+    const off = ride(script, ENGINE_NO_SPRINT);
+    assert.ok(counted(own).length > 0, 'the jump is counted as a sprint on the flat');
+    assert.deepEqual(turnRows(own), turnRows(off), 'turnRows equal');
+    assert.deepEqual(hillsOf(own), hillsOf(off), 'st.hill equal');
+});
+
+test('own mode, shipped: on a real climb Eve\'s roll and jump are counted but change no row against SPRINT_ON 0', () => {
+    const script = s => {
+        const sc = holdRide({to: 1, spans: [[4, 90, 110, 120], [4, 600, 120, 126]]})(s);
+        return {...sc, me: s < 85 ? {speed: 42} : {speed: 20, grade: 6, altitude: 100 + (s - 85) * 2}};
+    };
+    const own = ride(script, ENGINE_ALL);
+    const off = ride(script, ENGINE_NO_SPRINT);
+    assert.ok(counted(own).length > 0, 'the jump is counted');
+    assert.ok(own.some(r => r.st.hill.mode === 'pause' && !r.st.hill.descent && r.s >= 120 && r.s <= 126), 'a real climb during the jump');
+    assert.deepEqual(turnRows(own), turnRows(off), 'turnRows equal');
+    assert.deepEqual(hillsOf(own), hillsOf(off), 'st.hill equal');
+});
+
+test('own mode, shipped: riders without watts, a weight or with junk fields give the full plan\'s rows; Eve or Ann without watts', () => {
+    const full = ride(EVE_ROLL_JUMP, {...ENGINE_ALL, plan: planWith()});
+    assert.ok(sprintSeen(full).length > 0, 'the jump is seen with the full plan');
+    for (const [what, plan] of [['mixed', planWith({Cleo: NO_W, Dan: NO_W, Ben: NO_KG})],
+                                ['string watts', planWith({Cleo: {watts: '300'}, Dan: {watts: -5}})],
+                                ['weights junk', planWith({Ben: {weight: '70'}, Cleo: {weight: null}, Dan: {weight: -1}})],
+                                ['finn without both', planWith({Finn: {...NO_KG, ...NO_W}})]]) {
+        let rows;
+        assert.doesNotThrow(() => { rows = ride(EVE_ROLL_JUMP, {...ENGINE_ALL, plan}); }, what);
+        assert.deepEqual(turnRows(rows), turnRows(full), what);
+        assert.deepEqual(hillsOf(rows), hillsOf(full), what);
+        for (const r of rows) {
+            for (const v of Object.values(r.st.live?.base ?? {}).flat()) assert.ok(Number.isFinite(v), `${what} base finite`);
+            for (const v of r.st.live?.pul?.f ?? []) assert.ok(Number.isFinite(v), `${what} pul finite`);
+        }
+    }
+    // Eve without watts: never a jumper. Ann without watts: never held.
+    assert.deepEqual(sprintSeen(ride(EVE_ROLL_JUMP, {...ENGINE_ALL, plan: planWith({Eve: NO_W})})), []);
+    const annNoW = ride(EVE_ROLL_JUMP, {...ENGINE_ALL, plan: planWith({Ann: NO_W})});
+    assert.ok(annNoW.some(r => r.st.hill.hold), 'a hold to check');
+    assert.ok(annNoW.filter(r => r.st.hill.hold).every(r => r.owner !== 'Ann'), 'Ann never held');
+});
+
+test('own mode, shipped: on a climb roller (not yet real) Eve\'s roll and jump are counted but change no row against SPRINT_ON 0', () => {
+    // +6 % at 20 km/h from 85, gaining 0.1 m a second: a roller ('flag') for ROLLER_S samples, so the jump falls in it.
+    const script = s => {
+        const sc = holdRide({to: 1, spans: [[4, 90, 110, 120], [4, 600, 120, 126]]})(s);
+        return {...sc, me: s < 85 ? {speed: 42} : {speed: 20, grade: 6, altitude: 100 + (s - 85) * 0.1}};
+    };
+    const own = ride(script, ENGINE_ALL);
+    const off = ride(script, ENGINE_NO_SPRINT);
+    assert.ok(counted(own).length > 0, 'the jump is counted');
+    assert.ok(off.filter(r => r.s >= 110 && r.s <= 126).every(r => r.st.hill.mode === 'flag' && !r.st.hill.descent),
+              'a climb roller from the baseline to the end of the jump');
+    assert.deepEqual(turnRows(own), turnRows(off), 'turnRows equal');
+    assert.deepEqual(hillsOf(own), hillsOf(off), 'st.hill equal');
+});

@@ -20,6 +20,14 @@ const MAILS = {
     'confirm-delete': {key: 'mail-confirm-delete', link: true, notYou: 'own'},
     // to an account's address, or a new address as typed (web.mjs mailSignIn): a code under the link
     'sign-in': {key: 'mail-signin', link: true, notYou: 'own', code: true},
+    // the same mail when the request from Create account carries a way and the address has an account
+    // (web.mjs mailSignIn): it says the link or code also adds that way (`way`); the mailer's kind
+    // stays 'sign-in'
+    'sign-in-way': {key: 'mail-signin-way', link: true, notYou: 'own', code: true},
+    // the same mail when I have an account (Create account with a way, no name) names an address that
+    // has no account (web.mjs mailSignIn): no code, the Sign in page as its link (`link`), `way`; the
+    // mailer's kind stays 'sign-in'
+    'way-no-account': {key: 'mail-way-no-account', link: true, notYou: 'own'},
     // the operator restored the club (admin.mjs): the link is the start page, no token
     'club-back': {key: 'mail-club-back', link: true, notYou: 'operator'},
     // a new device signed in with a way (ways-web.mjs wayNotice): the device and the way; the start page, no token
@@ -139,11 +147,11 @@ function piecesOf(kind, rawVars, cfg) {
 
 
 // {subject, text, html} of mail `kind` ('confirm-email', 'new-address', 'address-changed',
-// 'confirm-delete', 'sign-in', 'club-back', 'way-notice', 'way-added', 'way-removed',
-// 'confirm-delete-account', 'invite') with
+// 'confirm-delete', 'sign-in', 'sign-in-way', 'way-no-account', 'club-back', 'way-notice',
+// 'way-added', 'way-removed', 'confirm-delete-account', 'invite') with
 // `vars` (club, clubs (a list of names), label (a device), way, link, code, signin (the Sign in page), email,
 // masked, inviter and role (an invite: who invites, 'Team (Rollers)'); raw values)
-// and cfg {publicUrl, privacyContact}.
+// and cfg {publicUrl, privacyContact}. A mail's own heading takes the vars too ('sign-in-way': its way).
 export function mailContent(kind, rawVars, cfg) {
     const p = piecesOf(kind, rawVars, cfg);
     const vars = p.vars;
@@ -154,7 +162,7 @@ export function mailContent(kind, rawVars, cfg) {
         .join('\n\n') + '\n';
     const html = mailHtml({
         title: subject,
-        heading: Object.hasOwn(T, `${p.mail.key}-heading`) ? t(`${p.mail.key}-heading`) : String(vars.club ?? ''),
+        heading: Object.hasOwn(T, `${p.mail.key}-heading`) ? t(`${p.mail.key}-heading`, vars) : String(vars.club ?? ''),
         lead: fill(p.lead.key, p.lead.vars, cfg.publicUrl),
         link: p.link === null ? null : ownLink(p.link, cfg.publicUrl),
         linkText: p.link,

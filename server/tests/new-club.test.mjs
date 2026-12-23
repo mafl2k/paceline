@@ -27,6 +27,7 @@ const STARTED_FULL = 'You have started 3 clubs; that is the most.';
 const TODAY_FULL = 'This connection has started 3 clubs today, the most it can. Try again tomorrow.';
 const CLOSED = 'Registration is closed.';
 const INVITE_LINE = 'A club\'s captain can also invite you: the invite comes by mail or as a link.';
+const OTHER_LINE = 'Do you have a Paceline account under another address? Log out, then sign in with that address.';
 // the way to Register a club, as a link or a button: its icon, then its words
 const REGISTER_LINK = /href="\/new-club">(?:<svg[^>]*>[\s\S]*?<\/svg>)?Register a club<\/a>/;
 
@@ -61,10 +62,13 @@ const atOf = res => /^__Host-pl_at=([a-z0-9]{10}); /.exec(res.headers.getSetCook
 // Lena's __Host-pl_me alone (no club chosen).
 const meOnly = cookie => /__Host-pl_me=[^;]+/.exec(cookie)[0];
 
-// Mia, in no club, with a device of hers: {pid, cookie}.
-function miaInNoClub(srv) {
+// Mia, in no club, with a device of hers (and `discord` linked when given): {pid, cookie}.
+function miaInNoClub(srv, {discord} = {}) {
     const pid = randomId(10);
     const mia = newPerson({id: pid, name: 'Mia', email: 'mia@example.org', now: NOW - DAY, confirmed: true});
+    if (discord !== undefined) {
+        mia.discord = discord;
+    }
     const tk = newToken();
     addDevice(mia, {label: 'Chrome on Mac', via: 'mail'}, NOW, tk);
     srv.store.createPerson(mia);
@@ -224,6 +228,9 @@ test('the no-club page: Register a club as the primary button, the invite line; 
     assert.ok(at.every(i => i >= 0), JSON.stringify(at));
     assert.ok(body.indexOf('You are in no club yet.') < at[1] && at.slice(1).every((i, n, a) => n === 0 || a[n - 1] < i), JSON.stringify(at));
     assert.ok(text.includes('Your account') && text.includes('Log out'), text);
+    // the account under another address: a hint after the invite line, before Your account
+    const other = body.indexOf(`<p class="hint">${esc(OTHER_LINE)}</p>`);
+    assert.ok(other > at[2] && other < at[3], JSON.stringify([other, ...at]));
 
     const closed = await setup(t, {env: {REGISTRATION: 'closed'}});
     const shut = await closed.srv.get('/', miaInNoClub(closed.srv).cookie);
@@ -233,6 +240,16 @@ test('the no-club page: Register a club as the primary button, the invite line; 
     assert.ok(textOf(shutBody).includes('You are in no club yet.') && textOf(shutBody).includes(CLOSED), textOf(shutBody));
     assert.ok(shutBody.includes(esc(INVITE_LINE)), 'the invite line stays');
     assert.ok(shutBody.includes('href="/account"') && shutBody.includes('action="/logout-all"'));
+    const shutOther = shutBody.indexOf(`<p class="hint">${esc(OTHER_LINE)}</p>`);
+    assert.ok(shutOther > shutBody.indexOf(esc(INVITE_LINE)) && shutOther < shutBody.indexOf('href="/account"'), 'the line, also closed');
+
+    // Mia with Discord linked on a server where no way is on: the plain line, no Discord
+    const off = await setup(t);
+    const linked = await off.srv.get('/', miaInNoClub(off.srv, {discord: {id: '498765432109876543', at: '2026-11-20T10:00:00.000Z'}}).cookie);
+    assert.equal(linked.status, 200);
+    const linkedBody = await linked.text();
+    assert.ok(linkedBody.includes(`<p class="hint">${esc(OTHER_LINE)}</p>`), textOf(linkedBody));
+    assert.ok(!linkedBody.includes('Discord'), 'no Discord on the page');
 });
 
 

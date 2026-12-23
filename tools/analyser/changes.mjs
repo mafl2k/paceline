@@ -162,8 +162,8 @@ function abreastStretches(sig, changes) {
 // The views of a run that can be counted, in the input store's order (a recording's own view first, then its made-up
 // ones): [{race, view, rec}] and the ones left out with the reason [{view, why}]. A view of a recording that is
 // excluded or only for the chaos check, and a view whose figures are stale or gone (its outputs may be on another
-// reference's seconds), is left out.
-function viewsOf({runs, inputs, ctx}, runId, races) {
+// reference's seconds), is left out. cdref.mjs measures the same views.
+export function viewsOf({runs, inputs, ctx}, runId, races) {
     const has = new Set(runs.prepare('SELECT DISTINCT view FROM outputs WHERE run = ?').all(runId).map(r => r.view));
     const used = [];
     const skipped = [];

@@ -113,7 +113,7 @@ no-referrer` and a neutral title.
 | `/signin` | Sign in, the one way in: "E-mail address" and Continue. The POST answers "A mail is on its way to that address. Open its link, or type its code below." with a field for the code, the same for every address and before any lookup; then every address gets the one sign-in mail, "Your Paceline sign-in": an address with an account (any case; also one not yet confirmed) at its stored spelling, under the budget `signin`, a new address as typed, under the budget `new`, its request carrying `create` (Sign-in and devices, below). Under the form "Continue with Google" (Google's own button: its standard colour "G" from Google's download bundle, white with a grey stroke, `#131314` in dark mode) and then "Continue with Discord", each while it is on |
 | `POST /signin/code` | the 6-digit code from the mail, typed on the page that asked (its `__Host-pl_ask` cookie): signs in this browser and goes to `/manage` (or back to the invite page the sign-in was asked from: People and invites, below); for a new address it answers the name page instead (below). A wrong one: "That code is wrong or has expired." (400); after 5 wrong ones the request is dead: "Too many wrong codes. Ask for a new mail." |
 | `POST /signin/name` | the name page of a new address (the answer to its used link or code: "Create account", the address as text, "Your name", its proof hidden; there is no GET of it): "Your name" (1 to 60 characters, else the page again with the reason, 400) and Create account make the account, its address confirmed as typed, sign in this browser and go to `/manage` (the no-club page) or the invite page. The proof works once, for 15 minutes from the link or code (in memory, at most 200); sent twice, with the back button or too late: "This page has expired. Start again." on the Sign in page (400), nothing made |
-| `GET`/`POST /signin/new` | Create account of someone new back from Google or Discord (Discord and Google, below): "Your name" and "E-mail address" prefilled with what the way suggested, both changeable; without a live registration (10 minutes, once; sent twice, back button, too late) "This page has expired. Start again." on the Sign in page (400) |
+| `GET`/`POST /signin/new` | Create account back from Google or Discord (Discord and Google, below), three pages, each a GET that changes nothing: the question ("Continue with Google", "I am new to Paceline: create my account" and "I have an account: add Google to it" as two equal buttons), `?as=new` (New account: "Your name" and "E-mail address" prefilled with what the way suggested, both changeable) and `?as=have` (I have an account: "Add Google to your account", one empty address field); a GET without a live registration goes to `/signin`. The POST with `as=have` reads the address only; any other `as` or none is New account. Without a live registration (10 minutes, once; sent twice, back button, too late) the POST answers "This page has expired. Start again." on the Sign in page (400) |
 | `/s/<token>` | the sign-in mail's link: a GET shows one button, "Sign in this device", and changes nothing; its POST signs in the browser that opened the link and goes to `/manage` (a new address: the name page). A link that has expired or was used: the Sign in page with the reason (404) |
 | `/lost` | the Lost link of before: GET and POST answer 303 to `/` (old forms and bookmarks) |
 | `POST /discord/start`, `GET /discord/back` | Discord (Discord and Google, below): the start (`purpose` `continue` or `link`; the purposes of before, `signin`, `register` and `create`, from pages left open at the deploy, are read as `continue`) goes on to Discord with the flow's state in the cookie `__Host-pl_dc`; the return does what the start was for. 404 while Discord is off |
@@ -370,7 +370,10 @@ the account's id (Discord's user ID, Google's `sub` from its userinfo endpoint),
 whether the provider has verified it (Google: `email_verified` true) and its name (Discord's display
 name, else its username; Google's `name`; never Google's picture), and drops the token: no token is
 kept, and the name and address only as the person leaves them on Create account. No Discord or
-Google account ever attaches itself to an account by its address. The provider's rate limit or an error there: "Discord did not answer, sign
+Google account ever signs in or is added to an account because of a matching address: it is added
+to an account that exists only on both proofs, the mail's link or code for that account's address
+used in the browser that went to Discord or Google (Create account, below), or by Your account's
+Add. The provider's rate limit or an error there: "Discord did not answer, sign
 in by mail instead." or "Google did not answer, sign in by mail instead." (502); Cancel on its screen
 (`error=access_denied`) goes back to the page it came from with "… sign-in was cancelled.", nothing
 asked. Each way counts its starts and its returns per client address apart (20 an hour each).
@@ -386,25 +389,50 @@ The copy below says Discord; Google's is the same with "Google".
 - **Create account** (`/signin/new`): a user ID added to nobody gets a registration in memory (10
   minutes, once, its token in `__Host-pl_dc`: the user ID, the address only when Discord has verified
   it and it is an address, and the reported name cut to 60 characters and cleaned, else empty,
-  `people.mjs suggestedName`) and the Create account page: "Discord suggested this name and address.
-  Keep them or change them: what you leave here becomes your account's.", or without a verified
-  address "Discord gave no verified address. Type yours: we mail it a code." and an empty field.
-  "Your name" (1 to 60 characters) and the address, then Create account (same origin):
-  - the verified address kept as it is (case and spaces around it ignored; stored as typed): the
-    person is made, its address confirmed, Discord added, in one write, and this browser signs in
-    with Discord, then `/manage` or the invite page. An address that has an account is refused
-    there, "This address has a Paceline account: sign in by mail and add Discord in your account"
-    (409, nothing made, the registration kept); a user ID added to someone meanwhile: "This Discord
-    account belongs to another Paceline account." (409). A person never confirmed that only pending
-    clubs of before list is that person again, as on the name page;
-  - a changed or unverified address: the registration is used up and the address gets the one
-    sign-in mail (within Sign in's per-client limit, the same answer as Sign in, for every address),
-    its request carrying the name and the Discord user ID. Its code, typed in this browser (the one
-    that went to Discord: its `__Host-pl_ask`), makes the account with Discord added; its link opened
-    in another browser makes it without Discord and says so on Your account ("Your account is made.
-    Discord was not added: …"). An address that has an account by then signs in to that account
-    (by mail; Discord is not added: "This address has a Paceline account, and you are signed in to it
-    now. Add Discord here.").
+  `people.mjs suggestedName`) and first the question "Continue with Discord": "This Discord account
+  is not added to a Paceline account yet. Are you new to Paceline, or do you have an account
+  already?", two equal buttons, "I am new to Paceline: create my account" (`?as=new`) and "I have an
+  account: add Discord to it" (`?as=have`), and the hint "An account you made by mail counts: Discord
+  then signs in to it too." The question shows nothing Discord reported and has no form; each answer
+  page has "Back to the choice". Showing a page uses nothing up.
+  - **New account** (`?as=new`): "Discord suggested this name and address. Keep them or change them:
+    what you leave here becomes your account's.", or without a verified address "Discord gave no
+    verified address. Type yours: we mail it a code." and an empty field. "Your name" (1 to 60
+    characters) and the address, then Create account (same origin; a form without `as`, left open at
+    a deploy, is this one too):
+    - the verified address kept as it is (case and spaces around it ignored; stored as typed) when it
+      has no account: the person is made, its address confirmed, Discord added, in one write, and this
+      browser signs in with Discord, then `/manage` or the invite page; a user ID added to someone
+      meanwhile: "This Discord account belongs to another Paceline account." (409). A person never
+      confirmed that only pending clubs of before list has no account: that person again, as on the
+      name page;
+    - any other address (changed, unverified, or the kept one when it has an account: no 409 tells
+      it): the registration is used up and the address gets the one sign-in mail (within Sign in's
+      per-client limit, the same answer as Sign in, for every address), its request carrying the
+      name and the Discord user ID. For an address without an account its code, typed in this
+      browser (the one that went to Discord: its `__Host-pl_ask`), makes the account with Discord
+      added; its link opened in another browser makes it without Discord and says so on Your account
+      ("Your account is made. Discord was not added: …").
+  - **I have an account** (`?as=have`): "Add Discord to your account", what the mail does, one
+    address field (empty, also when Discord verified an address) and Continue; only `as` and `email`
+    are read. Whatever the address, the registration is used up and the answer is Sign in's (within
+    its per-client limit), nothing looked up before it. An address with an account gets the sign-in
+    mail, its request carrying the Discord user ID without a name; an address without one gets "No
+    account with this address" (no link or code that signs in, the Sign in page as its link) and
+    **no request** is opened, so this path never makes an account (an account deleted while its
+    request runs: the code leads to the name page of a new address, without Discord).
+  - The sign-in mail to an address with an account from either path says that it also adds Discord
+    (Mails, below). Its link or code signs that account in by mail first, and only once that
+    succeeded: used in the browser that went to Discord (the request's requester is this browser's
+    `__Host-pl_ask`; no cookie is no match), Discord is added as Add Discord adds it ("Discord was
+    added to your account" mail, logged `discord-added` by that person, "Discord is added: …" on Your
+    account, or the invite page when the sign-in came from one); opened in another browser, signed in
+    and not added ("You are signed in. Discord was not added: the mail's link was opened in another
+    browser …"); a Discord account another person holds by now is never moved ("This Discord account
+    belongs to another Paceline account."); an account that already has another Discord account
+    keeps it ("You are signed in. Discord was not added: your account already has another Discord
+    account. Remove that one here first, then add this one."); the same one already there: nothing to
+    do, nothing said.
   Sent twice, with the back button or after the 10 minutes: "This page has expired. Start again." on
   the Sign in page (400).
 - **Your account** (`/account`, with Discord on; never the operator view): the signed-in person's
@@ -1141,12 +1169,18 @@ reads like `mail: on (smtp.example.org:465 tls); admin: on; registration: open`.
 The certificate is checked against `SMTP_HOST`; a server without TLS is refused. `SMTP_USER` and
 `SMTP_PASS` (both or neither) log in with AUTH PLAIN, or LOGIN if only that is offered. Links in
 the mails are built from `PUBLIC_URL`, never from the request's `Host` header. The mails: the one
-sign-in mail "Your Paceline sign-in" (a link and a code; for every address, with an account or new),
-confirm an address change (to the current address), confirm the new address, "your address was
-changed" (to the old one), confirm a deletion (a club's or an account's), the club is back (after the
-operator's Restore), an invite to a club (People and invites), and with Discord or Google the notice
-of such a sign-in and "… was added to / removed from your account". There is no confirmation mail
-for a new club and no separate mail for an address that has an account. They are in English, plain text
+sign-in mail (its three texts below), confirm an address change (to the current address), confirm
+the new address, "your address was changed" (to the old one), confirm a deletion (a club's or an
+account's), the club is back (after the operator's Restore), an invite to a club (People and
+invites), and with Discord or Google the notice of such a sign-in and "… was added to / removed from
+your account". There is no confirmation mail for a new club. The sign-in mail has three texts, picked
+when it is sent: "Your Paceline sign-in" (a link and a code; for every address, with an account or
+new), "Paceline: sign in and add Google" (an address with an account asked from Create account: its
+link or code also adds the way, in the browser that went there only) and "Paceline: no account with
+this address" (I have an account with an address that has none: no link or code that signs in, the
+Sign in page as its link). They share one mailer kind, `sign-in`, and its budgets (`signin` for an
+address with an account, at its stored spelling; `new` for any other, as typed), so the mail limits
+never tell whether an address has an account. They are in English, plain text
 with an HTML version (multipart/alternative); the HTML loads nothing from elsewhere and links only
 to `PUBLIC_URL`.
 
@@ -1154,18 +1188,20 @@ Mail leaves from a queue in memory: it is lost on a restart and never makes an a
 failed mail is tried again after 1 and after 5 minutes, then dropped. Failures show on `/admin` as a
 kind and a reply code only. Without mail nobody can sign in by mail, Register a club is closed, and
 Change address on `/admin` sends nothing; Continue with Discord or Google still signs in the accounts
-they were added to, without its notice, and Create account still makes an account when the verified
-address Google or Discord gave is kept (a changed or unverified one needs the mail).
+they were added to, without its notice, and Create account still makes an account only for the
+verified address Google or Discord gave, kept as it is, when it has no account. A changed or
+unverified address, an address that has an account and I have an account need the mail: they get
+the answer every sign-in request gets there, and nothing is sent or opened.
 
 ## Limits
 
 All counters are in memory only (a restart clears them). Where a limit is reached, the neutral
-forms (Sign in, Create account with a changed address, an old link's Send a sign-in mail) answer as usual and send nothing; the others refuse. The caps on stored
+forms (Sign in, Create account with an address that gets the mail, I have an account, an old link's Send a sign-in mail) answer as usual and send nothing; the others refuse. The caps on stored
 data (plans, the inbox, plan codes) are constants too.
 
 | What | Limit |
 | --- | --- |
-| sign-in requests (Sign in, also from an invite page; Create account with a changed or unverified address; an old link's Send a sign-in mail), per client address | 5 per hour, 20 per day |
+| sign-in requests (Sign in, also from an invite page; Create account with an address that gets the mail; I have an account; an old link's Send a sign-in mail), per client address | 5 per hour, 20 per day |
 | clubs started per client address | 3 per day (Register a club) |
 | clubs a person started | at most 3 still active (Register a club; a club joined by invite does not count) |
 | active clubs | `MAX_CIRCLES` (50); Register a club is closed beyond it |

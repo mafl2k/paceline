@@ -78,6 +78,51 @@ export function checkParams(tree) {
     if (on !== undefined && on !== 0 && on !== 1) {
         throw new Error(`params: change.CHG_ON must be 0 or 1, not ${on}`);
     }
+    // The descent sprint trigger is a level: 0 (off), 1 (a sprint makes a descent roller real) or 2 (it also starts one).
+    const sprint = tree.terrain?.SPRINT_ON;
+    if (sprint !== undefined && sprint !== 0 && sprint !== 1 && sprint !== 2) {
+        throw new Error(`params: terrain.SPRINT_ON must be 0, 1 or 2, not ${sprint}`);
+    }
+    // The sprint's unit is a switch: 1 (W/kg on the plan's weights) or 0 (watts), never a weight in between.
+    const wkg = tree.terrain?.SPRINT_WKG;
+    if (wkg !== undefined && wkg !== 0 && wkg !== 1) {
+        throw new Error(`params: terrain.SPRINT_WKG must be 0 or 1, not ${wkg}`);
+    }
+    // The sprint's reference is a switch: 1 (the rider's own baseline) or 0 (the median of the others).
+    const own = tree.terrain?.SPRINT_OWN;
+    if (own !== undefined && own !== 0 && own !== 1) {
+        throw new Error(`params: terrain.SPRINT_OWN must be 0 or 1, not ${own}`);
+    }
+    // The own-baseline mode's sample counts: a whole number of 1 or more (a series length of 0 would keep everything).
+    for (const key of ['SPRINT_OWN_S', 'SPRINT_OWN_BASE_S']) {
+        const v = tree.terrain?.[key];
+        if (v !== undefined && !(Number.isInteger(v) && v >= 1)) {
+            throw new Error(`params: terrain.${key} must be a whole number of 1 or more, not ${v}`);
+        }
+    }
+    // The own-baseline mode's levels, fractions of plan watts: above 0, and the baseline's under the jump's, or a rider at
+    // a steady power would be low and a jumper at once. Each is the run's own or the default, so one alone is checked too.
+    for (const key of ['SPRINT_OWN_LO', 'SPRINT_OWN_HI']) {
+        const v = tree.terrain?.[key];
+        if (v !== undefined && !(v > 0)) {
+            throw new Error(`params: terrain.${key} must be above 0, not ${v}`);
+        }
+    }
+    const ownLo = tree.terrain?.SPRINT_OWN_LO ?? PARAM_DEFAULTS.terrain.SPRINT_OWN_LO;
+    const ownHi = tree.terrain?.SPRINT_OWN_HI ?? PARAM_DEFAULTS.terrain.SPRINT_OWN_HI;
+    if (!(ownLo < ownHi)) {
+        throw new Error(`params: terrain.SPRINT_OWN_LO (${ownLo}) must be under terrain.SPRINT_OWN_HI (${ownHi}): a rider at ` +
+                        `a steady power would be low and a jumper at once`);
+    }
+    // The descent hold's range: with HOLD_LO above 0, HOLD_HI under it would leave no range and the hold off without a word.
+    // HOLD_LO is the run's own or the default (0.7 since 16 Dec 2026), so HOLD_HI alone is checked too.
+    const lo = tree.terrain?.HOLD_LO ?? PARAM_DEFAULTS.terrain.HOLD_LO;
+    if (lo > 0) {
+        const hi = tree.terrain?.HOLD_HI ?? PARAM_DEFAULTS.terrain.HOLD_HI;
+        if (hi < lo) {
+            throw new Error(`params: terrain.HOLD_HI (${hi}) must be at least terrain.HOLD_LO (${lo}): the hold would never be on`);
+        }
+    }
     return tree;
 }
 

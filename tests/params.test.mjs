@@ -96,6 +96,120 @@ test('params: terrain accepts SCORE_MAX', () => {
     assert.throws(() => checkParams({terrain: {SCORE_MAX: '30'}}), /terrain\.SCORE_MAX/);
 });
 
+test('params: terrain accepts ROLLER_DOWN_S (default 15); DESCENT_RULE is gone', () => {
+    assert.equal(PARAM_DEFAULTS.terrain.ROLLER_DOWN_S, 15);
+    assert.equal(terrain.ROLLER_S, 45);
+    assert.ok(!('DESCENT_RULE' in PARAM_DEFAULTS.terrain));
+    const tree = {terrain: {ROLLER_DOWN_S: 45}};
+    assert.equal(checkParams(tree), tree);
+    assert.deepEqual(resolveParams(tree).terrain, {ROLLER_DOWN_S: 45});
+    assert.equal(checkParams({terrain: {ROLLER_DOWN_S: 0}}).terrain.ROLLER_DOWN_S, 0);
+    assert.throws(() => checkParams({terrain: {DESCENT_RULE: 1}}), /unknown setting terrain\.DESCENT_RULE/);
+    assert.throws(() => checkParams({terrain: {DESCENT_RULE: 0}}), /unknown setting terrain\.DESCENT_RULE/);
+    assert.throws(() => checkParams({terrain: {ROLLER_DOWN_S: NaN}}), /terrain\.ROLLER_DOWN_S/);
+});
+
+test('params: terrain accepts the descent sprint trigger SPRINT_ON (0, 1 or 2), SPRINT_F, SPRINT_S, SPRINT_MIN_W', () => {
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_ON, 1);
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_F, 1.75);
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_S, 5);
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_MIN_W, 250);
+    const tree = {terrain: {SPRINT_ON: 1, SPRINT_F: 1.75, SPRINT_S: 4, SPRINT_MIN_W: 0}};
+    assert.equal(checkParams(tree), tree);
+    assert.deepEqual(resolveParams(tree).terrain, {SPRINT_ON: 1, SPRINT_F: 1.75, SPRINT_S: 4, SPRINT_MIN_W: 0});
+    for (const on of [0, 1, 2]) {
+        assert.equal(checkParams({terrain: {SPRINT_ON: on}}).terrain.SPRINT_ON, on);
+    }
+    for (const bad of [3, 0.5, -1]) {
+        assert.throws(() => checkParams({terrain: {SPRINT_ON: bad}}), /terrain\.SPRINT_ON must be 0, 1 or 2/, String(bad));
+    }
+    assert.throws(() => checkParams({terrain: {SPRINT_ON: '1'}}), /terrain\.SPRINT_ON/);
+    assert.throws(() => checkParams({terrain: {SPRINT_F: NaN}}), /terrain\.SPRINT_F/);
+});
+
+test('params: terrain accepts the sprint in W/kg SPRINT_WKG (0 or 1), SPRINT_MIN_WKG and SPRINT_COAST_WKG', () => {
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_WKG, 1);
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_MIN_WKG, 4.5);
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_COAST_WKG, 0);
+    const tree = {terrain: {SPRINT_WKG: 1, SPRINT_MIN_WKG: 3.5, SPRINT_COAST_WKG: 1}};
+    assert.equal(checkParams(tree), tree);
+    assert.deepEqual(resolveParams(tree).terrain, {SPRINT_WKG: 1, SPRINT_MIN_WKG: 3.5, SPRINT_COAST_WKG: 1});
+    for (const on of [0, 1]) {
+        assert.equal(checkParams({terrain: {SPRINT_WKG: on}}).terrain.SPRINT_WKG, on);
+    }
+    for (const bad of [2, 0.5, -1]) {
+        assert.throws(() => checkParams({terrain: {SPRINT_WKG: bad}}), /terrain\.SPRINT_WKG must be 0 or 1/, String(bad));
+    }
+    assert.throws(() => checkParams({terrain: {SPRINT_WKG: '1'}}), /terrain\.SPRINT_WKG/);
+    assert.throws(() => checkParams({terrain: {SPRINT_MIN_WKG: NaN}}), /terrain\.SPRINT_MIN_WKG/);
+});
+
+test('params: terrain accepts the descent hold HOLD_LO and HOLD_HI; HOLD_HI under HOLD_LO is an error', () => {
+    assert.equal(PARAM_DEFAULTS.terrain.HOLD_LO, 0.7);
+    assert.equal(PARAM_DEFAULTS.terrain.HOLD_HI, 1.3);
+    for (const part of [{HOLD_LO: 0.7}, {HOLD_LO: 0.85, HOLD_HI: 0.85}, {HOLD_LO: 0, HOLD_HI: 0.5}]) {
+        const tree = {terrain: part};
+        assert.equal(checkParams(tree), tree, JSON.stringify(part));
+        assert.deepEqual(resolveParams(tree).terrain, part);
+    }
+    for (const part of [{HOLD_LO: 0.9, HOLD_HI: 0.8}, {HOLD_LO: 1.4}, {HOLD_HI: 0.5}]) {
+        assert.throws(() => checkParams({terrain: part}), /terrain\.HOLD_HI \(.+\) must be at least terrain\.HOLD_LO/,
+                      JSON.stringify(part));
+    }
+    assert.throws(() => checkParams({terrain: {HOLD_LO: 0.9, HOLD_HI: 0.8}}),
+                  {message: 'params: terrain.HOLD_HI (0.8) must be at least terrain.HOLD_LO (0.9): the hold would never be on'});
+    assert.throws(() => checkParams({terrain: {HOLD_LO: NaN}}), /terrain\.HOLD_LO/);
+});
+
+test('params: terrain accepts the own-baseline mode SPRINT_OWN (0 or 1) and its sample counts as whole numbers of 1 or more', () => {
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_OWN, 1);
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_OWN_LO, 0.6);
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_OWN_HI, 1.5);
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_OWN_BASE_S, 10);
+    assert.equal(PARAM_DEFAULTS.terrain.SPRINT_OWN_S, 4);
+    for (const on of [0, 1]) {
+        assert.equal(checkParams({terrain: {SPRINT_OWN: on}}).terrain.SPRINT_OWN, on);
+    }
+    for (const bad of [2, 0.5]) {
+        assert.throws(() => checkParams({terrain: {SPRINT_OWN: bad}}),
+                      {message: `params: terrain.SPRINT_OWN must be 0 or 1, not ${bad}`}, String(bad));
+    }
+    for (const key of ['SPRINT_OWN_S', 'SPRINT_OWN_BASE_S']) {
+        for (const ok of [1, 10]) {
+            assert.equal(checkParams({terrain: {[key]: ok}}).terrain[key], ok, `${key} ${ok}`);
+        }
+        for (const bad of [0, -1, 2.5]) {
+            assert.throws(() => checkParams({terrain: {[key]: bad}}),
+                          {message: `params: terrain.${key} must be a whole number of 1 or more, not ${bad}`}, `${key} ${bad}`);
+        }
+    }
+    const tree = {terrain: {SPRINT_OWN: 1, SPRINT_OWN_LO: 0.5, SPRINT_OWN_HI: 1.75, SPRINT_OWN_BASE_S: 15, SPRINT_OWN_S: 3}};
+    assert.deepEqual(resolveParams(tree).terrain, tree.terrain);
+    assert.throws(() => checkParams({terrain: {SPRINT_OWN_LO: NaN}}), /terrain\.SPRINT_OWN_LO/);
+});
+
+test('params: SPRINT_OWN_LO and SPRINT_OWN_HI are above 0 and LO under HI, each against the other\'s default', () => {
+    for (const bad of [0, -0.6]) {
+        assert.throws(() => checkParams({terrain: {SPRINT_OWN_LO: bad}}),
+                      {message: `params: terrain.SPRINT_OWN_LO must be above 0, not ${bad}`}, `LO ${bad}`);
+        assert.throws(() => checkParams({terrain: {SPRINT_OWN_HI: bad}}),
+                      {message: `params: terrain.SPRINT_OWN_HI must be above 0, not ${bad}`}, `HI ${bad}`);
+    }
+    assert.throws(() => checkParams({terrain: {SPRINT_OWN_LO: Infinity}}), /terrain\.SPRINT_OWN_LO must be a finite number/);
+    for (const part of [{SPRINT_OWN_LO: 1.5, SPRINT_OWN_HI: 1.5}, {SPRINT_OWN_LO: 0.9, SPRINT_OWN_HI: 0.8},
+                        {SPRINT_OWN_LO: 1.5}, {SPRINT_OWN_HI: 0.6}]) {
+        assert.throws(() => checkParams({terrain: part}), /terrain\.SPRINT_OWN_LO \(.+\) must be under terrain\.SPRINT_OWN_HI/,
+                      JSON.stringify(part));
+    }
+    assert.throws(() => checkParams({terrain: {SPRINT_OWN_HI: 0.5}}),
+                  {message: 'params: terrain.SPRINT_OWN_LO (0.6) must be under terrain.SPRINT_OWN_HI (0.5): a rider at a ' +
+                            'steady power would be low and a jumper at once'});
+    for (const part of [{SPRINT_OWN_LO: 1.4}, {SPRINT_OWN_HI: 0.7}, {SPRINT_OWN_LO: 0.01, SPRINT_OWN_HI: 0.02}]) {
+        const tree = {terrain: part};
+        assert.equal(checkParams(tree), tree, JSON.stringify(part));
+    }
+});
+
 test('params: an empty or missing tree resolves to empty parts', () => {
     const empty = {line: {}, signals: {}, gaps: {}, groups: {}, terrain: {}, finish: {}, own: {}, change: {}};
     assert.deepEqual(resolveParams(undefined), empty);
